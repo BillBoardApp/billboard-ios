@@ -342,7 +342,7 @@ nonisolated struct BillsManifestCache: Sendable {
 
     /// One item per guid: duplicates are merged, preferring the newer (then the more complete) item. The
     /// preferred item's life areas are kept as they are, an empty list included (UX-29), so an older
-    /// duplicate cannot bring back a life area the server removed.
+    /// duplicate cannot bring back a life area the server removed; so are its bill facts (`Facts`).
     static func deduplicatedItems(_ items: [BillsManifestItem]) -> [BillsManifestItem] {
         var byGuid: [String: BillsManifestItem] = [:]
         var order: [String] = []
@@ -385,6 +385,9 @@ nonisolated struct BillsManifestCache: Sendable {
             billStatus: preferred.billStatus ?? fallback.billStatus,
             // The veto flag of the item whose status is used (UX-51).
             vetoed: preferred.billStatus != nil || fallback.billStatus == nil ? preferred.vetoed : fallback.vetoed,
+            // The preferred item's facts as one set, none included, like its life areas: an older copy must not bring
+            // back a fact the server dropped (a resolution no longer tagged ceremonial).
+            facts: preferred.facts,
             civicProfile: preferred.civicProfile ?? fallback.civicProfile
         )
     }
@@ -411,6 +414,7 @@ nonisolated struct BillsManifestCache: Sendable {
             + item.cosponsors.count
             + (item.billStatus == nil ? 0 : 1)
             + (item.vetoed == true ? 1 : 0)
+            + item.facts.presentCount
             + (item.civicProfile == nil ? 0 : 1)
     }
 
