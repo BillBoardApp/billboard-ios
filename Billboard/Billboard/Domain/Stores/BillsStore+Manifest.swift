@@ -88,6 +88,8 @@ extension BillsStore {
                     billStatus: keeper.billStatus ?? duplicate.billStatus,
                     // The veto flag of the row whose status is kept (UX-51).
                     vetoed: keeper.billStatus != nil || duplicate.billStatus == nil ? keeper.vetoed : duplicate.vetoed,
+                    // The kept row's facts as one set, like its life areas.
+                    facts: keeper.facts,
                     civicProfile: keeper.civicProfile ?? duplicate.civicProfile
                 )
                 mergeCount += 1
@@ -206,6 +208,7 @@ extension BillsStore {
             title: item.title,
             billStatus: item.billStatus?.trimmingCharacters(in: .whitespacesAndNewlines),
             vetoed: item.vetoed,
+            facts: item.facts.canonical,
             civicProfile: item.civicProfile
         )
     }
@@ -342,6 +345,7 @@ extension BillsStore {
                   left.title == right.title,
                   left.billStatus == right.billStatus,
                   left.vetoed == right.vetoed,
+                  left.facts == right.facts,
                   left.civicProfile == right.civicProfile else {
                 return false
             }
