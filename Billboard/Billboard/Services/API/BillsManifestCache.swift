@@ -29,6 +29,14 @@ import os
 /// full load after the update (`BillsStore.loadFullManifestOnceForVetoedFlagIfNeeded`) is one. The launch
 /// notes first whether an earlier copy was there (`holdsEarlierCache`), so a fresh install never makes it.
 ///
+/// The same bump is APPF-33's. The REL-56 backfill dates the bills it adds by congress.gov's update time, often
+/// before a copy's window, so a full copy made before its clean-up (planned by 2026-12-27) misses the bills the
+/// clean-up adds, and no windowed fetch brings them. The first App Store build that reads `data.v6` therefore ships
+/// after the clean-up: every 1.2 device then drops its copy and makes one full fetch, which also brings each row's
+/// bill facts (`BillsManifestItem.Facts`, server PR S1), and the copy keeps them. Bump again (v7, with the v6 keys in
+/// the legacy lists, and decide whether `BillsStore.vetoedFlagFullLoadKeyBase` moves too) only if a build reading v6
+/// reaches the App Store before the clean-up. The facts need no bump: a copy written without them decodes with none.
+///
 /// Writes are serialized (`writeLock`) and the coverage is only reported for the file it was
 /// recorded with, so the coverage and the file always match.
 ///
@@ -436,6 +444,7 @@ nonisolated struct BillsManifestCache: Sendable {
             title: item.title.trimmingCharacters(in: .whitespacesAndNewlines),
             billStatus: trimmedOrNil(item.billStatus),
             vetoed: item.vetoed,
+            facts: item.facts.canonical,
             civicProfile: item.civicProfile
         )
     }
