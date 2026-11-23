@@ -27,7 +27,7 @@ nonisolated struct BillsManifestItem: Codable, Hashable, Sendable {
     /// only as true, beside an unchanged `billStatus`.
     let vetoed: Bool?
     /// What the row says of the bill beyond its status (UX-29, UX-38): nothing reads it yet. Every field is optional,
-    /// so a manifest from a server before them, or a copy cached before them, decodes with none.
+    /// so a manifest from a server before them, or a copy cached before them, decodes with none (`Facts.empty`).
     let facts: Facts
     let civicProfile: [String: Double]?
 
@@ -65,7 +65,9 @@ nonisolated struct BillsManifestItem: Codable, Hashable, Sendable {
             }
         }
 
-        static let none = Facts()
+        /// No facts: a row from a server before S1, or a copy cached before it. Not `none`, which would read as
+        /// `Optional.none` wherever a `Facts?` is compared.
+        static let empty = Facts()
 
         nonisolated init(
             isCommemorative: Bool? = nil,
@@ -129,7 +131,7 @@ nonisolated struct BillsManifestItem: Codable, Hashable, Sendable {
         title: String,
         billStatus: String? = nil,
         vetoed: Bool? = nil,
-        facts: Facts = .none,
+        facts: Facts = .empty,
         civicProfile: [String: Double]? = nil
     ) {
         self.guid = guid
@@ -186,7 +188,10 @@ nonisolated struct BillsManifestItem: Codable, Hashable, Sendable {
         // A display-only flag never fails the whole manifest: a value that is not a boolean reads as absent,
         // and so does false (the server sends only true).
         vetoed = (try? container.decodeIfPresent(Bool.self, forKey: .vetoed)) == true ? true : nil
-        // The facts are display-only too: a value of the wrong type reads as absent, so it never fails the manifest.
+        // The facts are display-only too: in a cached copy, a value of the wrong type reads as absent, so it never fails
+        // the copy. A network or snapshot manifest is decoded through `UserAPIContractsV1.BillsManifest` instead, whose
+        // synthesized decoding fails the whole manifest on one; it relies on the server's type guards
+        // (billsManifestBuilder.ts toManifestEntry), as the veto flag does.
         facts = Facts(
             isCommemorative: (try? container.decodeIfPresent(Bool.self, forKey: .isCommemorative)) == true ? true : nil,
             introducedDate: (try? container.decodeIfPresent(String.self, forKey: .introducedDate)) ?? nil,

@@ -54,7 +54,7 @@ final class ManifestBillFactsTests: XCTestCase {
     private func item(
         _ guid: String,
         updatedAt: String = "2026-02-19T21:00:00.000Z",
-        facts: BillsManifestItem.Facts = .none
+        facts: BillsManifestItem.Facts = .empty
     ) -> BillsManifestItem {
         let locator = BillsService.deriveLocator(from: guid)
         return BillsManifestItem(
@@ -89,7 +89,7 @@ final class ManifestBillFactsTests: XCTestCase {
         XCTAssertEqual(items.map(\.facts), [
             Self.passedFacts,
             .init(isCommemorative: true, latestAction: .init(actionDate: "2026-02-27")),
-            .none
+            .empty
         ])
     }
 
@@ -101,7 +101,7 @@ final class ManifestBillFactsTests: XCTestCase {
                 row(Self.house, Self.passedFields), row(Self.resolution, ["isCommemorative": true]), row("BILLS-119hr504")
             ])
         )
-        XCTAssertEqual(items.map(\.facts), [Self.passedFacts, .init(isCommemorative: true), .none])
+        XCTAssertEqual(items.map(\.facts), [Self.passedFacts, .init(isCommemorative: true), .empty])
 
         let encoded = try JSONEncoder().encode(items)
         XCTAssertEqual(try decoder.decode([BillsManifestItem].self, from: encoded), items)
@@ -113,7 +113,10 @@ final class ManifestBillFactsTests: XCTestCase {
         XCTAssertFalse(written.contains("\"facts\""), "the facts are fields of the item, as the server sends them")
     }
 
-    func testAFactOfTheWrongTypeNeverFailsTheManifest() throws {
+    /// The cache decoder only (`BillsManifestItem.init(from:)`): a manifest from the network or a snapshot is decoded
+    /// through the generated `UserAPIContractsV1.BillsManifest`, which fails on a value of the wrong type and relies on
+    /// the server's type guards.
+    func testAFactOfTheWrongTypeNeverFailsACachedCopy() throws {
         let items = try JSONDecoder.convertingFromSnakeCase().decode(
             [BillsManifestItem].self,
             from: JSONSerialization.data(withJSONObject: [
@@ -124,14 +127,14 @@ final class ManifestBillFactsTests: XCTestCase {
         )
 
         XCTAssertEqual(items.map(\.guid), [Self.resolution, "BILLS-119hr504", "BILLS-119hr505"], "every row decodes")
-        XCTAssertEqual(items.map(\.facts), [.none, .none, .init(latestAction: .init(actionDate: "2026-02-19"))])
+        XCTAssertEqual(items.map(\.facts), [.empty, .empty, .init(latestAction: .init(actionDate: "2026-02-19"))])
     }
 
     func testACopyCachedBeforeTheFactsDecodesWithNone() throws {
         // A v6 copy written before S1: the same item without the keys.
         let data = try JSONSerialization.data(withJSONObject: [row(Self.house)])
         let items = try JSONDecoder.convertingFromSnakeCase().decode([BillsManifestItem].self, from: data)
-        XCTAssertEqual(items.first?.facts, BillsManifestItem.Facts.none)
+        XCTAssertEqual(items.first?.facts, .empty)
         XCTAssertEqual(items.first?.facts.presentCount, 0)
     }
 
@@ -156,7 +159,7 @@ final class ManifestBillFactsTests: XCTestCase {
         ]))
 
         let expected: [String: BillsManifestItem.Facts] = [
-            Self.house: Self.passedFacts, Self.resolution: .init(isCommemorative: true), "BILLS-119hr504": .none
+            Self.house: Self.passedFacts, Self.resolution: .init(isCommemorative: true), "BILLS-119hr504": .empty
         ]
         XCTAssertEqual(Dictionary(uniqueKeysWithValues: fetched.map { ($0.guid, $0.facts) }), expected)
         XCTAssertEqual(cache.coverage(), .full)
@@ -207,7 +210,7 @@ final class ManifestBillFactsTests: XCTestCase {
         XCTAssertEqual(
             BillsStore.deduplicateManifest([item(Self.house, facts: .init(latestAction: .init(actionDate: " ", text: "Referred")))])
                 .map(\.facts),
-            [.none],
+            [.empty],
             "a latest action without a day is none"
         )
     }
