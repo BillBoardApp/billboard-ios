@@ -11,6 +11,17 @@ final class CongressMembersManifestStore: ObservableObject {
 
     private let service: any CongressServicing
 
+    /// The list loaded without an error. A list kept from the cache after a failed load can be out of date.
+    var loadedWithoutError: Bool {
+        hasLoadedOnce && errorMessage == nil
+    }
+
+    /// Whether the list can say which followed members left Congress (REL-46 A4): it loaded without an error and
+    /// looks like a whole Congress (`CongressTabModel.canTellWhoLeft`).
+    var canTellWhoLeft: Bool {
+        CongressTabModel.canTellWhoLeft(manifest: items, loadedWithoutError: loadedWithoutError)
+    }
+
     init(service: any CongressServicing = CongressService.Live()) {
         self.service = service
         if let cachedAny = service.cachedCongressMembersManifest(),

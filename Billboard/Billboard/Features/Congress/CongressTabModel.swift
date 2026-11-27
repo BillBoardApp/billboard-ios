@@ -300,6 +300,101 @@ enum CongressTabModel {
         followedIDs.contains(UUID.deterministic(from: member.id))
     }
 
+    /// The followed members split around the user's own (UX-39b, project decision D11): Your representatives lists
+    /// the representatives, so Members you follow lists only the others, and each member shows once.
+    struct FollowedMembersSplit: Equatable {
+        /// The followed members the manifest lists who are not the user's representatives, in roster order.
+        let others: [CongressMemberManifestItem]
+        /// The user's representatives, as Your representatives lists them (`representatives(state:district:in:)`).
+        let representatives: [CongressMemberManifestItem]
+        /// The representatives the profile does not follow, in the same order.
+        let unfollowedRepresentatives: [CongressMemberManifestItem]
+
+        /// The profile follows every representative: Your representatives says so ("You follow your representatives.").
+        var followsEveryRepresentative: Bool {
+            !representatives.isEmpty && unfollowedRepresentatives.isEmpty
+        }
+
+        /// The only listed members followed are representatives: Members you follow asks for others.
+        var followsOnlyRepresentatives: Bool {
+            others.isEmpty && unfollowedRepresentatives.count < representatives.count
+        }
+    }
+
+    /// `followedMembers` without the user's representatives for `state` and `district`: the senators, and the House
+    /// member of a numbered or at-large district (or a delegate's seat); with no district, the senators only, and with
+    /// no state, nobody.
+    static func splitFollowedMembers(
+        followedIDs: [UUID],
+        state: String,
+        district: String,
+        in manifest: [CongressMemberManifestItem]
+    ) -> FollowedMembersSplit {
+        let representatives = representatives(state: state, district: district, in: manifest)
+        let representativeIDs = Set(representatives.map(\.id))
+        let followed = Set(followedIDs)
+        return FollowedMembersSplit(
+            others: followedMembers(followedIDs: followedIDs, in: manifest).filter { !representativeIDs.contains($0.id) },
+            representatives: representatives,
+            unfollowedRepresentatives: representatives.filter { !followed.contains(UUID.deterministic(from: $0.id)) }
+        )
+    }
+
+    // MARK: - Members who left Congress (REL-46 A4)
+
+    /// The fewest voting members (`chamberCounts`) a members list must give each chamber before a followed member it
+    /// does not name may be taken to have left Congress. Around January 3, 2027 the list can hold part of the 120th
+    /// Congress for a while, and a member missing from a part list has not left.
+    static let completeRosterMinimum = (house: 400, senate: 90)
+
+    /// Whether `manifest` looks like a whole Congress: at least 400 voting House members and 90 senators
+    /// (`completeRosterMinimum`). Only then may a member it does not name be called gone: the departed-follows notice,
+    /// Profile's count of members you follow, and the bill page's sponsor fallback.
+    static func rosterLooksComplete(_ manifest: [CongressMemberManifestItem]) -> Bool {
+        let seats = chamberCounts(in: manifest)
+        return seats.house >= completeRosterMinimum.house && seats.senate >= completeRosterMinimum.senate
+    }
+
+    /// Whether the members list can say who left Congress: it loaded without an error (`CongressMembersManifestStore`'s
+    /// `hasLoadedOnce` with no `errorMessage`; a list kept from the cache after a failed load can be out of date) and
+    /// it `rosterLooksComplete`.
+    static func canTellWhoLeft(manifest: [CongressMemberManifestItem], loadedWithoutError: Bool) -> Bool {
+        loadedWithoutError && rosterLooksComplete(manifest)
+    }
+
+    /// Followed members the members list no longer names: what the departed-follows notice says.
+    struct DepartedFollows: Equatable {
+        /// The members, in the profile's order, each once.
+        let memberIDs: [UUID]
+        /// Their names from the followed-members archive, in roster order, for those it holds. A new device has none.
+        let names: [String]
+
+        var count: Int { memberIDs.count }
+    }
+
+    /// The followed members the members list does not name, with the names the archive kept (REL-46 A4). Nil when
+    /// there are none, or when the list cannot tell (`canTellWhoLeft`): a list that failed to load, or a part of the new
+    /// Congress in early January, must not show a notice that is not true.
+    static func departedFollows(
+        followedIDs: [UUID],
+        manifest: [CongressMemberManifestItem],
+        archive: [FollowedMembersArchive.Entry],
+        manifestLoadedWithoutError: Bool
+    ) -> DepartedFollows? {
+        guard manifestLoadedWithoutError, !followedIDs.isEmpty else { return nil }
+        let listed = Set(manifest.map { UUID.deterministic(from: $0.id) })
+        var seen = Set<UUID>()
+        let departed = followedIDs.filter { !listed.contains($0) && seen.insert($0).inserted }
+        guard !departed.isEmpty, rosterLooksComplete(manifest) else { return nil }
+        var named = Set<UUID>()
+        let names = archive
+            .filter { seen.contains($0.memberID) && named.insert($0.memberID).inserted }
+            .map { (name: $0.name, key: CongressMemberNameSortKey(name: $0.name)) }
+            .sorted { $0.key < $1.key }
+            .map(\.name)
+        return DepartedFollows(memberIDs: departed, names: names)
+    }
+
     // MARK: - Find a member
 
     /// The matches "Find a member" lists inline, or nil when it should list nothing: an empty
