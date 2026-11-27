@@ -193,11 +193,12 @@ struct FollowedMembersSummary: Equatable {
     /// The first members in roster order, from the members manifest (empty until it loads).
     let preview: [CongressMemberManifestItem]
 
-    static func make(subscribedIDs: [UUID], manifest: [CongressMemberManifestItem]) -> FollowedMembersSummary {
+    /// `manifestCanTellWhoLeft` (the store's `canTellWhoLeft`): count only listed members, not those who left Congress (REL-46 A4).
+    static func make(subscribedIDs: [UUID], manifest: [CongressMemberManifestItem], manifestCanTellWhoLeft: Bool = false) -> FollowedMembersSummary {
         let followed = Set(subscribedIDs)
         let matches = manifest.filter { followed.contains(UUID.deterministic(from: $0.id)) }
-        let sorted = CongressMemberManifestItem.rosterSorted(matches)
-        return FollowedMembersSummary(count: followed.count, preview: Array(sorted.prefix(previewLimit)))
+        let count = manifestCanTellWhoLeft ? Set(matches.map { UUID.deterministic(from: $0.id) }).count : followed.count // else all, while it loads
+        return FollowedMembersSummary(count: count, preview: Array(CongressMemberManifestItem.rosterSorted(matches).prefix(previewLimit)))
     }
 
     /// "You follow 1 member." / "You follow 5 members."
@@ -665,7 +666,8 @@ struct ProfileView: View {
                     FollowedMembersContent(
                         summary: FollowedMembersSummary.make(
                             subscribedIDs: userStore.profile.subscribedMemberIDs,
-                            manifest: congressManifestStore.items
+                            manifest: congressManifestStore.items,
+                            manifestCanTellWhoLeft: congressManifestStore.canTellWhoLeft
                         ),
                         onManage: openCongressTab
                     )
@@ -705,6 +707,7 @@ struct ProfileView: View {
             guard isActive, newPhase == .active else { return }
             Task { await refreshProfileDataIfNeededForCurrentLaunch() }
         }
+        .onReceive(congressManifestStore.$items) { userStore.archiveFollowedMembers(listedIn: $0) } // Keeps the names (REL-46 A4).
         .onChange(of: userStore.profile.id) { _, _ in
             districtVerificationStatus = nil
             hasFinishedFirstVerificationLoad = false
