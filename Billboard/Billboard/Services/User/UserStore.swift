@@ -19,10 +19,17 @@ final class UserStore: ObservableObject {
 
     @Published private(set) var profile: UserProfile = .placeholder() {
         didSet {
+            loadFollowedMembersArchiveIfAccountChanged()
             guard !suppressProfileCacheWrite else { return }
             persistCachedProfileIfPossible(profile)
         }
     }
+    /// This account's followed-members archive (REL-46 A4; `FollowedMembersArchive`): the followed members as the
+    /// members list last named them, so Members you follow can name those who left Congress. Read from disk when the
+    /// account changes; empty while signed out.
+    @Published private(set) var archivedFollowedMembers: [FollowedMembersArchive.Entry] = []
+    /// The account `archivedFollowedMembers` was read for.
+    private var archivedFollowedMembersUserId: String?
     @Published private(set) var compliance: ComplianceSnapshot = UserStore.defaultCompliance
     /// True once `GET /me` answered for this session. Until then `compliance.adultStatus` is
     /// `.unknown` because nothing is known, not because the account has no age answer, so the age
@@ -181,6 +188,7 @@ final class UserStore: ObservableObject {
             #endif
 
             setProfile(base.applying(summary))
+            archiveFollowedMembersFromCachedManifest()
 
             #if DEBUG
             print(
@@ -259,6 +267,7 @@ final class UserStore: ObservableObject {
         #endif
 
         setProfile(base.applying(summary))
+        archiveFollowedMembersFromCachedManifest()
 
         #if DEBUG
         print(
@@ -636,7 +645,10 @@ final class UserStore: ObservableObject {
     }
 
     /// Subscribes the user to the provided congress member manifest IDs in bulk.
-    func subscribeToCongressMembers(manifestIds: [String]) async throws {
+    ///
+    /// - Parameter reportsFailure: false leaves `errorMessage` alone when the save fails: the control that started it
+    ///   says so (UX-48; the departed-follows notice's Follow your representatives, REL-46 A4).
+    func subscribeToCongressMembers(manifestIds: [String], reportsFailure: Bool = true) async throws {
         let cleaned = manifestIds
             .compactMap { $0.trimmedNonEmpty }
 
@@ -654,13 +666,19 @@ final class UserStore: ObservableObject {
             try await preferencesService.putPreferences(items)
         } catch {
             setProfile(previous)
-            setUserFacingError(
-                "Couldn't follow those members.",
-                debug: error,
-                context: "subscribeToCongressMembers() failed"
-            )
+            if reportsFailure {
+                setUserFacingError(
+                    "Couldn't follow those members.",
+                    debug: error,
+                    context: "subscribeToCongressMembers() failed"
+                )
+            } else {
+                logFailure(error, context: "subscribeToCongressMembers() failed")
+            }
             throw error
         }
+        rememberMemberPreferenceValues(cleaned)
+        archiveFollowedMembersFromCachedManifest()
     }
 
     // MARK: - Follow mutations (optimistic + backend sync)
@@ -869,10 +887,16 @@ final class UserStore: ObservableObject {
     /// Unfollows a member: optimistic, then saved. False when the save failed and the member was followed again.
     @discardableResult
     func removeMember(_ memberId: UUID) -> Task<Bool, Never> {
-        Task {
-            let manifestId = resolveManifestID(for: memberId)
-            return await removeMemberAsync(memberId, manifestId: manifestId)
-        }
+        removeMembers([memberId])
+    }
+
+    /// Unfollows members in one `DELETE /preferences` (the departed-follows notice's Unfollow, REL-46 A4): optimistic,
+    /// then saved. The DELETE names what each member's rows store (`PreferencesMutations.congressMemberDeleteValues`),
+    /// so a follow an older build saved as a UUID string goes too. The task's value is false when the save failed and
+    /// the members were followed again; the control that started it says so (UX-48), and `errorMessage` is left alone.
+    @discardableResult
+    func removeMembers(_ memberIds: [UUID]) -> Task<Bool, Never> {
+        Task { await removeMembersAsync(memberIds) }
     }
 
     /// Follows or unfollows a member (Follow on the member page, Unfollow on the Congress tab): optimistic, then
@@ -885,28 +909,6 @@ final class UserStore: ObservableObject {
             let subscribed = profile.subscribedMemberIDs.contains(uuid)
             return await setMemberSubscribedAsync(manifestId: manifestId, subscribed: !subscribed)
         }
-    }
-
-    private func removeMemberAsync(_ memberId: UUID, manifestId: String?) async -> Bool {
-        let previous = profile.subscribedMemberIDs
-        let updated = profile.subscribedMemberIDs.filter { $0 != memberId }
-        setProfile(profile.updating(subscribedMemberIDs: updated))
-
-        do {
-            let value = PreferencesMutations.congressMemberItemValue(manifestId: manifestId, uuid: memberId)
-            let item = PreferencesMutations.congressMemberItems(values: [value]).first
-            #if DEBUG
-            print("[UserStore] removeMemberAsync() calling delete for item=\(String(describing: item))")
-            #endif
-            if let item {
-                try await preferencesService.deletePreferences([item])
-            }
-        } catch {
-            setProfile(profile.updating(subscribedMemberIDs: previous))
-            logFailure(error, context: "removeMemberAsync() failed")
-            return false
-        }
-        return true
     }
 
     private func setMemberSubscribedAsync(manifestId: String, subscribed: Bool) async -> Bool {
@@ -923,24 +925,32 @@ final class UserStore: ObservableObject {
             next = previous.filter { $0 != memberUUID }
         }
 
+        // An unfollow names what the member's rows store (REL-46 A4): an older build saved some as a UUID string.
+        let stored = profile.memberPreferenceValues[memberUUID] ?? []
+        let values = subscribed
+            ? [cleanedManifestId]
+            : PreferencesMutations.congressMemberDeleteValues(storedValues: stored, manifestId: cleanedManifestId, uuid: memberUUID)
+
         setProfile(profile.updating(subscribedMemberIDs: next))
 
-        let item = PreferencesMutations.congressMemberItems(values: [cleanedManifestId]).first
+        let items = PreferencesMutations.congressMemberItems(values: values)
 
         do {
             if subscribed {
-                if let item {
-                    try await preferencesService.putPreferences([item])
-                }
+                try await preferencesService.putPreferences(items)
             } else {
-                if let item {
-                    try await preferencesService.deletePreferences([item])
-                }
+                try await preferencesService.deletePreferences(items)
             }
         } catch {
             setProfile(profile.updating(subscribedMemberIDs: previous))
             logFailure(error, context: "setMemberSubscribedAsync() failed")
             return false
+        }
+        if subscribed {
+            rememberMemberPreferenceValues([cleanedManifestId])
+            archiveFollowedMembersFromCachedManifest()
+        } else {
+            forgetUnfollowedMembers([memberUUID])
         }
         return true
     }
@@ -1045,14 +1055,6 @@ final class UserStore: ObservableObject {
         }
     }
 
-    private func resolveManifestID(for memberId: UUID) -> String? {
-        guard let manifest = congressService.cachedCongressMembersManifest(), !manifest.isEmpty else {
-            return nil
-        }
-
-        return manifest.first(where: { UUID.deterministic(from: $0.id) == memberId })?.id
-    }
-
     private enum ValidationError: UserFacingError {
         case userWritesNotAllowed
 
@@ -1079,6 +1081,83 @@ final class UserStore: ObservableObject {
 
 }
 
+// MARK: - Unfollowing by stored value, and the followed-members archive (REL-46 A4)
+
+extension UserStore {
+    private func removeMembersAsync(_ memberIds: [UUID]) async -> Bool {
+        let removed = Set(memberIds).intersection(profile.subscribedMemberIDs)
+        guard !removed.isEmpty else { return true }
+        // A profile cached before 1.3 has no stored values: the member's id in the list, else in the archive.
+        let manifestIDs = FollowedMembersArchive.manifestIDs(
+            for: removed,
+            manifest: congressService.cachedCongressMembersManifest() ?? [],
+            entries: archivedFollowedMembers
+        )
+        let values = profile.congressMemberDeleteValues(for: removed, manifestIDs: manifestIDs)
+        setProfile(profile.updating(subscribedMemberIDs: profile.subscribedMemberIDs.filter { !removed.contains($0) }))
+
+        do {
+            try await preferencesService.deletePreferences(PreferencesMutations.congressMemberItems(values: values))
+        } catch {
+            // Only these members come back, so a follow saved meanwhile stays.
+            let restored = Set(profile.subscribedMemberIDs).union(removed).sorted { $0.uuidString < $1.uuidString }
+            setProfile(profile.updating(subscribedMemberIDs: restored))
+            logFailure(error, context: "removeMembersAsync() failed")
+            return false
+        }
+        forgetUnfollowedMembers(removed)
+        return true
+    }
+
+    /// Notes the values a follow just saved, so its unfollow names them.
+    private func rememberMemberPreferenceValues(_ manifestIds: [String]) {
+        let updated = profile.rememberingMemberPreferenceValues(manifestIds)
+        if updated != profile { setProfile(updated) }
+    }
+
+    /// After an unfollow saved: forgets the members' stored values and takes them out of the archive, unless they were
+    /// followed again meanwhile.
+    private func forgetUnfollowedMembers(_ memberIds: Set<UUID>) {
+        let unfollowed = memberIds.subtracting(profile.subscribedMemberIDs)
+        guard !unfollowed.isEmpty else { return }
+        let updated = profile.forgettingMemberPreferenceValues(unfollowed)
+        if updated != profile { setProfile(updated) }
+        updateFollowedMembersArchive(FollowedMembersArchive.removing(unfollowed, from: archivedFollowedMembers))
+    }
+
+    /// Adds or updates, in this account's archive, the followed members `manifest` lists, and keeps the others: a
+    /// member who left Congress keeps their name (`FollowedMembersArchive`). Runs where the follows load or change,
+    /// with the cached members list, and when the members list changes on the Congress tab and on Profile, so the
+    /// archive fills even if the Congress tab is never opened.
+    func archiveFollowedMembers(listedIn manifest: [CongressMemberManifestItem]) {
+        guard !manifest.isEmpty, !profile.subscribedMemberIDs.isEmpty else { return }
+        let followed = Set(profile.subscribedMemberIDs)
+        updateFollowedMembersArchive(FollowedMembersArchive.upserting(archivedFollowedMembers, followedIDs: followed, manifest: manifest))
+    }
+
+    /// `archiveFollowedMembers(listedIn:)` with the members list on disk, the one `CongressMembersManifestStore` reads.
+    private func archiveFollowedMembersFromCachedManifest() {
+        guard !profile.subscribedMemberIDs.isEmpty, let manifest = congressService.cachedCongressMembersManifest() else { return }
+        archiveFollowedMembers(listedIn: manifest)
+    }
+
+    /// Stores `entries` as this account's archive when they differ from it.
+    private func updateFollowedMembersArchive(_ entries: [FollowedMembersArchive.Entry]) {
+        guard let userId = profile.id.trimmedNonEmpty, userId == archivedFollowedMembersUserId else { return }
+        guard entries != archivedFollowedMembers else { return }
+        FollowedMembersArchive.store(entries, userId: userId)
+        archivedFollowedMembers = entries
+    }
+
+    /// Reads the account's archive once its profile is set; a signed-out profile has none.
+    private func loadFollowedMembersArchiveIfAccountChanged() {
+        let userId = profile.id.trimmedNonEmpty
+        guard userId != archivedFollowedMembersUserId else { return }
+        archivedFollowedMembersUserId = userId
+        archivedFollowedMembers = userId.map { FollowedMembersArchive.entries(userId: $0) } ?? []
+    }
+}
+
 @MainActor
 enum UserLocalDataPurge {
     static func purge(userId: String?, defaults: UserDefaults = .standard) {
@@ -1094,6 +1173,7 @@ enum UserLocalDataPurge {
         BillAlertsStore.clearCache(scope: userId, defaults: defaults)
         CivicScoreStore.clearCache(scope: userId, userDefaults: defaults)
         WeeklyDigestStore.clearCache(scope: userId, defaults: defaults)
+        FollowedMembersArchive.remove(userId: userId)
         VoteExportFolder.standard.removeAll()
         clearLegacyUserData(defaults: defaults)
     }
@@ -1113,6 +1193,7 @@ enum UserLocalDataPurge {
         }
         // A vote not saved yet is sent again on its own (APPF-30 step 2): none may wait for the next account.
         BillVoteCache.clearAllUnsavedVotes(defaults: defaults)
+        FollowedMembersArchive.removeAll()
         VoteExportFolder.standard.removeAll()
         clearLegacyUserData(defaults: defaults)
     }

@@ -82,6 +82,99 @@ final class PreferenceSaveFailureTests: XCTestCase {
         XCTAssertEqual(user.profile.effectiveSelectedBillContentTypes, [.bills])
     }
 
+    // MARK: - Unfollowing members who left Congress (REL-46 A4)
+
+    /// The departed-follows notice's Unfollow sends one DELETE naming what each follow's row stores: the bioguide ID
+    /// (never the UUID made from it), or the UUID string an older build wrote.
+    func testTheBulkUnfollowSendsTheStoredValuesInOneDelete() async {
+        let legacy = UUID.deterministic(from: "W000805").uuidString
+        let preferences = FakePreferencesService()
+        preferences.preferences = PreferencesMutations.congressMemberItems(values: [Self.memberID, legacy, "S000033"])
+        let user = await signedInUser(preferences)
+        let kaine = UUID.deterministic(from: Self.memberID)
+        let warner = UUID.deterministic(from: "W000805")
+
+        let saved = await user.removeMembers([kaine, warner]).value
+
+        XCTAssertTrue(saved)
+        XCTAssertEqual(preferences.deleteCalls.count, 1, "one request")
+        let deleted = preferences.deleteCalls.first ?? []
+        XCTAssertEqual(Set(deleted.map(\.value)), [Self.memberID, legacy])
+        XCTAssertFalse(deleted.map(\.value).contains(kaine.uuidString), "the stored bioguide ID, not the UUID")
+        XCTAssertEqual(deleted.map(\.kind), [.congressMember, .congressMember])
+        XCTAssertEqual(user.profile.subscribedMemberIDs, [UUID.deterministic(from: "S000033")])
+        XCTAssertNil(user.profile.memberPreferenceValues[kaine], "forgotten once saved")
+        XCTAssertNil(user.errorMessage)
+    }
+
+    /// A failed bulk unfollow follows the members again, keeps their stored values for the next try, and leaves the
+    /// shared message alone; the notice says it failed (UX-48).
+    func testAFailedBulkUnfollowIsPutBackAndLeavesTheSharedMessageAlone() async {
+        let legacy = UUID.deterministic(from: "W000805").uuidString
+        let preferences = FakePreferencesService()
+        preferences.preferences = PreferencesMutations.congressMemberItems(values: [Self.memberID, legacy, "S000033"])
+        let user = await signedInUser(preferences)
+        let followed = Set(user.profile.subscribedMemberIDs)
+        let kaine = UUID.deterministic(from: Self.memberID)
+        let warner = UUID.deterministic(from: "W000805")
+        preferences.deleteError = Self.offline
+
+        let saved = await user.removeMembers([kaine, warner]).value
+
+        XCTAssertFalse(saved)
+        XCTAssertEqual(preferences.deleteCalls.count, 1, "the unfollow was sent")
+        XCTAssertEqual(Set(user.profile.subscribedMemberIDs), followed, "followed again")
+        XCTAssertEqual(user.profile.memberPreferenceValues[warner], [legacy])
+        XCTAssertEqual(user.profile.memberPreferenceValues[kaine], [Self.memberID])
+        XCTAssertNil(user.errorMessage, "Updates reads the shared message as a profile that didn't load")
+
+        preferences.deleteError = nil
+        let retried = await user.removeMembers([kaine, warner]).value
+        XCTAssertTrue(retried)
+        XCTAssertEqual(Set((preferences.deleteCalls.last ?? []).map(\.value)), [Self.memberID, legacy], "the same values again")
+    }
+
+    /// The Congress tab's and the member page's Unfollow name the stored value too: a follow an older build saved as
+    /// a UUID string goes only with that string.
+    func testASingleUnfollowSendsTheStoredValue() async {
+        let legacy = UUID.deterministic(from: Self.memberID).uuidString
+        let preferences = FakePreferencesService()
+        preferences.preferences = PreferencesMutations.congressMemberItems(values: [legacy])
+        let user = await signedInUser(preferences)
+        XCTAssertEqual(user.profile.subscribedMemberIDs, [UUID.deterministic(from: Self.memberID)], "precondition: followed")
+
+        let saved = await user.toggleMemberSubscription(manifestId: Self.memberID).value
+
+        XCTAssertTrue(saved)
+        XCTAssertEqual(preferences.deleteCalls.map { $0.map(\.value) }, [[legacy]])
+
+        // Followed again here (as the bioguide ID), then unfollowed: that value.
+        _ = await user.toggleMemberSubscription(manifestId: Self.memberID).value
+        _ = await user.toggleMemberSubscription(manifestId: Self.memberID).value
+        XCTAssertEqual(preferences.deleteCalls.last?.map(\.value), [Self.memberID])
+    }
+
+    /// Follow your representatives on the departed-follows notice reports to the notice, not to the shared message;
+    /// setup's and Profile's follow still set it.
+    func testAFailedFollowOfTheRepresentativesCanLeaveTheSharedMessageAlone() async {
+        let preferences = FakePreferencesService()
+        let user = await signedInUser(preferences)
+        preferences.putError = Self.offline
+
+        do {
+            try await user.subscribeToCongressMembers(manifestIds: [Self.memberID, "W000805"], reportsFailure: false)
+            XCTFail("the follow failed")
+        } catch {}
+        XCTAssertEqual(user.profile.subscribedMemberIDs, [], "put back")
+        XCTAssertNil(user.errorMessage)
+
+        do {
+            try await user.subscribeToCongressMembers(manifestIds: [Self.memberID])
+            XCTFail("the follow failed")
+        } catch {}
+        XCTAssertEqual(user.errorMessage, "Couldn't follow those members.", "as before")
+    }
+
     // MARK: - The bill page
 
     // The page tests are not async: a hosted page needs the main run loop, which an async test holds.
