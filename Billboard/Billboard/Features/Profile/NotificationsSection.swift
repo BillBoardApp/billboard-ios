@@ -298,9 +298,7 @@ struct NotificationsSection: View {
             case .failedBills: await store.setNotifyFailed(enabled)
             case .weeklyBrief:
                 // A choice the server stored replaces one kept from this account's last sign-out here.
-                if await store.setNotifyWeeklyBrief(enabled) {
-                    WeeklyBriefPushSwitch().forgetKeptChoice(accountID: userStore.profile.id)
-                }
+                await WeeklyBriefPushSwitch().saveFromProfile(enabled, store: store, accountID: userStore.profile.id)
             }
         }
     }

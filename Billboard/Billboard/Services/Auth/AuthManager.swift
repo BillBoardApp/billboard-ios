@@ -224,8 +224,8 @@ final class AuthManager: ObservableObject {
 
         let userId = await currentUserIdForLocalPurge()
         // UX-28 B (a project decision, 2026-11-26): while the session still works, keep this account's Weekly Brief
-        // push choice for its next sign-in here and turn the push off for this device. At most about 3 s; it never
-        // fails sign-out.
+        // push choice for its next sign-in here and turn the push off for this device, after any Weekly Brief write
+        // still out. At most about 3 s; it never fails sign-out.
         await weeklyBriefSwitch.prepareForSignOut(accountID: userId)
         let result = await Amplify.Auth.signOut()
         purgeLocalDataForSignOut(userId: userId)
@@ -271,7 +271,7 @@ final class AuthManager: ObservableObject {
             AppLog.auth.info("deleteUser: account already removed by the backend; clearing the local session")
             _ = await Amplify.Auth.signOut()
         }
-        weeklyBriefSwitch.forgetKeptChoice(accountID: userId)
+        weeklyBriefSwitch.forgetAtAccountDeletion(accountID: userId)
     }
 
     private static func indicatesAccountAlreadyDeleted(_ error: AuthError) -> Bool {
@@ -289,7 +289,7 @@ final class AuthManager: ObservableObject {
     /// After account deletion (`deleteCurrentAccount`): clears the device and sends nothing, the Weekly Brief push
     /// included, and forgets any choice kept for the account (UX-28 B).
     func setSignedOutLocally(userId: String? = nil) {
-        weeklyBriefSwitch.forgetKeptChoice(accountID: userId)
+        weeklyBriefSwitch.forgetAtAccountDeletion(accountID: userId)
         purgeLocalDataForSignOut(userId: userId)
         markSignedOut()
     }
@@ -301,9 +301,10 @@ final class AuthManager: ObservableObject {
 
     func recoverFromInvalidSession(message: String) async {
         let userId = await currentUserIdForLocalPurge()
-        // The session can send nothing, but the account's Weekly Brief push choice is kept for its next sign-in, as at
-        // a sign-out (UX-28 B), before the purge removes app 1.2's switch.
-        weeklyBriefSwitch.keepChoiceForNextSignIn(accountID: userId)
+        // The session can send nothing, so the account's Sunday push goes on reaching this device until it signs in
+        // here again. Its Weekly Brief push choice is kept for that sign-in, as at a sign-out (UX-28 B), before the
+        // purge removes app 1.2's switch.
+        weeklyBriefSwitch.prepareForSignOutWithoutSession(accountID: userId)
         _ = await Amplify.Auth.signOut()
         purgeLocalDataForSignOut(userId: userId)
         username = nil

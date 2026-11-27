@@ -2,25 +2,35 @@ import CryptoKit
 import Foundation
 import os
 
-/// The Weekly Brief push switch's steps outside Profile (UX-28 B), in one type so the sign-out handling can change in
-/// one place:
+/// The Weekly Brief push switch's steps outside Profile's view (UX-28 B), in one type so the sign-out handling can
+/// change in one place:
 ///
 /// - At the signed-in bootstrap (`syncAtSignIn`): the choice kept from the account's last sign-out on this device is
 ///   sent back, then, once, app 1.2's "Weekly Brief in Updates" switch becomes the push's. Only a device whose row
 ///   says true gets the push (a project decision, D54).
+/// - Profile's switch (`saveFromProfile`): a choice the server stored replaces a kept one.
 /// - Before sign-out (`prepareForSignOut`; a project decision, 2026-11-26): the account's choice is kept on this
 ///   device, and the server is asked, for at most `signOutLimit`, to stop the push to this device. Its lock-screen
 ///   text names the bills the person voted on, and a signed-out phone keeps its row.
-/// - At account deletion (`forgetKeptChoice`): nothing is sent, and the kept choice goes.
+/// - At account deletion (`forgetAtAccountDeletion`): nothing is sent, and the kept choice goes.
 ///
-/// The kept choice is one key per account, named by a hash of the account id (`keptChoiceKey`), never the raw id.
-/// Neither `UserLocalDataPurge` nor `WeeklyDigestStore.clearCache` removes it.
+/// The kept choice is one Keychain item per account, this device only, named by a hash of the account id
+/// (`keptChoiceKey`), never the raw id. No sign-out purge removes it, and like the device id the server's row is
+/// keyed by (`DeviceIdStore`) it outlives a reinstall.
+///
+/// A sign-out can begin while the sign-in copy or a Profile save is out: sign-out waits for its own request with
+/// the session still working. `WeeklyBriefSignOutGate` keeps them apart: such a write sends and saves nothing once
+/// the sign-out began, and the sign-out waits for its request first, so the off is the last the server gets.
 struct WeeklyBriefPushSwitch {
     var service: any DeviceNotificationSettingsServicing = DeviceNotificationSettingsService.Live()
     var defaults: UserDefaults = .standard
+    /// Where the kept choices live.
+    var keptChoices: KeychainStore = WeeklyBriefPushSwitch.keptChoiceKeychain
     var deviceID: () -> String = { DeviceIdStore.getOrCreate() }
-    /// How long sign-out waits for the server to turn the push off.
+    /// How long sign-out waits for the Weekly Brief writes out and then for the server to turn the push off.
     var signOutLimit: Duration = .seconds(3)
+    /// Keeps this device's Weekly Brief writes and its sign-outs apart.
+    var gate: WeeklyBriefSignOutGate = .shared
 
     // MARK: - Sign-in
 
@@ -33,14 +43,24 @@ struct WeeklyBriefPushSwitch {
     ///    flag, so a failure tries again at the next launch.
     ///
     /// The server's answer is saved on the device, as Profile saves it, for the switches and foreground pushes.
-    /// Returns it, or nil when nothing was read.
+    /// Returns it, or nil when nothing was read. A sign-out that begins while a request is out, or a bootstrap that
+    /// stops, ends the copy: it sends and saves nothing more, and returns nil.
     @discardableResult
     func syncAtSignIn(accountID: String) async -> DeviceNotificationSettings? {
         guard let accountID = accountID.trimmedNonEmpty else { return nil }
+        let signOuts = gate.signOuts
+        return await gate.run { await copyAtSignIn(accountID: accountID, signOuts: signOuts) }
+    }
+
+    private func copyAtSignIn(accountID: String, signOuts: Int) async -> DeviceNotificationSettings? {
         let device = deviceID()
+        let isStillSignedIn = { gate.signOuts == signOuts && !Task.isCancelled }
+        guard isStillSignedIn() else { return nil }
 
         if let kept = keptChoice(accountID: accountID) {
-            guard let saved = await storeWeeklyBrief(kept, deviceID: device) else {
+            let saved = await storeWeeklyBrief(kept, deviceID: device)
+            guard isStillSignedIn() else { return Self.logStopped() }
+            guard let saved else {
                 AppLog.push.notice("Weekly Brief switch: the choice kept at sign-out is not stored yet; it is sent again next launch")
                 return nil
             }
@@ -58,6 +78,7 @@ struct WeeklyBriefPushSwitch {
             AppLog.push.notice("Weekly Brief switch: the settings did not load; the copy is tried again next launch")
             return nil
         }
+        guard isStillSignedIn() else { return Self.logStopped() }
 
         if current.notifyWeeklyBrief != nil {
             defaults.removeObject(forKey: WeeklyDigestStore.legacySettingsKey(scope: accountID))
@@ -65,7 +86,9 @@ struct WeeklyBriefPushSwitch {
             return current
         }
 
-        guard let saved = await storeWeeklyBrief(legacyChoice(accountID: accountID) ?? true, deviceID: device) else {
+        let saved = await storeWeeklyBrief(legacyChoice(accountID: accountID) ?? true, deviceID: device)
+        guard isStillSignedIn() else { return Self.logStopped() }
+        guard let saved else {
             AppLog.push.notice("Weekly Brief switch: the copy of the earlier switch is not stored yet; it is tried again next launch")
             adopt(current)
             return current
@@ -74,6 +97,11 @@ struct WeeklyBriefPushSwitch {
         adopt(saved)
         AppLog.push.info("Weekly Brief switch: the earlier switch is copied to the server")
         return saved
+    }
+
+    private static func logStopped() -> DeviceNotificationSettings? {
+        AppLog.push.notice("Weekly Brief switch: a sign-out began while the copy was out; it saves nothing")
+        return nil
     }
 
     /// Sends `enabled` for this device: the answer when it carries the flag, else nil (a failure, or a server that
@@ -89,16 +117,44 @@ struct WeeklyBriefPushSwitch {
         NotificationSettingsStore.saveLocally(settings, defaults: defaults)
     }
 
+    // MARK: - Profile
+
+    /// Profile's Weekly Brief switch (`NotificationSettingsStore.setNotifyWeeklyBrief`), for the signed-in account
+    /// `accountID`. A choice the server stored replaces one kept from this account's last sign-out here, unless a
+    /// sign-out began while the save was out: that sign-out kept the choice afresh.
+    func saveFromProfile(_ enabled: Bool, store: NotificationSettingsStore, accountID: String?) async {
+        let signOuts = gate.signOuts
+        let stored = await gate.run { await store.setNotifyWeeklyBrief(enabled) }
+        guard stored, gate.signOuts == signOuts else { return }
+        forgetKeptChoice(accountID: accountID)
+    }
+
     // MARK: - Sign-out
 
-    /// Before sign-out, while the session still works (`AuthManager.signOut`): keeps the account's choice
-    /// (`keepChoiceForNextSignIn`), then asks the server to turn the push off for this device. Best effort: sign-out
-    /// waits at most `signOutLimit`, and then goes on while the request is cancelled. Never throws.
+    /// Before sign-out, while the session still works (`AuthManager.signOut`): keeps the account's choice, then asks
+    /// the server to turn the push off for this device. A Weekly Brief write still out (the sign-in copy, a Profile
+    /// save) ends first, for at most half of `signOutLimit`, then is cancelled, so the off is the last the server
+    /// gets. Best effort: sign-out waits at most `signOutLimit` in all, and then goes on while the request is
+    /// cancelled. Never throws.
     func prepareForSignOut(accountID: String?) async {
-        keepChoiceForNextSignIn(accountID: accountID)
+        let deadline = ContinuousClock.now + signOutLimit
+        let writesOut = gate.beginSignOut()
+        keep(accountID: accountID)
+
+        if !writesOut.isEmpty {
+            let ended = await Self.waitAtMost(signOutLimit / 2) { () -> Bool in
+                for write in writesOut { await write.value }
+                return true
+            }
+            writesOut.forEach { $0.cancel() }
+            if ended != true {
+                AppLog.push.notice("Weekly Brief switch: a write was still out at sign-out; it is cancelled")
+            }
+        }
+
         let device = deviceID()
         let service = service
-        let answer = await Self.waitAtMost(signOutLimit) {
+        let answer = await Self.waitAtMost(deadline - ContinuousClock.now) {
             (try? await service.updateWeeklyBrief(deviceID: device, enabled: false))?.notifyWeeklyBrief
         }
         switch answer {
@@ -111,12 +167,21 @@ struct WeeklyBriefPushSwitch {
         }
     }
 
-    /// Keeps the account's choice (`effectiveChoice`) under its hashed key for its next sign-in here, before the
-    /// sign-out purge removes what it is read from. A sign-out whose session no longer works
-    /// (`AuthManager.recoverFromInvalidSession`) keeps it too, though it can send nothing.
-    func keepChoiceForNextSignIn(accountID: String?) {
+    /// A sign-out whose session no longer works (`AuthManager.recoverFromInvalidSession`): it can send nothing, so
+    /// the account's Sunday push goes on reaching this device until the account signs in here again. The choice is
+    /// kept, as at a sign-out, before the purge removes what it is read from, and a write still out saves nothing.
+    func prepareForSignOutWithoutSession(accountID: String?) {
+        gate.beginSignOut().forEach { $0.cancel() }
+        keep(accountID: accountID)
+    }
+
+    /// Keeps the account's choice (`effectiveChoice`) under its hashed key for its next sign-in here.
+    private func keep(accountID: String?) {
         guard let accountID = accountID.trimmedNonEmpty else { return }
-        defaults.set(effectiveChoice(accountID: accountID), forKey: Self.keptChoiceKey(accountID: accountID))
+        let value = effectiveChoice(accountID: accountID) ? Self.keptOn : Self.keptOff
+        if !keptChoices.set(value, account: Self.keptChoiceKey(accountID: accountID)) {
+            AppLog.push.error("Weekly Brief switch: the choice could not be kept on this device")
+        }
     }
 
     /// The account's choice on this device: one kept from its last sign-out and not sent back yet; else the server's
@@ -129,26 +194,50 @@ struct WeeklyBriefPushSwitch {
             ?? true
     }
 
+    // MARK: - Account deletion
+
+    /// After account deletion (`AuthManager.deleteCurrentAccount` and `setSignedOutLocally`): nothing is sent, a
+    /// write still out saves nothing, and the account's kept choice goes.
+    func forgetAtAccountDeletion(accountID: String?) {
+        gate.beginSignOut().forEach { $0.cancel() }
+        forgetKeptChoice(accountID: accountID)
+    }
+
     // MARK: - The kept choice
 
-    /// Removes the choice kept for `accountID`: at account deletion, where nothing is sent, and once the server stored
-    /// a newer one (Profile's switch, or `syncAtSignIn`).
+    /// Removes the choice kept for `accountID`, once the server stored a newer one, or at account deletion.
     func forgetKeptChoice(accountID: String?) {
         guard let accountID = accountID.trimmedNonEmpty else { return }
-        defaults.removeObject(forKey: Self.keptChoiceKey(accountID: accountID))
+        keptChoices.delete(account: Self.keptChoiceKey(accountID: accountID))
     }
 
     /// The choice kept for `accountID`, if any.
     func keptChoice(accountID: String) -> Bool? {
-        defaults.object(forKey: Self.keptChoiceKey(accountID: accountID)) as? Bool
+        switch keptChoices.string(account: Self.keptChoiceKey(accountID: accountID)) {
+        case Self.keptOn: return true
+        case Self.keptOff: return false
+        default: return nil
+        }
     }
 
-    nonisolated static let keptChoiceItemPrefix = "BillBoard.weeklyBrief.keptChoice.v1."
+    /// The Keychain the kept choices live in: the app's, readable after the first unlock, this device only (never
+    /// in a backup that is restored onto another device), as `DeviceIdStore` keeps the device id.
+    nonisolated static let keptChoiceKeychain = KeychainStore(accessibility: .afterFirstUnlockThisDeviceOnly)
 
-    /// The key of the choice kept for `accountID`: its SHA-256 hash in hex, so the raw id is never written as a key.
+    nonisolated static let keptChoiceItemPrefix = "weekly_brief_kept_choice.v1."
+    private nonisolated static let keptOn = "on"
+    private nonisolated static let keptOff = "off"
+
+    /// The Keychain item name of the choice kept for `accountID`: its SHA-256 hash in hex, so the raw id is never
+    /// written.
     nonisolated static func keptChoiceKey(accountID: String) -> String {
         let hash = SHA256.hash(data: Data(accountID.utf8))
         return keptChoiceItemPrefix + hash.map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Removes every kept choice on this device (a UI test's fresh start, `AppLaunchOptions`).
+    nonisolated static func forgetAllKeptChoices(in keychain: KeychainStore = keptChoiceKeychain) {
+        keychain.deleteAll(accountPrefix: keptChoiceItemPrefix)
     }
 
     // MARK: - App 1.2's switch
@@ -191,5 +280,45 @@ struct WeeklyBriefPushSwitch {
             return result
         }
         return nil
+    }
+}
+
+/// Keeps this device's Weekly Brief writes (the sign-in copy, a Profile save) and its sign-outs apart. Sign-out
+/// sends its off while the session still works, so a write can still be out then. Once a sign-out began
+/// (`beginSignOut`), a write started before it sends and saves nothing more: the purge has cleared the account's
+/// settings on the device, and the sign-out has kept the account's choice. The sign-out waits for the writes out
+/// before it sends the off.
+@MainActor
+final class WeeklyBriefSignOutGate {
+    static let shared = WeeklyBriefSignOutGate()
+
+    /// Sign-outs and account deletions on this device since launch. A write compares it with the count when it began.
+    private(set) var signOuts = 0
+    /// The writes out now, each until it ends. Each forwards a cancel to its write.
+    private var writesOut: [UUID: Task<Void, Never>] = [:]
+
+    /// Runs `write` as a write a sign-out waits for, and gives its result. A cancel of the caller cancels it.
+    func run<Value: Sendable>(_ write: @escaping @MainActor () async -> Value) async -> Value {
+        let task = Task { await write() }
+        let id = UUID()
+        writesOut[id] = Task {
+            await withTaskCancellationHandler {
+                _ = await task.value
+            } onCancel: {
+                task.cancel()
+            }
+        }
+        defer { writesOut[id] = nil }
+        return await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    /// Counts a sign-out (or an account deletion) and gives the writes out, for it to wait for or cancel.
+    func beginSignOut() -> [Task<Void, Never>] {
+        signOuts += 1
+        return Array(writesOut.values)
     }
 }

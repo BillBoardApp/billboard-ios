@@ -24,6 +24,7 @@ enum AppLaunchOptions {
             // State that no longer lives in UserDefaults.
             UserStore.clearAllCachedProfiles()
             PushTokenStore.clear()
+            WeeklyBriefPushSwitch.forgetAllKeptChoices()
         }
 
         if ProcessInfo.processInfo.arguments.contains(maxHistoryWindowFlag) {
