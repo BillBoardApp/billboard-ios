@@ -6,13 +6,18 @@ struct PreferencesSummary: Equatable {
     let subscribedMemberIDs: [UUID]
     let watchedBillGUIDs: [String]
     let selectedBillContentTypes: [BillContentTypePreference]
+    /// What each followed member's preference rows store, by the member's UUID (REL-46 A4): a bioguide ID ("K000384"),
+    /// or the UUID string an older build wrote. An unfollow names these values, since the server deletes the rows
+    /// whose stored value it is given.
+    let memberPreferenceValues: [UUID: [String]]
 
     static let empty = PreferencesSummary(
         subscribedSubCategories: [],
         subscribedLifeAreas: [],
         subscribedMemberIDs: [],
         watchedBillGUIDs: [],
-        selectedBillContentTypes: []
+        selectedBillContentTypes: [],
+        memberPreferenceValues: [:]
     )
 }
 
@@ -60,6 +65,16 @@ enum PreferencesInterpreter {
         )
         .sorted { $0.uuidString < $1.uuidString }
 
+        // The rows' own values, kept beside the UUIDs they are read as, each once and sorted.
+        var memberPreferenceValues: [UUID: [String]] = [:]
+        for item in preferences where item.kind == .congressMember {
+            let raw = item.value
+            guard !raw.isEmpty else { continue }
+            let uuid = UUID(uuidString: raw) ?? UUID.deterministic(from: raw)
+            memberPreferenceValues[uuid, default: []].append(raw)
+        }
+        memberPreferenceValues = memberPreferenceValues.mapValues { Array(Set($0)).sorted() }
+
         let watchedBillGUIDs = Array(
             Set(
                 preferences
@@ -89,7 +104,8 @@ enum PreferencesInterpreter {
             subscribedLifeAreas: subscribedLifeAreas,
             subscribedMemberIDs: subscribedMemberIDs,
             watchedBillGUIDs: watchedBillGUIDs,
-            selectedBillContentTypes: selectedBillContentTypes
+            selectedBillContentTypes: selectedBillContentTypes,
+            memberPreferenceValues: memberPreferenceValues
         )
     }
 }
