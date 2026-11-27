@@ -32,6 +32,18 @@ enum PreferencesMutations {
         return cleaned ?? uuid.uuidString
     }
 
+    /// The values a DELETE must name to unfollow a member (REL-46 A4): what its preference rows store, each once
+    /// (`UserProfile.memberPreferenceValues`: a bioguide ID, or the UUID string an older build wrote), else the
+    /// member's id in the members list, else its UUID string (`congressMemberItemValue`). The server deletes the rows
+    /// whose stored value it is given, so a follow saved as a UUID string goes only when that string is sent.
+    static func congressMemberDeleteValues(storedValues: [String], manifestId: String?, uuid: UUID) -> [String] {
+        var seen = Set<String>()
+        let stored = storedValues
+            .compactMap(\.trimmedNonEmpty)
+            .filter { seen.insert($0).inserted }
+        return stored.isEmpty ? [congressMemberItemValue(manifestId: manifestId, uuid: uuid)] : stored
+    }
+
     static func congressMemberItems(values: [String]) -> [PreferencesItem] {
         values.map { value in
             PreferencesItem(subCategory: nil, preference: value, category: "Congress", type: "Congress Member")

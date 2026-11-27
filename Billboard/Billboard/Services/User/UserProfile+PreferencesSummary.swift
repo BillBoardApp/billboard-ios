@@ -7,7 +7,8 @@ extension UserProfile {
             subscribedLifeAreas: summary.subscribedLifeAreas,
             subscribedMemberIDs: summary.subscribedMemberIDs,
             watchedBillGUIDs: summary.watchedBillGUIDs,
-            selectedBillContentTypes: summary.selectedBillContentTypes
+            selectedBillContentTypes: summary.selectedBillContentTypes,
+            memberPreferenceValues: summary.memberPreferenceValues
         )
     }
 
@@ -20,5 +21,36 @@ extension UserProfile {
         let topics = SubscriptionsConfig.canonicalTopics(subscribedSubCategories)
             .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
         return updating(subscribedSubCategories: topics)
+    }
+
+    // MARK: - Followed members' stored values (REL-46 A4)
+
+    /// The values one `DELETE /preferences` names to unfollow `memberIDs`, in UUID order: for each, what its rows
+    /// store, else its id in `manifestIDs`, else its UUID string (`PreferencesMutations.congressMemberDeleteValues`).
+    func congressMemberDeleteValues(for memberIDs: Set<UUID>, manifestIDs: [UUID: String]) -> [String] {
+        memberIDs
+            .sorted { $0.uuidString < $1.uuidString }
+            .flatMap { memberID in
+                PreferencesMutations.congressMemberDeleteValues(
+                    storedValues: memberPreferenceValues[memberID] ?? [],
+                    manifestId: manifestIDs[memberID],
+                    uuid: memberID
+                )
+            }
+    }
+
+    /// This profile with `manifestIds` noted as what their members' rows store: a follow just saved them.
+    func rememberingMemberPreferenceValues(_ manifestIds: [String]) -> UserProfile {
+        var values = memberPreferenceValues
+        for manifestId in manifestIds {
+            let memberID = UUID.deterministic(from: manifestId)
+            values[memberID] = Array(Set(values[memberID] ?? []).union([manifestId])).sorted()
+        }
+        return updating(memberPreferenceValues: values)
+    }
+
+    /// This profile without the stored values of `memberIDs`: their unfollow saved.
+    func forgettingMemberPreferenceValues(_ memberIDs: Set<UUID>) -> UserProfile {
+        updating(memberPreferenceValues: memberPreferenceValues.filter { !memberIDs.contains($0.key) })
     }
 }

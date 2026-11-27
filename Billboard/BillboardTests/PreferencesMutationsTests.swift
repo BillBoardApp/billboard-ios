@@ -146,6 +146,25 @@ final class PreferencesMutationsTests: XCTestCase {
         XCTAssertEqual(PreferencesMutations.congressMemberItemValue(manifestId: "   ", uuid: uuid), uuid.uuidString)
     }
 
+    /// An unfollow names what the rows store (REL-46 A4), each once; with nothing stored, the manifest id, then the UUID.
+    @MainActor
+    func testCongressMemberDeleteValuesNameTheStoredValues() {
+        let uuid = UUID.deterministic(from: "A000360")
+        let legacy = uuid.uuidString
+
+        XCTAssertEqual(
+            PreferencesMutations.congressMemberDeleteValues(storedValues: [legacy], manifestId: "A000360", uuid: uuid),
+            [legacy],
+            "a row an older build stored as the UUID string"
+        )
+        XCTAssertEqual(
+            PreferencesMutations.congressMemberDeleteValues(storedValues: ["A000360", " A000360 ", legacy, ""], manifestId: nil, uuid: uuid),
+            ["A000360", legacy]
+        )
+        XCTAssertEqual(PreferencesMutations.congressMemberDeleteValues(storedValues: [], manifestId: " A000360 ", uuid: uuid), ["A000360"])
+        XCTAssertEqual(PreferencesMutations.congressMemberDeleteValues(storedValues: ["  "], manifestId: nil, uuid: uuid), [legacy])
+    }
+
     @MainActor
     func testCongressMemberItems() {
         let items = PreferencesMutations.congressMemberItems(values: ["A000360"])

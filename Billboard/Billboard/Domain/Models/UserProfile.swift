@@ -82,6 +82,66 @@ struct UserProfile: Codable, Equatable, Sendable {
     let subscribedMemberIDs: [UUID]
     let watchedBillGUIDs: [String]
     let selectedBillContentTypes: [BillContentTypePreference]
+    /// What each followed member's preference rows store, by the member's UUID (REL-46 A4;
+    /// `PreferencesSummary.memberPreferenceValues`): an unfollow names these values. Empty in a profile cached before
+    /// 1.3, until the preferences refresh.
+    let memberPreferenceValues: [UUID: [String]]
+
+    init(
+        id: String,
+        email: String,
+        district: String,
+        state: String,
+        avatarName: String?,
+        subscribedSubCategories: [String],
+        subscribedLifeAreas: [String],
+        subscribedMemberIDs: [UUID],
+        watchedBillGUIDs: [String],
+        selectedBillContentTypes: [BillContentTypePreference],
+        memberPreferenceValues: [UUID: [String]] = [:]
+    ) {
+        self.id = id
+        self.email = email
+        self.district = district
+        self.state = state
+        self.avatarName = avatarName
+        self.subscribedSubCategories = subscribedSubCategories
+        self.subscribedLifeAreas = subscribedLifeAreas
+        self.subscribedMemberIDs = subscribedMemberIDs
+        self.watchedBillGUIDs = watchedBillGUIDs
+        self.selectedBillContentTypes = selectedBillContentTypes
+        self.memberPreferenceValues = memberPreferenceValues
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case email
+        case district
+        case state
+        case avatarName
+        case subscribedSubCategories
+        case subscribedLifeAreas
+        case subscribedMemberIDs
+        case watchedBillGUIDs
+        case selectedBillContentTypes
+        case memberPreferenceValues
+    }
+
+    /// A profile cached by an older build has no `memberPreferenceValues`; it reads as empty.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        email = try container.decode(String.self, forKey: .email)
+        district = try container.decode(String.self, forKey: .district)
+        state = try container.decode(String.self, forKey: .state)
+        avatarName = try container.decodeIfPresent(String.self, forKey: .avatarName)
+        subscribedSubCategories = try container.decode([String].self, forKey: .subscribedSubCategories)
+        subscribedLifeAreas = try container.decode([String].self, forKey: .subscribedLifeAreas)
+        subscribedMemberIDs = try container.decode([UUID].self, forKey: .subscribedMemberIDs)
+        watchedBillGUIDs = try container.decode([String].self, forKey: .watchedBillGUIDs)
+        selectedBillContentTypes = try container.decode([BillContentTypePreference].self, forKey: .selectedBillContentTypes)
+        memberPreferenceValues = try container.decodeIfPresent([UUID: [String]].self, forKey: .memberPreferenceValues) ?? [:]
+    }
 
     nonisolated var effectiveSelectedBillContentTypes: Set<BillContentTypePreference> {
         let explicit = Set(selectedBillContentTypes)
@@ -119,7 +179,8 @@ struct UserProfile: Codable, Equatable, Sendable {
         subscribedLifeAreas: [String]? = nil,
         subscribedMemberIDs: [UUID]? = nil,
         watchedBillGUIDs: [String]? = nil,
-        selectedBillContentTypes: [BillContentTypePreference]? = nil
+        selectedBillContentTypes: [BillContentTypePreference]? = nil,
+        memberPreferenceValues: [UUID: [String]]? = nil
     ) -> UserProfile {
         UserProfile(
             id: id ?? self.id,
@@ -131,7 +192,8 @@ struct UserProfile: Codable, Equatable, Sendable {
             subscribedLifeAreas: subscribedLifeAreas ?? self.subscribedLifeAreas,
             subscribedMemberIDs: subscribedMemberIDs ?? self.subscribedMemberIDs,
             watchedBillGUIDs: watchedBillGUIDs ?? self.watchedBillGUIDs,
-            selectedBillContentTypes: selectedBillContentTypes ?? self.selectedBillContentTypes
+            selectedBillContentTypes: selectedBillContentTypes ?? self.selectedBillContentTypes,
+            memberPreferenceValues: memberPreferenceValues ?? self.memberPreferenceValues
         )
     }
 }
