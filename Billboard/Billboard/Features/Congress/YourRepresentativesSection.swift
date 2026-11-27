@@ -34,6 +34,13 @@ struct YourRepresentativesSection: View {
         return []
     }
 
+    /// The profile follows every representative listed (UX-39b): Members you follow leaves them out, so this section
+    /// says they are followed.
+    private var followsRepresentatives: Bool {
+        let followed = Set(userStore.profile.subscribedMemberIDs)
+        return !representatives.isEmpty && representatives.allSatisfy { followed.contains(UUID.deterministic(from: $0.id)) }
+    }
+
     private var billsAreReady: Bool {
         billsStore.hasLoadedOnce || !billsStore.manifestItems.isEmpty
     }
@@ -65,7 +72,8 @@ struct YourRepresentativesSection: View {
             },
             onRetry: {
                 Task { await congressManifestStore.load(forceRefresh: true) }
-            }
+            },
+            followsRepresentatives: followsRepresentatives
         )
         .onAppear { refreshBillCounts() }
         .onChange(of: countRefreshKey) { _, _ in
@@ -89,8 +97,14 @@ struct YourRepresentativesContent: View {
     let onAddAddress: () -> Void
     /// "Try again" when the members could not be loaded.
     var onRetry: (() -> Void)? = nil
+    /// The profile follows every representative listed: a quiet line under them says so (UX-39b), since Members you
+    /// follow leaves them out.
+    var followsRepresentatives: Bool = false
 
     static let title = "Your representatives"
+    /// The quiet line under the representatives when the profile follows them all (UX-39b, project decision D11; the
+    /// location editor's words).
+    static let followsRepresentativesText = "You follow your representatives."
     static let loadingText = "Loading your representatives…"
     static let needsLocationText = "Add your address to see who represents you."
     static let unavailableText = "Your representatives aren't available right now. Pull down to try again."
@@ -173,6 +187,15 @@ struct YourRepresentativesContent: View {
                     .buttonStyle(RowButtonStyle())
                     .accessibilityIdentifier("congress.representatives.member.\(index)")
                 }
+            }
+
+            if followsRepresentatives {
+                Text(Self.followsRepresentativesText)
+                    .textRole(.body)
+                    .foregroundStyle(BillboardColors.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("congress.representatives.followed")
             }
         }
     }

@@ -19,6 +19,18 @@ struct CongressTab: View {
     /// under it (UX-48). It goes with the next Unfollow, a pull to refresh, or once the member is no longer followed
     /// (unfollowed on their page), when the line would no longer be true.
     @State private var unfollowFailure: CongressMemberManifestItem?
+    /// Which of the departed-follows notice's saves failed (UX-48), so the notice says so while it is true.
+    @State private var departedFailure: DepartedFailure?
+    /// Follow your representatives is saving: the representatives count as followed at once, so the button keeps their
+    /// names and says "Following…" until the save ends.
+    @State private var representativesBeingFollowed: [String]?
+
+    private enum DepartedFailure: Equatable {
+        /// The Unfollow of these members failed; it goes once none of them is followed.
+        case unfollow(Set<UUID>)
+        /// Follow your representatives failed; it goes once every representative is followed.
+        case followRepresentatives
+    }
 
     private var unfollowError: String? {
         unfollowFailure.map { CongressFollowedMembersSection.unfollowFailedText(memberName: $0.name) }
@@ -32,6 +44,49 @@ struct CongressTab: View {
 
     private var followedMembers: [CongressMemberManifestItem] {
         CongressTabModel.followedMembers(followedIDs: userStore.profile.subscribedMemberIDs, in: manifestStore.items)
+    }
+
+    /// The followed members without the user's representatives (UX-39b): Your representatives lists those.
+    private var followedSplit: CongressTabModel.FollowedMembersSplit {
+        CongressTabModel.splitFollowedMembers(
+            followedIDs: userStore.profile.subscribedMemberIDs,
+            state: userStore.profile.state,
+            district: userStore.profile.district,
+            in: manifestStore.items
+        )
+    }
+
+    /// Followed members who left Congress (REL-46 A4), once the follows are known and the members list loaded whole.
+    private var departedFollows: CongressTabModel.DepartedFollows? {
+        guard userStore.hasRefreshedOnce else { return nil }
+        return CongressTabModel.departedFollows(
+            followedIDs: userStore.profile.subscribedMemberIDs,
+            manifest: manifestStore.items,
+            archive: userStore.archivedFollowedMembers,
+            manifestLoadedWithoutError: manifestStore.loadedWithoutError
+        )
+    }
+
+    /// The departed-follows notice: Follow your representatives only with an address and a representative not followed.
+    private func departedNotice(
+        _ departed: CongressTabModel.DepartedFollows?,
+        split: CongressTabModel.FollowedMembersSplit
+    ) -> CongressDepartedFollowsNotice.Content? {
+        guard let departed else { return nil }
+        let toFollow = hasUserState ? split.unfollowedRepresentatives.map(\.name) : []
+        let errorText: String?
+        switch departedFailure {
+        case .unfollow?: errorText = CongressDepartedFollowsNotice.unfollowFailedText
+        case .followRepresentatives?: errorText = toFollow.isEmpty ? nil : CongressDepartedFollowsNotice.followFailedText
+        case nil: errorText = nil
+        }
+        return CongressDepartedFollowsNotice.Content(
+            count: departed.count,
+            names: departed.names,
+            representativesToFollow: representativesBeingFollowed ?? toFollow,
+            isFollowingRepresentatives: representativesBeingFollowed != nil,
+            errorText: errorText
+        )
     }
 
     private var isLoadingFollowedMembers: Bool {
@@ -69,9 +124,41 @@ struct CongressTab: View {
         }
     }
 
+    /// The notice's Unfollow: every followed member who left, in one save. If it fails they come back, and the notice
+    /// says so.
+    private func unfollowDeparted() {
+        guard let departed = departedFollows else { return }
+        departedFailure = nil
+        let memberIDs = departed.memberIDs
+        let save = userStore.removeMembers(memberIDs)
+        Task {
+            guard await !save.value else { return }
+            departedFailure = .unfollow(Set(memberIDs))
+        }
+    }
+
+    /// The notice's Follow your representatives: the representatives not followed, only on this tap (D73). If the save
+    /// fails they are unfollowed again, and the notice says so.
+    private func followRepresentatives() {
+        guard representativesBeingFollowed == nil, hasUserState else { return }
+        let members = followedSplit.unfollowedRepresentatives
+        guard !members.isEmpty else { return }
+        departedFailure = nil
+        representativesBeingFollowed = members.map(\.name)
+        Task {
+            do {
+                try await userStore.subscribeToCongressMembers(manifestIds: members.map(\.id), reportsFailure: false)
+            } catch {
+                departedFailure = .followRepresentatives
+            }
+            representativesBeingFollowed = nil
+        }
+    }
+
     var body: some View {
         let manifest = manifestStore.items
         let followed = followedMembers
+        let split = followedSplit
         // The voting seats: the delegates are in the lists, not in the counts.
         let seats = CongressTabModel.chamberCounts(in: manifest)
         let houseCount = seats.house
@@ -97,10 +184,14 @@ struct CongressTab: View {
                 YourRepresentativesSection(historyWindow: historyWindow)
 
                 CongressFollowedMembersSection(
-                    members: followed,
+                    members: split.others,
                     isLoading: isLoadingFollowedMembers,
                     isUnavailable: areFollowedMembersUnavailable,
                     unfollowError: unfollowError,
+                    followsOnlyRepresentatives: split.followsOnlyRepresentatives,
+                    departed: departedNotice(departedFollows, split: split),
+                    onUnfollowDeparted: { unfollowDeparted() },
+                    onFollowRepresentatives: { followRepresentatives() },
                     onUnfollow: { unfollow($0) }
                 )
 
@@ -130,16 +221,29 @@ struct CongressTab: View {
         .billboardBackground()
         .refreshable {
             unfollowFailure = nil
+            departedFailure = nil
             await manifestStore.load(forceRefresh: true)
         }
         .task(id: isActive) {
             guard isActive else { return }
             await manifestStore.load(forceRefresh: false)
         }
+        // Keeps the followed members' names as this list gives them (REL-46 A4).
+        .onReceive(manifestStore.$items) { items in
+            userStore.archiveFollowedMembers(listedIn: items)
+        }
         .onChange(of: userStore.profile.subscribedMemberIDs) { _, followedIDs in
             // Unfollowed elsewhere: "Couldn't unfollow" is no longer true.
             if let failed = unfollowFailure, !CongressTabModel.isFollowed(failed, followedIDs: followedIDs) {
                 unfollowFailure = nil
+            }
+            switch departedFailure {
+            case .unfollow(let memberIDs)? where memberIDs.isDisjoint(with: followedIDs):
+                departedFailure = nil
+            case .followRepresentatives? where representativesBeingFollowed == nil && followedSplit.unfollowedRepresentatives.isEmpty:
+                departedFailure = nil
+            default:
+                break
             }
         }
         .accessibilityIdentifier("congress.screen")
@@ -222,16 +326,28 @@ enum CongressTabLayout {
 /// with the 36 pt monogram and an Unfollow capsule (under the name at accessibility sizes). Following
 /// members puts their bills on the Bills tab; their profile has the Follow button.
 struct CongressFollowedMembersSection: View {
+    /// The followed members to list: on the Congress tab, without the user's representatives (UX-39b), whom Your
+    /// representatives lists.
     let members: [CongressMemberManifestItem]
     let isLoading: Bool
     /// The profile follows members, but the members list could not be loaded.
     var isUnavailable: Bool = false
     /// Under the list, said to VoiceOver, after an Unfollow whose save failed (UX-48).
     var unfollowError: String? = nil
+    /// The only members followed are the user's representatives: the empty notice asks for others (UX-39b).
+    var followsOnlyRepresentatives: Bool = false
+    /// Followed members who left Congress (REL-46 A4): a notice above the list. Nil shows none.
+    var departed: CongressDepartedFollowsNotice.Content?
+    /// The notice's Unfollow.
+    var onUnfollowDeparted: () -> Void = {}
+    /// The notice's Follow your representatives.
+    var onFollowRepresentatives: () -> Void = {}
     let onUnfollow: (CongressMemberManifestItem) -> Void
 
     static let title = "Members you follow"
     static let emptyText = "Follow members to see their bills on your Bills tab."
+    /// The empty notice when the only members followed are the user's representatives (UX-39b, project decision D11).
+    static let onlyRepresentativesEmptyText = "Follow other members to see their bills on your Bills tab."
     static let unavailableText = "The members you follow aren't available right now. Pull down to try again."
     static let errorIdentifier = "congress.followed.error"
 
@@ -251,12 +367,20 @@ struct CongressFollowedMembersSection: View {
         VStack(alignment: .leading, spacing: CongressTabLayout.headToContent) {
             SectionHeader(Self.title, trailing: trailing)
 
+            if let departed {
+                CongressDepartedFollowsNotice(
+                    content: departed,
+                    onUnfollow: onUnfollowDeparted,
+                    onFollowRepresentatives: onFollowRepresentatives
+                )
+            }
+
             if isLoading {
                 CongressLoadingLine(text: "Loading members…")
             } else if members.isEmpty && isUnavailable {
                 RecordNotice(.couldNotLoad, title: "Couldn't load the members you follow", message: Self.unavailableText)
             } else if members.isEmpty {
-                RecordNotice(.nothingYet, title: Self.emptyText)
+                RecordNotice(.nothingYet, title: followsOnlyRepresentatives ? Self.onlyRepresentativesEmptyText : Self.emptyText)
                     .accessibilityIdentifier("congress.followed.empty")
             } else {
                 RollSheet {
