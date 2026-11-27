@@ -46,7 +46,7 @@ final class NotificationSettingsLoadTests: XCTestCase {
         let store = NotificationSettingsStore(defaults: defaults, service: FakeDeviceNotificationSettingsService())
 
         XCTAssertTrue(store.settings.notificationsEnabled)
-        XCTAssertEqual(Self.types(of: store.settings), [false, true, false, true, true], "New bills and Actions in Congress stay off")
+        XCTAssertEqual(Self.types(of: store.settings), [false, true, false, true, true, true], "New bills and Actions in Congress stay off")
         XCTAssertFalse(store.hasLoadedServerCopy)
     }
 
@@ -57,7 +57,7 @@ final class NotificationSettingsLoadTests: XCTestCase {
         defaults.set(false, forKey: AppNotificationStorage.notificationsEnabledKey)
         let masterOff = NotificationSettingsStore(defaults: defaults, service: FakeDeviceNotificationSettingsService())
         XCTAssertFalse(masterOff.settings.notificationsEnabled, "the master switch still comes from its own key")
-        XCTAssertEqual(Self.types(of: masterOff.settings), [true, true, true, true, true])
+        XCTAssertEqual(Self.types(of: masterOff.settings), [true, true, true, true, true, true])
     }
 
     // MARK: - Sign-out
@@ -100,7 +100,7 @@ final class NotificationSettingsLoadTests: XCTestCase {
         await store.load()
 
         XCTAssertEqual(store.errorMessage, NotificationSettingsStore.loadFailedMessage, "Pull down to try again")
-        XCTAssertEqual(Self.types(of: store.settings), [false, true, false, true, true])
+        XCTAssertEqual(Self.types(of: store.settings), [false, true, false, true, true, true])
         XCTAssertFalse(store.hasLoadedServerCopy)
 
         let model = NotificationsSectionModel(permission: .authorized, store: store)
@@ -154,7 +154,7 @@ final class NotificationSettingsLoadTests: XCTestCase {
 
         let sent = try XCTUnwrap(service.updateCalls.last)
         XCTAssertTrue(sent.notificationsEnabled)
-        XCTAssertEqual(Self.types(of: sent), [false, true, false, true, true])
+        XCTAssertEqual(Self.types(of: sent), [false, true, false, true, true, true])
     }
 
     // MARK: - A load that works
@@ -171,7 +171,7 @@ final class NotificationSettingsLoadTests: XCTestCase {
 
         XCTAssertTrue(store.hasLoadedServerCopy)
         XCTAssertNil(store.errorMessage)
-        XCTAssertEqual(Self.types(of: store.settings), [true, true, true, false, true], "the server's copy replaces the saved one")
+        XCTAssertEqual(Self.types(of: store.settings), [true, true, true, false, true, true], "the server's copy replaces the saved one")
         XCTAssertEqual(PushPresentationSettings.load(defaults: defaults)?.notifyPassed, false, "and is saved on the device")
         var model = NotificationsSectionModel(permission: .authorized, store: store)
         XCTAssertFalse(model.isMasterDisabled)
@@ -182,9 +182,76 @@ final class NotificationSettingsLoadTests: XCTestCase {
 
         XCTAssertEqual(store.errorMessage, NotificationSettingsStore.loadFailedMessage)
         XCTAssertTrue(store.hasLoadedServerCopy, "the server's copy has loaded once")
-        XCTAssertEqual(Self.types(of: store.settings), [true, true, true, false, true])
+        XCTAssertEqual(Self.types(of: store.settings), [true, true, true, false, true, true])
         model = NotificationsSectionModel(permission: .authorized, store: store)
         XCTAssertFalse(model.isMasterDisabled)
         XCTAssertFalse(model.areKindTogglesDisabled)
+    }
+
+    // MARK: - The Weekly Brief switch (UX-28 B)
+
+    /// The Weekly Brief switch saves on its own PUT (the device and the switch, no other switch), and the server's
+    /// answer is kept and saved on the device, where foreground pushes and the next launch read it.
+    func testTheWeeklyBriefSwitchSavesAloneAndIsKeptOnTheDevice() async throws {
+        let service = FakeDeviceNotificationSettingsService()
+        service.fetchResult = .success(Self.someTypesOff)
+        let store = NotificationSettingsStore(defaults: defaults, service: service)
+        await store.load()
+
+        let saved = await store.setNotifyWeeklyBrief(false)
+
+        XCTAssertTrue(saved)
+        XCTAssertEqual(service.weeklyBriefCalls.map(\.enabled), [false])
+        XCTAssertTrue(service.updateCalls.isEmpty, "the six-switch PUT is not sent")
+        XCTAssertNil(store.errorMessage)
+        XCTAssertEqual(store.settings.notifyWeeklyBrief, false)
+        XCTAssertEqual(Self.types(of: store.settings), [false, true, false, true, true, false])
+        XCTAssertEqual(PushPresentationSettings.load(defaults: defaults)?.notifyWeeklyBrief, false)
+        XCTAssertEqual(NotificationSettingsStore.savedSettings(defaults: defaults).notifyWeeklyBrief, false, "the next launch starts from it")
+    }
+
+    /// A failed Weekly Brief save turns the switch back and says "Couldn't save that change. Check your connection
+    /// and try again.", as the other switches do. So does an answer without the flag: a server that predates it
+    /// ignores the field and stores nothing.
+    func testAWeeklyBriefSaveThatIsNotStoredTurnsBack() async throws {
+        for requestFails in [true, false] {
+            let service = FakeDeviceNotificationSettingsService()
+            if requestFails {
+                service.weeklyBriefError = Self.offline
+            } else {
+                service.storesWeeklyBrief = false
+            }
+            let store = NotificationSettingsStore(defaults: defaults, service: service)
+            await store.load()
+            XCTAssertNil(store.settings.notifyWeeklyBrief, "precondition: not stored")
+
+            let saved = await store.setNotifyWeeklyBrief(false)
+
+            XCTAssertFalse(saved, "request fails: \(requestFails)")
+            XCTAssertEqual(service.weeklyBriefCalls.count, 1)
+            XCTAssertEqual(store.errorMessage, NotificationSettingsStore.saveFailedMessage)
+            XCTAssertNil(store.settings.notifyWeeklyBrief, "turned back (request fails: \(requestFails))")
+            XCTAssertTrue(NotificationKind.weeklyBrief.isOn(in: store.settings))
+            XCTAssertNil(PushPresentationSettings.load(defaults: defaults)?.notifyWeeklyBrief)
+        }
+    }
+
+    /// A change to the master switch or a bill type keeps the Weekly Brief flag the server answered with, and never
+    /// sends it (`DeviceNotificationSettingsService.switchesBody`).
+    func testAnotherSwitchKeepsTheWeeklyBriefFlag() async throws {
+        var server = DeviceNotificationSettings.allEnabled
+        server.notifyWeeklyBrief = false
+        let service = FakeDeviceNotificationSettingsService()
+        service.fetchResult = .success(server)
+        let store = NotificationSettingsStore(defaults: defaults, service: service)
+        await store.load()
+
+        await store.setNotifyNew(false)
+
+        XCTAssertEqual(service.updateCalls.count, 1)
+        XCTAssertTrue(service.weeklyBriefCalls.isEmpty)
+        XCTAssertEqual(store.settings.notifyWeeklyBrief, false)
+        let body = try JSONSerialization.jsonObject(with: try DeviceNotificationSettingsService.switchesBody(try XCTUnwrap(service.updateCalls.first)))
+        XCTAssertNil((body as? [String: Any])?["notify_weekly_brief"])
     }
 }

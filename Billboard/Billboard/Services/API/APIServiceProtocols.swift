@@ -194,7 +194,11 @@ extension VoteExportService {
 
 protocol DeviceNotificationSettingsServicing: Sendable {
     func fetchSettings(deviceID: String) async throws -> DeviceNotificationSettings
+    /// The master switch and the five bill types; never the Weekly Brief flag.
     func updateSettings(_ settings: DeviceNotificationSettings) async throws -> DeviceNotificationSettings
+    /// The Weekly Brief push switch alone (UX-28 B). The answer carries `notifyWeeklyBrief` only once the server
+    /// stored it.
+    func updateWeeklyBrief(deviceID: String, enabled: Bool) async throws -> DeviceNotificationSettings
 }
 
 extension DeviceNotificationSettingsService {
@@ -207,6 +211,10 @@ extension DeviceNotificationSettingsService {
 
         func updateSettings(_ settings: DeviceNotificationSettings) async throws -> DeviceNotificationSettings {
             try await DeviceNotificationSettingsService.updateSettings(settings)
+        }
+
+        func updateWeeklyBrief(deviceID: String, enabled: Bool) async throws -> DeviceNotificationSettings {
+            try await DeviceNotificationSettingsService.updateWeeklyBrief(deviceID: deviceID, enabled: enabled)
         }
     }
 }

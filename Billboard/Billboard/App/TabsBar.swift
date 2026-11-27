@@ -402,11 +402,7 @@ struct TabsBar: View {
             userProfile: userStore.profile,
             // The brief counts on Sunday and Monday only (UX-28): worked out for the time of each refresh, and
             // refreshed when the app becomes active.
-            unreadDigestCount: WeeklyDigestStore.unreadDigestCount(
-                digest: weeklyDigestStore.digest,
-                isEnabled: weeklyDigestStore.settings.isEnabled,
-                now: Date()
-            ),
+            unreadDigestCount: WeeklyDigestStore.unreadDigestCount(digest: weeklyDigestStore.digest, now: Date()),
             historyWindow: selectedBillboardHistoryWindow,
             voteStatesByBillID: billVoteStore.statesByBillId,
             companions: billsStore.companionGroupIndex
@@ -633,9 +629,6 @@ struct TabsBar: View {
                 scheduleTabBadgeRefresh()
             }
             .onReceive(weeklyDigestStore.$digest) { _ in
-                scheduleTabBadgeRefresh()
-            }
-            .onReceive(weeklyDigestStore.$settings) { _ in
                 scheduleTabBadgeRefresh()
             }
             .onChange(of: billboardHistoryWindowDays) { _, _ in

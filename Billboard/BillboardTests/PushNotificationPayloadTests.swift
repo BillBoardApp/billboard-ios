@@ -232,6 +232,29 @@ final class PushNotificationPayloadTests: XCTestCase {
         XCTAssertFalse(withBills.isWeeklyDigestRelevant)
     }
 
+    /// The Sunday push exactly as the server sends it (billboard-backend `weeklyBriefPushMessage`, its payload test):
+    /// a Weekly Brief, never a bill push.
+    @MainActor
+    func testTheServersSundayPushIsTheWeeklyBriefAndNoBillPush() throws {
+        let payload = PushNotificationPayload(userInfo: try Self.serversSundayPush())
+
+        XCTAssertTrue(payload.isWeeklyDigestRelevant)
+        XCTAssertEqual(payload.normalizedDigestID, "2026-11-22T15:00:00.000Z")
+        XCTAssertEqual(payload.domain, .weeklyDigest)
+        XCTAssertEqual(payload.allBillIds, [])
+        XCTAssertNil(payload.normalizedBillGuid)
+        XCTAssertFalse(payload.isBillAlertRelevant)
+        XCTAssertFalse(payload.isBillsManifestRelevant)
+        XCTAssertFalse(payload.isDistrictCheck)
+        XCTAssertEqual(payload.apsTitle, "Weekly Brief \u{00B7} Nov 15\u{2013}21")
+    }
+
+    /// The server's Sunday push, as APNs hands it to the app.
+    static func serversSundayPush() throws -> [AnyHashable: Any] {
+        let apns = #"{"aps":{"alert":{"title":"Weekly Brief \#u{00B7} Nov 15\#u{2013}21","body":"Includes Rural Broadband Access Act, Clean Water Act, and 1 more."},"sound":"default","thread-id":"weekly-brief"},"domain":"weekly_digest","notificationType":"digest","digestId":"2026-11-22T15:00:00.000Z"}"#
+        return try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(apns.utf8)) as? [AnyHashable: Any])
+    }
+
     // MARK: - Malformed input
 
     @MainActor
@@ -301,6 +324,57 @@ final class PushNotificationPayloadTests: XCTestCase {
         XCTAssertEqual(PushPresentationSettings.load(defaults: defaults)?.notifyPassed, false)
         let rewritten = try XCTUnwrap(defaults.data(forKey: PushPresentationSettings.snapshotKey))
         XCTAssertFalse(String(decoding: rewritten, as: UTF8.self).contains("device"))
+    }
+
+    /// UX-28 B: a Weekly Brief push that arrives while the app is open shows only while the master switch is on and
+    /// this device's Weekly Brief switch is not off. A switch the server has not stored yet (nil) shows it, as does
+    /// a device with nothing saved; a snapshot app 1.2 saved, with no such field, decodes and shows it.
+    @MainActor
+    func testTheWeeklyBriefShowsInTheForegroundUnlessItsSwitchIsOff() throws {
+        let suiteName = "PushPresentationSettingsTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let brief = PushNotificationPayload(userInfo: try Self.serversSundayPush())
+        func shows() -> Bool { PushPresentationSettings.allowsForegroundPresentation(of: brief, defaults: defaults) }
+
+        XCTAssertTrue(shows(), "nothing saved")
+
+        var settings = DeviceNotificationSettings.allEnabled
+        for (flag, expected) in [(true, true), (false, false), (nil, true)] as [(Bool?, Bool)] {
+            settings.notifyWeeklyBrief = flag
+            PushPresentationSettings.save(settings, defaults: defaults)
+            XCTAssertEqual(PushPresentationSettings.load(defaults: defaults)?.notifyWeeklyBrief, flag)
+            XCTAssertEqual(shows(), expected, "Weekly Brief \(String(describing: flag))")
+        }
+
+        // Every bill type off leaves the brief alone.
+        settings.notifyWeeklyBrief = true
+        settings.notifyNew = false
+        settings.notifyUpdated = false
+        settings.notifyAlert = false
+        settings.notifyPassed = false
+        settings.notifyFailed = false
+        PushPresentationSettings.save(settings, defaults: defaults)
+        XCTAssertTrue(shows(), "the bill types do not hide it")
+
+        // The master switch off hides it, in the snapshot or under its own key.
+        settings.notificationsEnabled = false
+        PushPresentationSettings.save(settings, defaults: defaults)
+        XCTAssertFalse(shows(), "master off in the snapshot")
+        settings.notificationsEnabled = true
+        PushPresentationSettings.save(settings, defaults: defaults)
+        defaults.set(false, forKey: AppNotificationStorage.notificationsEnabledKey)
+        XCTAssertFalse(shows(), "master off")
+        defaults.removeObject(forKey: AppNotificationStorage.notificationsEnabledKey)
+
+        // A snapshot app 1.2 saved has no Weekly Brief field.
+        let snapshot12 = #"{"notifications_enabled":true,"notify_new":true,"notify_updated":true,"notify_alert":true,"notify_passed":true,"notify_failed":true}"#
+        defaults.set(Data(snapshot12.utf8), forKey: PushPresentationSettings.snapshotKey)
+        let old = try XCTUnwrap(PushPresentationSettings.load(defaults: defaults), "a 1.2 snapshot decodes")
+        XCTAssertNil(old.notifyWeeklyBrief)
+        XCTAssertTrue(old.notifyAlert)
+        XCTAssertTrue(shows())
+        XCTAssertNil(NotificationSettingsStore.savedSettings(defaults: defaults).notifyWeeklyBrief)
     }
 
     // MARK: - "Updated" pushes for companion groups (APPF-23)

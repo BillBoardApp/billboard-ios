@@ -267,6 +267,9 @@ enum PushPresentationSettings {
         var notifyAlert: Bool
         var notifyPassed: Bool
         var notifyFailed: Bool
+        /// The Weekly Brief push switch (UX-28 B), nil while the server has not stored it. Optional, so a snapshot
+        /// app 1.2 saved, which has no such field, still decodes.
+        var notifyWeeklyBrief: Bool?
 
         init(_ settings: DeviceNotificationSettings) {
             notificationsEnabled = settings.notificationsEnabled
@@ -275,6 +278,7 @@ enum PushPresentationSettings {
             notifyAlert = settings.notifyAlert
             notifyPassed = settings.notifyPassed
             notifyFailed = settings.notifyFailed
+            notifyWeeklyBrief = settings.notifyWeeklyBrief
         }
 
         enum CodingKeys: String, CodingKey {
@@ -284,6 +288,7 @@ enum PushPresentationSettings {
             case notifyAlert = "notify_alert"
             case notifyPassed = "notify_passed"
             case notifyFailed = "notify_failed"
+            case notifyWeeklyBrief = "notify_weekly_brief"
         }
     }
 
@@ -326,8 +331,8 @@ enum PushPresentationSettings {
         }
         guard settings.notificationsEnabled else { return false }
 
-        // The weekly brief has its own setting, applied when it is scheduled.
-        if payload.isWeeklyDigestRelevant { return true }
+        // The Weekly Brief has its own switch (UX-28 B). Not stored yet (nil) shows it, as the server sent it.
+        if payload.isWeeklyDigestRelevant { return settings.notifyWeeklyBrief != false }
         // The district check has no setting of its own: only the switches above (D13).
         if payload.isDistrictCheck { return true }
         if payload.isBillAlertRelevant { return settings.notifyAlert }

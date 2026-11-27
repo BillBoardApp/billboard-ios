@@ -283,12 +283,6 @@ enum WeeklyDigestDateFormatter {
     }
 }
 
-struct WeeklyDigestSettings: Codable, Equatable {
-    var isEnabled: Bool
-
-    static let `default` = WeeklyDigestSettings(isEnabled: true)
-}
-
 enum WeeklyDigestContractError: LocalizedError, Equatable {
     case invalidDate(field: String, value: String)
     case invalidSectionKind(String)

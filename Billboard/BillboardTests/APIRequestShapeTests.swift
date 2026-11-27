@@ -5,7 +5,8 @@ import XCTest
 /// headers) by running it against a recording `APIClient` transport, and the headers every API
 /// request carries (spec C3 3.8 and 3.10, spec D 2.8.1, integration plan X16). Services with an
 /// Amplify session check before the request (preferences, device notification settings) are
-/// not covered here.
+/// not covered here, except the device notification settings PUT after that check
+/// (`DeviceNotificationSettingsService.put`) with the bodies the service builds.
 final class APIRequestShapeTests: XCTestCase {
     private func json(_ string: String) -> Data {
         Data(string.utf8)
@@ -325,6 +326,68 @@ final class APIRequestShapeTests: XCTestCase {
         XCTAssertEqual(transport.requests.map(\.method), [.get, .get])
         XCTAssertEqual(transport.requests.map(\.authMode), [.requireSignedIn, .requireSignedIn])
         XCTAssertEqual(transport.requests.map(\.label), ["CivicProfileService civic-profile", "WeeklyDigestService latest"])
+    }
+
+    // MARK: - Device notification settings (UX-28 B)
+
+    /// The Weekly Brief switch's PUT carries exactly the device and `notify_weekly_brief`: the server keeps every
+    /// other switch as stored.
+    @MainActor
+    func testTheWeeklyBriefPutCarriesOnlyTheDeviceAndTheSwitch() async throws {
+        let transport = RecordingTransport()
+        transport.responses = [json(#"{"device_id":"sample-device-1","notifications_enabled":true,"notify_new":true,"notify_updated":false,"notify_alert":true,"notify_passed":true,"notify_failed":true,"notify_weekly_brief":false}"#)]
+
+        let saved = try await run(transport) {
+            try await DeviceNotificationSettingsService.put(
+                DeviceNotificationSettingsService.weeklyBriefBody(deviceID: "sample-device-1", enabled: false)
+            )
+        }
+
+        let request = try XCTUnwrap(transport.requests.first)
+        XCTAssertEqual(transport.requests.count, 1)
+        XCTAssertEqual(request.method, .put)
+        XCTAssertEqual(request.path, "device-notification-settings")
+        XCTAssertNil(request.queryParameters)
+        XCTAssertEqual(request.authMode, .requireSignedIn)
+        XCTAssertEqual(request.label, "DeviceNotificationSettingsService PUT")
+        XCTAssertEqual(try jsonObject(request.body), ["device_id": "sample-device-1", "notify_weekly_brief": false] as NSDictionary)
+        XCTAssertEqual(saved.notifyWeeklyBrief, false)
+        XCTAssertFalse(saved.notifyUpdated, "the answer is the whole row")
+    }
+
+    /// The six-switch PUT (Profile's master switch and bill types) never carries `notify_weekly_brief`, whatever the
+    /// settings hold, so it can never write the Weekly Brief flag.
+    @MainActor
+    func testTheSixSwitchPutNeverCarriesTheWeeklyBriefFlag() async throws {
+        for flag in [true, false, nil] as [Bool?] {
+            let transport = RecordingTransport()
+            transport.responses = [json(#"{"device_id":"sample-device-1","notifications_enabled":true,"notify_new":false,"notify_updated":true,"notify_alert":true,"notify_passed":true,"notify_failed":true}"#)]
+            var settings = DeviceNotificationSettings.allEnabled
+            settings.deviceID = "sample-device-1"
+            settings.notifyNew = false
+            settings.notifyWeeklyBrief = flag
+
+            _ = try await run(transport) {
+                try await DeviceNotificationSettingsService.put(DeviceNotificationSettingsService.switchesBody(settings))
+            }
+
+            let request = try XCTUnwrap(transport.requests.first)
+            XCTAssertEqual(request.method, .put)
+            XCTAssertEqual(request.path, "device-notification-settings")
+            XCTAssertEqual(
+                try jsonObject(request.body),
+                [
+                    "device_id": "sample-device-1",
+                    "notifications_enabled": true,
+                    "notify_new": false,
+                    "notify_updated": true,
+                    "notify_alert": true,
+                    "notify_passed": true,
+                    "notify_failed": true
+                ] as NSDictionary,
+                "flag \(String(describing: flag))"
+            )
+        }
     }
 
     // MARK: - App Attest header (spec C3 3.4, 3.10)

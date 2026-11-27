@@ -182,10 +182,13 @@ final class ProfileModelTests: XCTestCase {
 
     // MARK: - Notifications
 
+    /// Six kinds, the Sunday Weekly Brief push last (UX-28 B), named "Weekly Brief" (it replaces "Weekly Brief in
+    /// Updates" and its footnote).
     func testNotificationTypesUseTheGlossaryNamesInOrder() {
         XCTAssertEqual(NotificationKind.allCases.map(\.title), [
-            "New bills", "Updated bills", "Actions in Congress", "Passed bills", "Failed bills"
+            "New bills", "Updated bills", "Actions in Congress", "Passed bills", "Failed bills", "Weekly Brief"
         ])
+        XCTAssertEqual(NotificationKind.weeklyBrief.accessibilityIdentifier, "profile.notifications.weeklyBrief")
     }
 
     func testEachTypeReadsItsOwnSwitch() {
@@ -199,6 +202,30 @@ final class ProfileModelTests: XCTestCase {
         XCTAssertFalse(NotificationKind.actionsInCongress.isOn(in: settings))
         XCTAssertTrue(NotificationKind.passedBills.isOn(in: settings))
         XCTAssertFalse(NotificationKind.failedBills.isOn(in: settings))
+        XCTAssertTrue(NotificationKind.weeklyBrief.isOn(in: settings), "not stored yet shows on")
+
+        settings.notifyWeeklyBrief = false
+        XCTAssertFalse(NotificationKind.weeklyBrief.isOn(in: settings))
+        settings.notifyWeeklyBrief = true
+        XCTAssertTrue(NotificationKind.weeklyBrief.isOn(in: settings))
+    }
+
+    /// The Weekly Brief switch is held like the other kinds: while the master switch is off, while iOS has denied
+    /// permission or not asked yet, while the server's copy has not loaded (UX-50), and while a load or save runs.
+    func testTheWeeklyBriefSwitchIsDisabledWithTheOtherKinds() {
+        var notificationsOff = DeviceNotificationSettings.allEnabled
+        notificationsOff.notificationsEnabled = false
+        let held: [(String, NotificationsSectionModel)] = [
+            ("Notifications off", NotificationsSectionModel(permission: .authorized, settings: notificationsOff)),
+            ("iOS denied", NotificationsSectionModel(permission: .denied, settings: .allEnabled)),
+            ("iOS not asked", NotificationsSectionModel(permission: .notDetermined, settings: .allEnabled)),
+            ("server copy not loaded", NotificationsSectionModel(permission: .authorized, settings: .allEnabled, isAwaitingServerCopy: true)),
+            ("saving", NotificationsSectionModel(permission: .authorized, settings: .allEnabled, isBusy: true))
+        ]
+        for (name, model) in held {
+            XCTAssertTrue(model.areKindTogglesDisabled, name)
+        }
+        XCTAssertFalse(NotificationsSectionModel(permission: .authorized, settings: .allEnabled).areKindTogglesDisabled)
     }
 
     func testPermissionStatesGateTheSwitches() {
@@ -243,14 +270,6 @@ final class ProfileModelTests: XCTestCase {
         let saving = NotificationsSectionModel(permission: .authorized, settings: .allEnabled, isBusy: true)
         XCTAssertTrue(saving.isMasterDisabled)
         XCTAssertTrue(saving.areKindTogglesDisabled)
-    }
-
-    func testWeeklyBriefCopy() {
-        XCTAssertEqual(NotificationsSectionModel.weeklyBriefTitle, "Weekly Brief in Updates")
-        XCTAssertEqual(
-            NotificationsSectionModel.weeklyBriefFootnote,
-            "A short summary each week of what happened to the bills and members you follow."
-        )
     }
 
     func testNotificationSettingsErrorsArePlainCopy() {
@@ -323,7 +342,6 @@ final class ProfileModelTests: XCTestCase {
             FollowedMembersSummary.emptyText,
             NotificationsSectionModel.deniedHint,
             NotificationsSectionModel.notAskedHint,
-            NotificationsSectionModel.weeklyBriefFootnote,
             AppSettingsCopy.appearanceFooter,
             AppSettingsCopy.appearanceAndIconFooter,
             AppSettingsCopy.appIconFailedText,

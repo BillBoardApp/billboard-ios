@@ -3,13 +3,15 @@ import UIKit
 import UserNotifications
 
 /// The push types a user can turn on or off, in the order Profile lists them (spec D 2.5.7). The
-/// names follow the glossary: "Actions in Congress" is the `alert` type.
+/// names follow the glossary: "Actions in Congress" is the `alert` type. The Weekly Brief is the Sunday push
+/// (UX-28 B), last; the brief itself always shows in Updates (a project decision, D53).
 enum NotificationKind: String, CaseIterable, Identifiable {
     case newBills
     case updatedBills
     case actionsInCongress
     case passedBills
     case failedBills
+    case weeklyBrief
 
     var id: String { rawValue }
 
@@ -20,6 +22,7 @@ enum NotificationKind: String, CaseIterable, Identifiable {
         case .actionsInCongress: return "Actions in Congress"
         case .passedBills: return "Passed bills"
         case .failedBills: return "Failed bills"
+        case .weeklyBrief: return "Weekly Brief"
         }
     }
 
@@ -27,7 +30,8 @@ enum NotificationKind: String, CaseIterable, Identifiable {
         "profile.notifications.\(rawValue)"
     }
 
-    /// The stored switch for this type.
+    /// The stored switch for this type. The Weekly Brief shows on until the server stores it: app 1.3 then writes
+    /// the account's earlier choice, on when there was none (`WeeklyBriefPushSwitch`).
     func isOn(in settings: DeviceNotificationSettings) -> Bool {
         switch self {
         case .newBills: return settings.notifyNew
@@ -35,6 +39,7 @@ enum NotificationKind: String, CaseIterable, Identifiable {
         case .actionsInCongress: return settings.notifyAlert
         case .passedBills: return settings.notifyPassed
         case .failedBills: return settings.notifyFailed
+        case .weeklyBrief: return settings.notifyWeeklyBrief ?? true
         }
     }
 }
@@ -54,8 +59,6 @@ struct NotificationsSectionModel: Equatable {
 
     static let deniedHint = "Notifications are off in iOS Settings. Turn them on there to use these options."
     static let notAskedHint = "Billboard needs your permission before it can send notifications. Turn them on to use these options."
-    static let weeklyBriefTitle = "Weekly Brief in Updates"
-    static let weeklyBriefFootnote = "A short summary each week of what happened to the bills and members you follow."
 
     /// iOS blocks delivery when permission is denied, whatever the in-app switches say.
     var isPermissionDenied: Bool { permission == .denied }
@@ -120,20 +123,17 @@ extension NotificationsSectionModel {
 ///
 /// Civic Record spec 4.62: one slip of rows with hairlines between them. "iOS permission" with its value
 /// (`ink2`, or Off in `danger`) and, when iOS blocks delivery, the hint and a secondary capsule ("Open iOS
-/// Settings" or "Turn on notifications"); the master switch; the five kinds indented 16 pt; then "Weekly
-/// Brief in Updates" with its footnote. Switches in `controlOn`. An error under the slip in `danger` with
-/// `exclamationmark.circle`.
+/// Settings" or "Turn on notifications"); the master switch; then the six kinds indented 16 pt, the Weekly Brief
+/// last (UX-28 B). Switches in `controlOn`. An error under the slip in `danger` with `exclamationmark.circle`.
 struct NotificationsSectionContent: View {
     let model: NotificationsSectionModel
-    let isWeeklyBriefOn: Bool
     let errorMessage: String?
     let onSetMaster: (Bool) -> Void
     let onSetKind: (NotificationKind, Bool) -> Void
-    let onSetWeeklyBrief: (Bool) -> Void
     let onRequestPermission: () -> Void
     let onOpenSettings: () -> Void
 
-    /// How far the five kinds sit in from the master switch.
+    /// How far the kinds sit in from the master switch.
     static let kindIndent: CGFloat = BillboardStyle.Space.l
 
     var body: some View {
@@ -167,21 +167,6 @@ struct NotificationsSectionContent: View {
                     .accessibilityIdentifier(kind.accessibilityIdentifier)
                     .modifier(NotificationRowInsets(extraLeading: Self.kindIndent))
                 }
-
-                HairlineRule()
-                VStack(alignment: .leading, spacing: 2) {
-                    ProfileToggleRow(
-                        title: NotificationsSectionModel.weeklyBriefTitle,
-                        isOn: Binding(get: { isWeeklyBriefOn }, set: onSetWeeklyBrief)
-                    )
-                    .accessibilityIdentifier("profile.notifications.weeklyBrief")
-
-                    Text(NotificationsSectionModel.weeklyBriefFootnote)
-                        .textRole(.caption)
-                        .foregroundStyle(BillboardColors.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .modifier(NotificationRowInsets(bottom: BillboardStyle.Space.m))
             }
 
             if let errorMessage, !errorMessage.isEmpty {
@@ -246,26 +231,24 @@ struct NotificationsSectionContent: View {
 /// edges (plus the kinds' indent), and 4 pt above and below a 44 pt switch row.
 private struct NotificationRowInsets: ViewModifier {
     var extraLeading: CGFloat = 0
-    var bottom: CGFloat = 4
 
     func body(content: Content) -> some View {
         content
             .padding(.leading, RollRowInsets.leading + extraLeading)
             .padding(.trailing, RollRowInsets.trailing)
             .padding(.top, 4)
-            .padding(.bottom, bottom)
+            .padding(.bottom, 4)
     }
 }
 
 /// Profile's Notifications section (spec D 2.5.7): the iOS permission line and button, the master
-/// switch, one switch per push type, and the in-app Weekly Brief. Moved from App Settings with
+/// switch, and one switch per push type, the Sunday Weekly Brief last. Moved from App Settings with
 /// R1's behaviour (APPF-04): the switches show "off" while iOS blocks delivery.
 struct NotificationsSection: View {
     @ObservedObject var store: NotificationSettingsStore
 
     @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject private var userStore: UserStore
-    @EnvironmentObject private var weeklyDigestStore: WeeklyDigestStore
     @AppStorage(AppNotificationStorage.pushPermissionPromptedKey) private var hasPromptedForPushPermission = false
     @State private var permission: UNAuthorizationStatus?
 
@@ -276,11 +259,9 @@ struct NotificationsSection: View {
     var body: some View {
         NotificationsSectionContent(
             model: model,
-            isWeeklyBriefOn: weeklyDigestStore.settings.isEnabled,
             errorMessage: store.errorMessage,
             onSetMaster: setNotificationsEnabled,
             onSetKind: setKind,
-            onSetWeeklyBrief: setWeeklyBrief,
             onRequestPermission: requestSystemPermission,
             onOpenSettings: openSystemSettings
         )
@@ -315,15 +296,8 @@ struct NotificationsSection: View {
             case .actionsInCongress: await store.setNotifyAlert(enabled)
             case .passedBills: await store.setNotifyPassed(enabled)
             case .failedBills: await store.setNotifyFailed(enabled)
+            case .weeklyBrief: await store.setNotifyWeeklyBrief(enabled)
             }
-        }
-    }
-
-    private func setWeeklyBrief(_ enabled: Bool) {
-        weeklyDigestStore.setEnabled(enabled)
-        guard enabled else { return }
-        Task {
-            await weeklyDigestStore.refresh(profile: userStore.profile, forceRefresh: true)
         }
     }
 

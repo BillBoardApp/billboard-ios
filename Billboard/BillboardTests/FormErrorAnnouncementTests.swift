@@ -265,11 +265,9 @@ final class FormErrorAnnouncementTests: XCTestCase {
         let spoken = SpokenLines()
         let view = NotificationsSectionContent(
             model: NotificationsSectionModel(permission: .authorized, settings: .allEnabled),
-            isWeeklyBriefOn: true,
             errorMessage: NotificationSettingsStore.saveFailedMessage,
             onSetMaster: { _ in },
             onSetKind: { _, _ in },
-            onSetWeeklyBrief: { _ in },
             onRequestPermission: {},
             onOpenSettings: {}
         )
