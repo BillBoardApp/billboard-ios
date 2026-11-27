@@ -124,6 +124,12 @@ struct RootView: View {
                     if notificationsEnabled, userStore.canPerformUserWrites, let token = PushTokenStore.load() {
                         try? await PushRegistrationService().registerDeviceIfSignedIn(apnsTokenHex: token)
                     }
+
+                    // 5. The Weekly Brief push switch (UX-28 B): the choice kept from this account's last sign-out
+                    //    here, else once app 1.2's switch. Whatever is not stored yet is tried again next launch.
+                    if !Task.isCancelled, userStore.canPerformUserWrites {
+                        await WeeklyBriefPushSwitch().syncAtSignIn(accountID: userId)
+                    }
                 }
                 .onChange(of: auth.status) { _, newStatus in
                     if newStatus != .signedIn {
