@@ -1,14 +1,23 @@
 import Foundation
 
+/// Why the app reads the brief, sent as `GET /weekly-digests/latest?trigger=` (UX-28, a project decision, D59). Only
+/// the read after a tap on the Sunday push sends one, `push`, which the server adds to an anonymous count of opens.
+enum WeeklyDigestFetchTrigger: String, Equatable, Sendable {
+    case push
+}
+
 enum WeeklyDigestService {
     private enum Paths {
         static let latest = "weekly-digests/latest"
     }
 
-    static func fetchLatest() async throws -> WeeklyDigest? {
+    /// This week's brief. The request has a query only when `trigger` is set: `trigger=push` after a tap on the
+    /// Sunday push.
+    static func fetchLatest(trigger: WeeklyDigestFetchTrigger? = nil) async throws -> WeeklyDigest? {
         let data = try await APIClient.current.payload(
             .get,
             Paths.latest,
+            query: trigger.map { ["trigger": $0.rawValue] },
             label: "WeeklyDigestService latest"
         )
         return try decodeLatest(from: data)

@@ -148,35 +148,76 @@ final class WeeklyDigestStore: ObservableObject {
         persistDigest(digest)
     }
 
+    /// A tap on the Sunday push not counted yet (UX-28, D59): the store's next read goes to the server, even with
+    /// this week's brief here, and carries `trigger=push`.
+    private var isPushOpenWaiting = false
+
     /// Reads this week's brief from the server, unless it is already here. A refresh that finds the server has no
     /// brief this week clears the one on screen and remembers that (`noBriefReleaseID`), except in the first half
     /// hour after the release (`briefStoringGrace`). A failed read keeps the brief on screen and says so
     /// (`errorMessage`; views check `isShowingStaleDigest`). A brief for another week changes nothing, and the next
     /// refresh asks again.
-    func refresh(profile: UserProfile, forceRefresh: Bool = false) async {
+    ///
+    /// `trigger` `.push` is the read after a tap on the Sunday push: it asks the server once with `trigger=push`, even
+    /// when this week's brief is here, so the server counts every open, and keeps the brief's read state
+    /// (`normalizeReadState`). A tap while another read is out is sent by one more read once that one ends.
+    func refresh(profile: UserProfile, forceRefresh: Bool = false, trigger: WeeklyDigestFetchTrigger? = nil) async {
+        if trigger == .push { isPushOpenWaiting = true }
         guard !isLoading else { return }
-        guard !profile.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        var askedServer = await read(profile: profile, forceRefresh: forceRefresh)
+        // A tap on the push came while that request was out: one more request counts it.
+        while askedServer, isPushOpenWaiting, isAccountStillHere, !Task.isCancelled {
+            askedServer = await read(profile: profile, forceRefresh: true)
+        }
+    }
 
-        // This week's brief is already here: kept from the last refresh, or saved on the device (`isServersBrief`).
-        let targetWindow = Self.latestPublishedWindow(relativeTo: now())
-        if !forceRefresh, let digest, Self.isServersBrief(digest, for: targetWindow) {
-            errorMessage = nil
+    /// A Weekly Brief push arrived while the app runs (UX-28): the brief is read again, even with one here, only when
+    /// the push names a release other than the brief on hand (`isSameRelease`). A push that names none reads only when
+    /// this week's brief is not here. A tap is read on its own (`refresh` with `trigger` `.push`).
+    func refreshOnPushReceipt(digestID: String?, profile: UserProfile) async {
+        guard let digestID = digestID.trimmedNonEmpty else {
+            await refresh(profile: profile)
             return
         }
+        if let digest, Self.isSameRelease(digest.id, digestID) { return }
+        await refresh(profile: profile, forceRefresh: true)
+    }
 
-        if !forceRefresh, let cached = Self.loadDigest(scope: scope, defaults: defaults), Self.isServersBrief(cached, for: targetWindow) {
+    /// One read, for `refresh`: true when it asked the server.
+    private func read(profile: UserProfile, forceRefresh: Bool) async -> Bool {
+        guard !profile.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+
+        // This week's brief is already here: kept from the last refresh, or saved on the device (`isServersBrief`).
+        // A tap on the push waiting to be counted always asks the server.
+        let targetWindow = Self.latestPublishedWindow(relativeTo: now())
+        let mayUseBriefHere = !forceRefresh && !isPushOpenWaiting
+        if mayUseBriefHere, let digest, Self.isServersBrief(digest, for: targetWindow) {
+            errorMessage = nil
+            return false
+        }
+
+        if mayUseBriefHere, let cached = Self.loadDigest(scope: scope, defaults: defaults), Self.isServersBrief(cached, for: targetWindow) {
             digest = cached
             errorMessage = nil
-            return
+            return false
         }
 
         isLoading = true
         errorMessage = nil
         defer { isLoading = false }
 
+        // The tap is counted by this request alone, whatever its answer.
+        let trigger: WeeklyDigestFetchTrigger? = isPushOpenWaiting ? .push : nil
+        isPushOpenWaiting = false
+        await fetch(trigger: trigger, for: targetWindow)
+        return true
+    }
+
+    /// The request of a read for `targetWindow`'s week, and what its answer changes.
+    private func fetch(trigger: WeeklyDigestFetchTrigger?, for targetWindow: DigestPublicationWindow) async {
         let remote: WeeklyDigest?
         do {
-            remote = try await digestService.fetchLatest()
+            remote = try await digestService.fetchLatest(trigger: trigger)
         } catch {
             if APIErrorResponse.isCancellation(error) { return }
             // The previous digest (if any) stays on screen; views check `isShowingStaleDigest`

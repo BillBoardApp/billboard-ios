@@ -160,15 +160,17 @@ extension CivicService {
 // MARK: - Weekly digest
 
 protocol WeeklyDigestServicing: Sendable {
-    func fetchLatest() async throws -> WeeklyDigest?
+    /// This week's brief, or nil for the empty answer. `trigger` is `.push` only for the read after a tap on the
+    /// Sunday push (UX-28, D59), and nil for every other read.
+    func fetchLatest(trigger: WeeklyDigestFetchTrigger?) async throws -> WeeklyDigest?
 }
 
 extension WeeklyDigestService {
     struct Live: WeeklyDigestServicing {
         nonisolated init() {}
 
-        func fetchLatest() async throws -> WeeklyDigest? {
-            try await WeeklyDigestService.fetchLatest()
+        func fetchLatest(trigger: WeeklyDigestFetchTrigger?) async throws -> WeeklyDigest? {
+            try await WeeklyDigestService.fetchLatest(trigger: trigger)
         }
     }
 }

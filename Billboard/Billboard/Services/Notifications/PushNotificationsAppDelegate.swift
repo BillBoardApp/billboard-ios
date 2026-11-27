@@ -212,6 +212,10 @@ final class PushNotificationsAppDelegate: NSObject, UIApplicationDelegate, UNUse
     /// The pushes that carry no bills: the Weekly Brief, and "Your district may have changed" (REL-46), which opens
     /// Profile with Where you vote (`PushDeepLinkRouter.openWhereYouVote`). A tap waits like any other until
     /// navigation is allowed. True when `payload` is one of them, so there are no bills to handle.
+    ///
+    /// A Weekly Brief push, on arrival and on a tap, also posts `billboardWeeklyBriefPushReceived` (UX-28) with its
+    /// digest id. The tap's own read of the brief, with `trigger=push`, is made where the pending link opens, so a tap
+    /// that launches the app is counted too.
     static func handlePushWithoutBills(
         _ payload: PushNotificationPayload,
         wasUserInteraction: Bool,
@@ -229,6 +233,11 @@ final class PushNotificationsAppDelegate: NSObject, UIApplicationDelegate, UNUse
         if wasUserInteraction {
             PendingPushDeepLink.save(pending, defaults: defaults)
             notificationCenter.post(name: .billboardDidSavePendingPushDeepLink, object: nil)
+        }
+        if payload.isWeeklyDigestRelevant {
+            var info: [AnyHashable: Any] = ["user_interaction": wasUserInteraction]
+            if let digestID = payload.normalizedDigestID { info["digestId"] = digestID }
+            notificationCenter.post(name: .billboardWeeklyBriefPushReceived, object: nil, userInfo: info)
         }
         return true
     }

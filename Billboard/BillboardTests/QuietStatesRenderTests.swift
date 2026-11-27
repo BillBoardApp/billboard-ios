@@ -656,7 +656,7 @@ private struct StampBox: CustomStringConvertible {
 /// A published brief read that takes as long as the test needs: it ends only when its task is cancelled, so the
 /// Weekly Brief store stays loading.
 private struct WaitingWeeklyDigestService: WeeklyDigestServicing {
-    func fetchLatest() async throws -> WeeklyDigest? {
+    func fetchLatest(trigger: WeeklyDigestFetchTrigger?) async throws -> WeeklyDigest? {
         try await Task.sleep(for: .seconds(60))
         return nil
     }

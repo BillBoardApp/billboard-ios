@@ -331,6 +331,7 @@ final class WeeklyBriefWeekTests: XCTestCase {
         clock.now = window.releaseAt.addingTimeInterval(26 * 60 * 60)
         await none.refreshOnReturnToApp(profile: profile)
         XCTAssertEqual(empty.fetchCount, 2, "Monday noon: this week's check found none")
+        XCTAssertEqual(service.triggers + empty.triggers, [nil, nil, nil], "no read but a push tap's carries a trigger")
     }
 
     // MARK: - The Updates badge: Sunday and Monday only

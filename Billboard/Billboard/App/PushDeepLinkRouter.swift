@@ -19,6 +19,8 @@ struct PushDeepLinkRouter: ViewModifier {
     /// See `TabsBar.isReadyForDeepLinkNavigation`.
     let isReadyForDeepLinks: Bool
     let onCacheRestoreReady: @MainActor () -> Void
+    /// A tapped Weekly Brief push opens Updates (UX-28): the tabs read the brief once with `trigger=push`.
+    let onOpenWeeklyBriefFromPush: @MainActor () -> Void
 
     @State private var hasRestoredCachedState = false
     /// Set when a deep link is left pending because navigation was not allowed yet.
@@ -84,15 +86,18 @@ struct PushDeepLinkRouter: ViewModifier {
     }
 
     /// Opens a pending push that names no bills: the Weekly Brief on Updates, the district check on Profile
-    /// (`openWhereYouVote`). False for a bill or alert push, which opens a bill.
+    /// (`openWhereYouVote`). False for a bill or alert push, which opens a bill. A tapped Weekly Brief push also asks
+    /// for its one read of the brief (`readWeeklyBrief`; UX-28, D59). A pending link opens once, so each tap reads once.
     static func openPendingWithoutBills(
         _ pending: PendingPushDeepLink.Kind,
         appState: AppState,
-        profilePath: inout NavigationPath
+        profilePath: inout NavigationPath,
+        readWeeklyBrief: @MainActor () -> Void = {}
     ) -> Bool {
         switch pending {
         case .weeklyDigest:
             appState.selectedTab = TabsBar.Tab.updates.rawValue
+            readWeeklyBrief()
         case .districtCheck:
             openWhereYouVote(appState: appState, profilePath: &profilePath)
         case .digest, .alert:
@@ -301,7 +306,12 @@ struct PushDeepLinkRouter: ViewModifier {
 
     private func consumePendingDeepLinkIfAny() {
         guard let pending = PendingPushDeepLink.consume(),
-              !Self.openPendingWithoutBills(pending, appState: appState, profilePath: &profilePath) else { return }
+              !Self.openPendingWithoutBills(
+                pending,
+                appState: appState,
+                profilePath: &profilePath,
+                readWeeklyBrief: onOpenWeeklyBriefFromPush
+              ) else { return }
 
         switch pending {
         case .digest(let billIds, let notificationType):

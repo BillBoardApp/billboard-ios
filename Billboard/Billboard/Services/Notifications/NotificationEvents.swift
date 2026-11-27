@@ -15,6 +15,12 @@ extension Notification.Name {
     /// userInfo: ["token": String]
     static let billboardDidRegisterPushToken = Notification.Name("BillBoard.pushToken.didRegister")
 
+    /// Posted when a Weekly Brief push arrives while the app runs (UX-28), and when one is tapped.
+    /// userInfo: ["digestId": String (optional), "user_interaction": Bool]. The tabs read the brief again on an
+    /// arrival that names a release other than the brief on hand; a tap is read where its pending link opens
+    /// (`PushDeepLinkRouter`), which a cold launch also reaches.
+    static let billboardWeeklyBriefPushReceived = Notification.Name("BillBoard.weeklyBriefPush.didReceive")
+
     /// Posted after a tapped bill, multi-bill or weekly-brief push was saved to
     /// `PendingPushDeepLink`, so a running app opens it now (or once navigation is allowed)
     /// instead of leaving it to replay on a later launch.

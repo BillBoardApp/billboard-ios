@@ -230,14 +230,17 @@ final class FakeCivicService: CivicServicing {
 
 // MARK: - Weekly Brief
 
-/// The published brief (`GET /weekly-digests/latest`), counting how often it is asked for. `result` answers each
-/// read: a brief, nil for the empty answer (204), or an error. With `hold` set, each read waits for it to open, and
-/// a cancelled read throws `CancellationError`, as a cancelled request does.
+/// The published brief (`GET /weekly-digests/latest`), counting how often it is asked for and recording each read's
+/// `trigger` (UX-28, D59). `result` answers each read: a brief, nil for the empty answer (204), or an error. With
+/// `hold` set, each read waits for it to open, and a cancelled read throws `CancellationError`, as a cancelled
+/// request does.
 @MainActor
 final class FakeWeeklyDigestService: WeeklyDigestServicing {
     var result: Result<WeeklyDigest?, Error>
     var hold: CancellableGate?
     private(set) var fetchCount = 0
+    /// Each read's trigger, in order: nil for a read with no query.
+    private(set) var triggers: [WeeklyDigestFetchTrigger?] = []
 
     init(digest: WeeklyDigest? = nil) {
         result = .success(digest)
@@ -248,8 +251,9 @@ final class FakeWeeklyDigestService: WeeklyDigestServicing {
         result = .success(digest)
     }
 
-    func fetchLatest() async throws -> WeeklyDigest? {
+    func fetchLatest(trigger: WeeklyDigestFetchTrigger?) async throws -> WeeklyDigest? {
         fetchCount += 1
+        triggers.append(trigger)
         if let hold { try await hold.wait() }
         return try result.get()
     }
@@ -258,7 +262,7 @@ final class FakeWeeklyDigestService: WeeklyDigestServicing {
 /// A published brief that is never there: each read is the empty answer (204).
 @MainActor
 final class EmptyWeeklyDigestService: WeeklyDigestServicing {
-    func fetchLatest() async throws -> WeeklyDigest? { nil }
+    func fetchLatest(trigger: WeeklyDigestFetchTrigger?) async throws -> WeeklyDigest? { nil }
 }
 
 // MARK: - Device notification settings
