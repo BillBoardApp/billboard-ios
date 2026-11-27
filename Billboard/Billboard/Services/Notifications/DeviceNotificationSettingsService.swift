@@ -54,21 +54,32 @@ enum DeviceNotificationSettingsService {
         return try decodeSettings(from: data, label: "DeviceNotificationSettingsService GET")
     }
 
+    /// Checks the session before a save (`requireSignedIn`). Tests pass one that lets the request go, so they can
+    /// read the body each save sends.
+    typealias SessionCheck = () async throws -> Void
+
     /// Saves the master switch and the five bill types. The body never carries `notify_weekly_brief`
     /// (`switchesBody`), so a change to another switch leaves the Weekly Brief flag as the server stored it.
-    static func updateSettings(_ settings: DeviceNotificationSettings) async throws -> DeviceNotificationSettings {
+    static func updateSettings(
+        _ settings: DeviceNotificationSettings,
+        checkSession: SessionCheck = DeviceNotificationSettingsService.requireSignedIn
+    ) async throws -> DeviceNotificationSettings {
         var settings = settings
         settings.deviceID = try cleaned(settings.deviceID)
-        try await requireSignedIn()
+        try await checkSession()
         return try await put(switchesBody(settings))
     }
 
     /// Saves the Weekly Brief push switch alone (UX-28 B): the body is only the device and `notify_weekly_brief`
     /// (`weeklyBriefBody`). The server keeps every other switch as stored. A server that predates the flag ignores
     /// it and answers without it, so callers read the flag in the answer to know it was stored.
-    static func updateWeeklyBrief(deviceID: String, enabled: Bool) async throws -> DeviceNotificationSettings {
+    static func updateWeeklyBrief(
+        deviceID: String,
+        enabled: Bool,
+        checkSession: SessionCheck = DeviceNotificationSettingsService.requireSignedIn
+    ) async throws -> DeviceNotificationSettings {
         let cleanedDeviceID = try cleaned(deviceID)
-        try await requireSignedIn()
+        try await checkSession()
         return try await put(weeklyBriefBody(deviceID: cleanedDeviceID, enabled: enabled))
     }
 
@@ -150,7 +161,7 @@ enum DeviceNotificationSettingsService {
         return cleanedDeviceID
     }
 
-    private static func requireSignedIn() async throws {
+    static func requireSignedIn() async throws {
         let session = try await Amplify.Auth.fetchAuthSession()
         guard session.isSignedIn else {
             throw APIServiceError.notSignedIn
