@@ -296,7 +296,11 @@ struct NotificationsSection: View {
             case .actionsInCongress: await store.setNotifyAlert(enabled)
             case .passedBills: await store.setNotifyPassed(enabled)
             case .failedBills: await store.setNotifyFailed(enabled)
-            case .weeklyBrief: await store.setNotifyWeeklyBrief(enabled)
+            case .weeklyBrief:
+                // A choice the server stored replaces one kept from this account's last sign-out here.
+                if await store.setNotifyWeeklyBrief(enabled) {
+                    WeeklyBriefPushSwitch().forgetKeptChoice(accountID: userStore.profile.id)
+                }
             }
         }
     }

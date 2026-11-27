@@ -37,12 +37,20 @@ final class AuthManager: ObservableObject {
     private var didStartAppAttestPrepare = false
     /// The first-launch attestation started when the auth state was first known (C3 3.10). Tests await it.
     private(set) var appAttestPrepareTask: Task<Void, Never>?
+    /// The Weekly Brief push steps at sign-out and account deletion (UX-28 B).
+    private let weeklyBriefSwitch: WeeklyBriefPushSwitch
 
     /// `status` starts the manager there (tests, for a sign-in error); the app starts it loading.
-    init(appAttest: (any AppAttestManaging)? = nil, updateSignal: AppUpdateRequiredSignal? = nil, status: Status = .loading) {
+    init(
+        appAttest: (any AppAttestManaging)? = nil,
+        updateSignal: AppUpdateRequiredSignal? = nil,
+        status: Status = .loading,
+        weeklyBriefSwitch: WeeklyBriefPushSwitch? = nil
+    ) {
         appAttestOverride = appAttest
         self.updateSignal = updateSignal ?? .shared
         self.status = status
+        self.weeklyBriefSwitch = weeklyBriefSwitch ?? WeeklyBriefPushSwitch()
     }
 
     private var appAttest: any AppAttestManaging {
@@ -215,6 +223,10 @@ final class AuthManager: ObservableObject {
         defer { isBusy = false }
 
         let userId = await currentUserIdForLocalPurge()
+        // UX-28 B (a project decision, 2026-11-26): while the session still works, keep this account's Weekly Brief
+        // push choice for its next sign-in here and turn the push off for this device. At most about 3 s; it never
+        // fails sign-out.
+        await weeklyBriefSwitch.prepareForSignOut(accountID: userId)
         let result = await Amplify.Auth.signOut()
         purgeLocalDataForSignOut(userId: userId)
 
@@ -248,13 +260,18 @@ final class AuthManager: ObservableObject {
     /// deletion, so by the time this runs Cognito usually answers "user not found"
     /// or "not authorized". Both mean the account is already gone: clear the local
     /// session and treat it as success. Any other failure is rethrown.
+    ///
+    /// Nothing is sent for the account's Weekly Brief push, and a choice kept for it from an earlier sign-out here
+    /// goes (UX-28 B).
     func deleteCurrentAccount() async throws {
+        let userId = await currentUserIdForLocalPurge()
         do {
             try await Amplify.Auth.deleteUser()
         } catch let error as AuthError where Self.indicatesAccountAlreadyDeleted(error) {
             AppLog.auth.info("deleteUser: account already removed by the backend; clearing the local session")
             _ = await Amplify.Auth.signOut()
         }
+        weeklyBriefSwitch.forgetKeptChoice(accountID: userId)
     }
 
     private static func indicatesAccountAlreadyDeleted(_ error: AuthError) -> Bool {
@@ -269,7 +286,10 @@ final class AuthManager: ObservableObject {
         }
     }
 
+    /// After account deletion (`deleteCurrentAccount`): clears the device and sends nothing, the Weekly Brief push
+    /// included, and forgets any choice kept for the account (UX-28 B).
     func setSignedOutLocally(userId: String? = nil) {
+        weeklyBriefSwitch.forgetKeptChoice(accountID: userId)
         purgeLocalDataForSignOut(userId: userId)
         markSignedOut()
     }
@@ -281,6 +301,9 @@ final class AuthManager: ObservableObject {
 
     func recoverFromInvalidSession(message: String) async {
         let userId = await currentUserIdForLocalPurge()
+        // The session can send nothing, but the account's Weekly Brief push choice is kept for its next sign-in, as at
+        // a sign-out (UX-28 B), before the purge removes app 1.2's switch.
+        weeklyBriefSwitch.keepChoiceForNextSignIn(accountID: userId)
         _ = await Amplify.Auth.signOut()
         purgeLocalDataForSignOut(userId: userId)
         username = nil
