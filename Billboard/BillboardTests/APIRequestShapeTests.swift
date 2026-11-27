@@ -5,8 +5,8 @@ import XCTest
 /// headers) by running it against a recording `APIClient` transport, and the headers every API
 /// request carries (spec C3 3.8 and 3.10, spec D 2.8.1, integration plan X16). Services with an
 /// Amplify session check before the request (preferences, device notification settings) are
-/// not covered here, except the device notification settings PUT after that check
-/// (`DeviceNotificationSettingsService.put`) with the bodies the service builds.
+/// not covered here, except the device notification settings saves, whose session check tests
+/// can pass over (`DeviceNotificationSettingsService.SessionCheck`).
 final class APIRequestShapeTests: XCTestCase {
     private func json(_ string: String) -> Data {
         Data(string.utf8)
@@ -346,16 +346,19 @@ final class APIRequestShapeTests: XCTestCase {
 
     // MARK: - Device notification settings (UX-28 B)
 
-    /// The Weekly Brief switch's PUT carries exactly the device and `notify_weekly_brief`: the server keeps every
-    /// other switch as stored.
+    /// The Weekly Brief switch's PUT (`updateWeeklyBrief`) carries exactly the device and `notify_weekly_brief`: the
+    /// server keeps every other switch as stored.
     @MainActor
     func testTheWeeklyBriefPutCarriesOnlyTheDeviceAndTheSwitch() async throws {
         let transport = RecordingTransport()
         transport.responses = [json(#"{"device_id":"sample-device-1","notifications_enabled":true,"notify_new":true,"notify_updated":false,"notify_alert":true,"notify_passed":true,"notify_failed":true,"notify_weekly_brief":false}"#)]
+        var sessionChecks = 0
 
         let saved = try await run(transport) {
-            try await DeviceNotificationSettingsService.put(
-                DeviceNotificationSettingsService.weeklyBriefBody(deviceID: "sample-device-1", enabled: false)
+            try await DeviceNotificationSettingsService.updateWeeklyBrief(
+                deviceID: " sample-device-1 ",
+                enabled: false,
+                checkSession: { sessionChecks += 1 }
             )
         }
 
@@ -369,10 +372,11 @@ final class APIRequestShapeTests: XCTestCase {
         XCTAssertEqual(try jsonObject(request.body), ["device_id": "sample-device-1", "notify_weekly_brief": false] as NSDictionary)
         XCTAssertEqual(saved.notifyWeeklyBrief, false)
         XCTAssertFalse(saved.notifyUpdated, "the answer is the whole row")
+        XCTAssertEqual(sessionChecks, 1)
     }
 
-    /// The six-switch PUT (Profile's master switch and bill types) never carries `notify_weekly_brief`, whatever the
-    /// settings hold, so it can never write the Weekly Brief flag.
+    /// The six-switch PUT (`updateSettings`: Profile's master switch and bill types) never carries
+    /// `notify_weekly_brief`, whatever the settings hold, so it can never write the Weekly Brief flag.
     @MainActor
     func testTheSixSwitchPutNeverCarriesTheWeeklyBriefFlag() async throws {
         for flag in [true, false, nil] as [Bool?] {
@@ -384,7 +388,7 @@ final class APIRequestShapeTests: XCTestCase {
             settings.notifyWeeklyBrief = flag
 
             _ = try await run(transport) {
-                try await DeviceNotificationSettingsService.put(DeviceNotificationSettingsService.switchesBody(settings))
+                try await DeviceNotificationSettingsService.updateSettings(settings, checkSession: {})
             }
 
             let request = try XCTUnwrap(transport.requests.first)
