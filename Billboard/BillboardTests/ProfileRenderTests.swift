@@ -155,11 +155,9 @@ final class ProfileRenderTests: XCTestCase {
     private func notifications(permission: UNAuthorizationStatus?, settings: DeviceNotificationSettings? = nil, error: String? = nil) -> NotificationsSectionContent {
         NotificationsSectionContent(
             model: NotificationsSectionModel(permission: permission, settings: settings ?? .allEnabled),
-            isWeeklyBriefOn: true,
             errorMessage: error,
             onSetMaster: { _ in },
             onSetKind: { _, _ in },
-            onSetWeeklyBrief: { _ in },
             onRequestPermission: {},
             onOpenSettings: {}
         )
@@ -397,7 +395,8 @@ final class ProfileRenderTests: XCTestCase {
             for variant in Self.variants {
                 let image = try render(screen(view), variant: variant)
                 attach(image, name: "profile-notifications-\(name)-\(variant.name)")
-                XCTAssertGreaterThanOrEqual(image.height, 7 * 44, "\(name) \(variant.name)")
+                // The permission line, the master switch and the six kinds, the Weekly Brief last (UX-28 B).
+                XCTAssertGreaterThanOrEqual(image.height, 8 * 44, "\(name) \(variant.name)")
             }
         }
     }

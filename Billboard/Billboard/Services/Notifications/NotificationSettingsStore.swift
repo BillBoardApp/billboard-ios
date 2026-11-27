@@ -13,7 +13,8 @@ final class NotificationSettingsStore: ObservableObject {
     @Published private(set) var isSaving: Bool = false
     @Published var errorMessage: String?
     /// The server's copy has loaded at least once (UX-50). Until then `settings` is the copy this device last
-    /// saved, which may be out of date, and the switches stay off limits: any change saves all six values.
+    /// saved, which may be out of date, and the switches stay off limits: a change to the master switch or a bill
+    /// type saves all six of those values.
     @Published private(set) var hasLoadedServerCopy: Bool = false
 
     private let defaults: UserDefaults
@@ -29,8 +30,8 @@ final class NotificationSettingsStore: ObservableObject {
     }
 
     /// The settings as this device last saved them (UX-50): the master switch from its own key, and the five types
-    /// from the snapshot `persistLocalSettings` keeps. Every switch is on when nothing is saved yet. The bill page's
-    /// Watch row reads them too (UX-47).
+    /// and the Weekly Brief from the snapshot `persistLocalSettings` keeps. Every switch is on when nothing is saved
+    /// yet (the Weekly Brief as not stored, which shows on). The bill page's Watch row reads them too (UX-47).
     static func savedSettings(defaults: UserDefaults) -> DeviceNotificationSettings {
         var settings = DeviceNotificationSettings.allEnabled
         if let saved = PushPresentationSettings.load(defaults: defaults) {
@@ -39,6 +40,7 @@ final class NotificationSettingsStore: ObservableObject {
             settings.notifyAlert = saved.notifyAlert
             settings.notifyPassed = saved.notifyPassed
             settings.notifyFailed = saved.notifyFailed
+            settings.notifyWeeklyBrief = saved.notifyWeeklyBrief
         }
         settings.notificationsEnabled = defaults.object(forKey: AppNotificationStorage.notificationsEnabledKey) as? Bool ?? true
         return settings
@@ -108,7 +110,33 @@ final class NotificationSettingsStore: ObservableObject {
         }
     }
 
-    private func persistChange(_ mutate: (inout DeviceNotificationSettings) -> Void) async {
+    /// The Weekly Brief push switch (UX-28 B), saved on its own PUT, which carries only this device and the switch.
+    /// Like the others it changes at once, and turns back with `saveFailedMessage` when the save fails. An answer
+    /// without the flag fails too: a server that predates it ignores the field and stores nothing. True once the
+    /// server stored it.
+    @discardableResult
+    func setNotifyWeeklyBrief(_ enabled: Bool) async -> Bool {
+        let service = service
+        return await persistChange(
+            { next in next.notifyWeeklyBrief = enabled },
+            save: { next in
+                let saved = try await service.updateWeeklyBrief(deviceID: next.deviceID, enabled: enabled)
+                guard saved.notifyWeeklyBrief != nil else { throw WeeklyBriefNotStored() }
+                return saved
+            }
+        )
+    }
+
+    /// The server answered a Weekly Brief save without the flag.
+    private struct WeeklyBriefNotStored: Error {}
+
+    /// Shows the change at once, saves it with `save` (by default the six-switch PUT), and keeps the server's answer;
+    /// a failure puts the switches back and says `saveFailedMessage`. True when the save worked.
+    @discardableResult
+    private func persistChange(
+        _ mutate: (inout DeviceNotificationSettings) -> Void,
+        save: ((DeviceNotificationSettings) async throws -> DeviceNotificationSettings)? = nil
+    ) async -> Bool {
         if settings.deviceID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             settings.deviceID = DeviceIdStore.getOrCreate()
         }
@@ -125,10 +153,12 @@ final class NotificationSettingsStore: ObservableObject {
         defer { isSaving = false }
 
         do {
-            var saved = try await service.updateSettings(next)
+            let service = service
+            var saved = try await (save ?? { try await service.updateSettings($0) })(next)
             saved.deviceID = settings.deviceID
             settings = saved
             persistLocalSettings(saved)
+            return true
         } catch {
             settings = previous
             persistLocalSettings(previous)
@@ -136,6 +166,7 @@ final class NotificationSettingsStore: ObservableObject {
 #if DEBUG
             print("[NotificationSettingsStore] save failed: \(APIErrorDebug.debugString(for: error))")
 #endif
+            return false
         }
     }
 

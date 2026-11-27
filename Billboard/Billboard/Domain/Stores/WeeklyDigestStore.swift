@@ -3,12 +3,12 @@ import Foundation
 import os
 
 /// The Weekly Brief on Updates: the server's brief only (UX-28, a project decision of 2026-11-23). The app builds
-/// no brief on the device and posts no notification of its own; the server sends the Sunday push.
+/// no brief on the device and posts no notification of its own; the server sends the Sunday push. The brief always
+/// shows in Updates: Profile's Weekly Brief switch controls only that push (a project decision, D53).
 @MainActor
 final class WeeklyDigestStore: ObservableObject {
     @Published private(set) var digest: WeeklyDigest?
     @Published private(set) var isLoading: Bool = false
-    @Published private(set) var settings: WeeklyDigestSettings
     @Published var errorMessage: String?
 
     private let scope: String
@@ -44,7 +44,6 @@ final class WeeklyDigestStore: ObservableObject {
         self.digestService = digestService
         self.now = now
         self.clearCountAtInit = Self.clearCounts[scope, default: 0]
-        self.settings = Self.loadSettings(scope: scope, defaults: defaults) ?? .default
         self.encoder.dateEncodingStrategy = .iso8601
         let saved = Self.loadDigest(scope: scope, defaults: defaults)
         if saved?.source == .localFallback {
@@ -56,11 +55,10 @@ final class WeeklyDigestStore: ObservableObject {
 
     /// What the brief adds to the Updates badge at `now` (feature review N5; UX-28, a project decision of
     /// 2026-11-23): 1 for this week's brief (`latestPublishedWindow(relativeTo: now)`) not yet opened, from its
-    /// release on Sunday at 10 AM until Tuesday 00:00, New York time; else 0, and 0 while Weekly Brief in Updates is
-    /// off (`isEnabled`). Updates still shows an unopened brief as its UNREAD front page all week; only the badge
-    /// stops on Tuesday.
-    static func unreadDigestCount(digest: WeeklyDigest?, isEnabled: Bool, now: Date) -> Int {
-        guard isEnabled, let digest, !digest.isRead else { return 0 }
+    /// release on Sunday at 10 AM until Tuesday 00:00, New York time; else 0. Updates still shows an unopened brief as
+    /// its UNREAD front page all week; only the badge stops on Tuesday.
+    static func unreadDigestCount(digest: WeeklyDigest?, now: Date) -> Int {
+        guard let digest, !digest.isRead else { return 0 }
         let window = latestPublishedWindow(relativeTo: now)
         guard isSameRelease(digest.id, window.id), now < badgeEnd(forReleaseAt: window.releaseAt) else { return 0 }
         return 1
@@ -143,12 +141,6 @@ final class WeeklyDigestStore: ObservableObject {
         return !Self.matches(digest, window: Self.latestPublishedWindow(relativeTo: now()))
     }
 
-    func setEnabled(_ enabled: Bool) {
-        guard settings.isEnabled != enabled else { return }
-        settings.isEnabled = enabled
-        persistSettings()
-    }
-
     func markCurrentDigestRead() {
         guard var digest, !digest.isRead else { return }
         digest.isRead = true
@@ -163,7 +155,6 @@ final class WeeklyDigestStore: ObservableObject {
     /// refresh asks again.
     func refresh(profile: UserProfile, forceRefresh: Bool = false) async {
         guard !isLoading else { return }
-        guard settings.isEnabled else { return }
         guard !profile.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
 
         // This week's brief is already here: kept from the last refresh, or saved on the device (`isServersBrief`).
@@ -276,11 +267,6 @@ final class WeeklyDigestStore: ObservableObject {
         defaults.set(data, forKey: Self.digestKey(scope: scope))
     }
 
-    private func persistSettings() {
-        guard isAccountStillHere, let data = try? encoder.encode(settings) else { return }
-        defaults.set(data, forKey: Self.settingsKey(scope: scope))
-    }
-
     private func clearPersistedDigest() {
         guard isAccountStillHere else { return }
         defaults.removeObject(forKey: Self.digestKey(scope: scope))
@@ -291,16 +277,13 @@ final class WeeklyDigestStore: ObservableObject {
         return try? JSONDecoder.usingDefaultKeys(dates: .iso8601).decode(WeeklyDigest.self, from: data)
     }
 
-    private static func loadSettings(scope: String, defaults: UserDefaults) -> WeeklyDigestSettings? {
-        guard let data = defaults.data(forKey: settingsKey(scope: scope)) else { return nil }
-        return try? JSONDecoder.usingDefaultKeys().decode(WeeklyDigestSettings.self, from: data)
-    }
-
     private static func digestKey(scope: String) -> String {
         "BillBoard.weeklyDigest.v1.digest.\(scope)"
     }
 
-    private static func settingsKey(scope: String) -> String {
+    /// Where app 1.2 kept its "Weekly Brief in Updates" switch. 1.3 writes nothing there: it copies the switch once to
+    /// the server as the Sunday push's (`WeeklyBriefPushSwitch`), and it goes with the cache (`clearCache`).
+    nonisolated static func legacySettingsKey(scope: String) -> String {
         "BillBoard.weeklyDigest.v1.settings.\(scope)"
     }
 
@@ -310,13 +293,14 @@ final class WeeklyDigestStore: ObservableObject {
         "BillBoard.weeklyDigest.v1.lastNotified.\(scope)"
     }
 
-    /// Clears an account's saved brief and settings, at sign-out and account deletion (`UserLocalDataPurge`). A store
-    /// made before this writes nothing more for the account (`isAccountStillHere`).
+    /// Clears an account's saved brief and app 1.2's switch (`legacySettingsKey`), at sign-out and account deletion
+    /// (`UserLocalDataPurge`). It leaves the Weekly Brief push choice kept for the account's next sign-in
+    /// (`WeeklyBriefPushSwitch`). A store made before this writes nothing more for the account (`isAccountStillHere`).
     static func clearCache(scope: String?, defaults: UserDefaults = .standard) {
         guard let scope = scope.trimmedNonEmpty else { return }
         clearCounts[scope, default: 0] += 1
         defaults.removeObject(forKey: digestKey(scope: scope))
-        defaults.removeObject(forKey: settingsKey(scope: scope))
+        defaults.removeObject(forKey: legacySettingsKey(scope: scope))
         defaults.removeObject(forKey: lastNotifiedDigestKey(scope: scope))
     }
 

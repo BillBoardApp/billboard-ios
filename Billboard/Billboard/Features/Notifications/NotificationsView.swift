@@ -35,7 +35,6 @@ struct NotificationsView: View {
 
     private var weeklyBriefSlot: WeeklyBriefSlot {
         Self.weeklyBriefSlot(
-            isEnabled: weeklyDigestStore.settings.isEnabled,
             hasDigest: weeklyDigestStore.digest != nil,
             isLoading: weeklyDigestStore.isLoading,
             errorMessage: weeklyDigestStore.errorMessage,
@@ -82,9 +81,7 @@ struct NotificationsView: View {
             mode: .manifestOnly,
             historyWindow: appState.sessionBillboardHistoryWindow ?? .current
         )
-        if weeklyDigestStore.settings.isEnabled {
-            await weeklyDigestStore.refresh(profile: userStore.profile)
-        }
+        await weeklyDigestStore.refresh(profile: userStore.profile)
         refreshUpdatesFeed()
         refreshErrorMessage = billsStore.loadErrorMessage
     }
@@ -337,8 +334,9 @@ struct NotificationsView: View {
             // Picks up the answer to the system prompt, or a change made in iOS Settings.
             Task { await refreshPushAuthorizationStatus() }
         }
-        .task(id: "\(isActive)|\(weeklyDigestStore.settings.isEnabled)") {
-            guard isActive, weeklyDigestStore.settings.isEnabled else { return }
+        .task(id: isActive) {
+            // The brief always shows in Updates (D53): Profile's Weekly Brief switch is only the Sunday push's.
+            guard isActive else { return }
             await weeklyDigestStore.refresh(profile: userStore.profile)
         }
         .accessibilityIdentifier("updates.screen")
@@ -515,7 +513,6 @@ extension NotificationsView {
     /// none (`foundNoBrief`), kept while Updates checks again. A failed check is COULDN'T LOAD for everyone, as the
     /// brief might have come.
     static func weeklyBriefSlot(
-        isEnabled: Bool,
         hasDigest: Bool,
         isLoading: Bool,
         errorMessage: String?,
@@ -524,7 +521,6 @@ extension NotificationsView {
         followsSomething: Bool,
         foundNoBrief: Bool
     ) -> WeeklyBriefSlot {
-        guard isEnabled else { return .hidden }
         if hasDigest {
             // A failed refresh matters only when the brief on screen is from an earlier week.
             let staleError = !isLoading && isShowingStaleDigest ? errorMessage : nil

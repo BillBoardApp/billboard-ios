@@ -297,9 +297,8 @@ final class WeeklyBriefWeekTests: XCTestCase {
     /// The app left in the background before Sunday 10 AM ET still holds last week's brief. A return to the app
     /// after the release reads this week's, so the badge can count it; once it is here a return asks nothing. Once
     /// this week's check found none, a return asks again on Sunday, since a worker the server tries again can store
-    /// a brief after 10:30 AM, and asks nothing from Monday. With Weekly Brief in Updates off, nothing is read. The
-    /// tabs' calls are in `WeeklyBriefReads` (tested below); that `TabsBar` makes them on `scenePhase` `.active` is
-    /// checked in review.
+    /// a brief after 10:30 AM, and asks nothing from Monday. The tabs' calls are in `WeeklyBriefReads` (tested
+    /// below); that `TabsBar` makes them on `scenePhase` `.active` is checked in review.
     func testAReturnToTheAppReadsThisWeeksBriefOnce() async throws {
         let window = WeeklyDigestStore.latestPublishedWindow(relativeTo: Self.now)
         let lastWeek = Self.lastWeeksWindow()
@@ -308,7 +307,7 @@ final class WeeklyBriefWeekTests: XCTestCase {
         let service = FakeWeeklyDigestService(digest: brief(id: serverID(for: window), window: window))
         let (store, _, _) = try makeStore(service: service, saved: brief(id: serverID(for: lastWeek), window: lastWeek), clock: clock)
         XCTAssertEqual(
-            WeeklyDigestStore.unreadDigestCount(digest: store.digest, isEnabled: true, now: sundayNoon),
+            WeeklyDigestStore.unreadDigestCount(digest: store.digest, now: sundayNoon),
             0,
             "precondition: last week's brief"
         )
@@ -316,7 +315,7 @@ final class WeeklyBriefWeekTests: XCTestCase {
         await store.refreshOnReturnToApp(profile: profile)
         XCTAssertEqual(service.fetchCount, 1)
         XCTAssertEqual(store.digest?.id, serverID(for: window))
-        XCTAssertEqual(WeeklyDigestStore.unreadDigestCount(digest: store.digest, isEnabled: true, now: sundayNoon), 1)
+        XCTAssertEqual(WeeklyDigestStore.unreadDigestCount(digest: store.digest, now: sundayNoon), 1)
 
         await store.refreshOnReturnToApp(profile: profile)
         XCTAssertEqual(service.fetchCount, 1, "this week's brief is here")
@@ -332,13 +331,6 @@ final class WeeklyBriefWeekTests: XCTestCase {
         clock.now = window.releaseAt.addingTimeInterval(26 * 60 * 60)
         await none.refreshOnReturnToApp(profile: profile)
         XCTAssertEqual(empty.fetchCount, 2, "Monday noon: this week's check found none")
-
-        // Weekly Brief in Updates off.
-        let off = FakeWeeklyDigestService(digest: brief(id: serverID(for: window), window: window))
-        let (disabled, _, _) = try makeStore(service: off, clock: clock)
-        disabled.setEnabled(false)
-        await disabled.refreshOnReturnToApp(profile: profile)
-        XCTAssertEqual(off.fetchCount, 0)
     }
 
     // MARK: - The Updates badge: Sunday and Monday only
@@ -357,7 +349,7 @@ final class WeeklyBriefWeekTests: XCTestCase {
             func at(_ text: String) throws -> Date { try XCTUnwrap(FlexibleISO8601.parse(text), text) }
             func count(_ digest: WeeklyDigest?, _ text: String) throws -> Int {
                 let now = try at(text)
-                return WeeklyDigestStore.unreadDigestCount(digest: digest, isEnabled: true, now: now)
+                return WeeklyDigestStore.unreadDigestCount(digest: digest, now: now)
             }
             let release = try at(week.release)
             let window = WeeklyDigestStore.latestPublishedWindow(relativeTo: release)
@@ -377,11 +369,6 @@ final class WeeklyBriefWeekTests: XCTestCase {
             read.isRead = true
             XCTAssertEqual(try count(read, week.release), 0, "\(week.name): a read brief")
             XCTAssertEqual(try count(nil, week.release), 0, "\(week.name): no brief")
-            XCTAssertEqual(
-                WeeklyDigestStore.unreadDigestCount(digest: unread, isEnabled: false, now: release),
-                0,
-                "\(week.name): Weekly Brief in Updates off"
-            )
 
             // Last week's brief, still unread, does not count once this week's is out.
             let previous = WeeklyDigestStore.latestPublishedWindow(relativeTo: release.addingTimeInterval(-1))
@@ -529,7 +516,6 @@ final class WeeklyBriefWeekTests: XCTestCase {
 
     func testTheLoadingSlipShowsOnlyWhenABriefIsExpected() {
         func slot(
-            isEnabled: Bool = true,
             hasDigest: Bool = false,
             isLoading: Bool = false,
             errorMessage: String? = nil,
@@ -539,7 +525,6 @@ final class WeeklyBriefWeekTests: XCTestCase {
             foundNoBrief: Bool = false
         ) -> NotificationsView.WeeklyBriefSlot {
             NotificationsView.weeklyBriefSlot(
-                isEnabled: isEnabled,
                 hasDigest: hasDigest,
                 isLoading: isLoading,
                 errorMessage: errorMessage,
@@ -583,10 +568,6 @@ final class WeeklyBriefWeekTests: XCTestCase {
         XCTAssertEqual(slot(isLoading: true, followsSomething: false, foundNoBrief: true), .howToGetOne, "checking again keeps the line")
         XCTAssertEqual(slot(errorMessage: error, followsSomething: false), .failed(message: error))
         XCTAssertEqual(slot(hasDigest: true, followsSomething: false), .brief(staleError: nil))
-
-        // Weekly Brief in Updates switched off in Profile: nothing.
-        XCTAssertEqual(slot(isEnabled: false, isLoading: true), .hidden)
-        XCTAssertEqual(slot(isEnabled: false, isBriefExpected: false, foundNoBrief: true), .hidden)
 
         XCTAssertEqual(NotificationsView.weeklyBriefHowToGetOne, "Follow topics or members to get a Weekly Brief.")
     }
@@ -750,8 +731,8 @@ extension WeeklyBriefWeekTests {
 
     /// Sign-out clears the account's saved brief (`UserLocalDataPurge`) before the tabs go. A read still out then,
     /// from a return to the app or from Updates, must not put the signed-out account's brief back on the device,
-    /// since its sections reflect what the person follows: when it answers, nothing is saved or shown, and the
-    /// settings are not written back either. The next sign-in to the same account saves its brief as usual.
+    /// since its sections reflect what the person follows: when it answers, nothing is saved or shown. The next
+    /// sign-in to the same account saves its brief as usual.
     func testAReadThatAnswersAfterSignOutLeavesNothingOnTheDevice() async throws {
         let window = WeeklyDigestStore.latestPublishedWindow(relativeTo: Self.now)
         let service = FakeWeeklyDigestService(digest: brief(id: serverID(for: window), window: window))
@@ -759,7 +740,6 @@ extension WeeklyBriefWeekTests {
         service.hold = hold
         let (store, defaults, scope) = try makeStore(service: service)
         let digestKey = "BillBoard.weeklyDigest.v1.digest.\(scope)"
-        let settingsKey = "BillBoard.weeklyDigest.v1.settings.\(scope)"
 
         let read = Task { await store.refreshOnReturnToApp(profile: profile) }
         await waitUntil { service.fetchCount == 1 }
@@ -769,8 +749,6 @@ extension WeeklyBriefWeekTests {
 
         XCTAssertNil(defaults.data(forKey: digestKey), "the brief came back after sign-out cleared it")
         XCTAssertNil(store.digest)
-        store.setEnabled(false)
-        XCTAssertNil(defaults.data(forKey: settingsKey), "and so did its settings")
 
         // The next sign-in to the same account.
         service.hold = nil

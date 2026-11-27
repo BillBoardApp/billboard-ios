@@ -263,17 +263,42 @@ final class EmptyWeeklyDigestService: WeeklyDigestServicing {
 
 // MARK: - Device notification settings
 
+/// The device's notification settings on the server. `fetchResult` answers each read. Each six-switch save answers
+/// with the copy it was sent. A Weekly Brief save is recorded in `weeklyBriefCalls` and answers with the last copy
+/// read, its flag as sent (`storesWeeklyBrief`), or without the flag, as a server that predates it does; or it fails
+/// with `weeklyBriefError`. With `weeklyBriefHold` set, each Weekly Brief save waits for it to open, whether or not
+/// its task is cancelled.
 @MainActor
 final class FakeDeviceNotificationSettingsService: DeviceNotificationSettingsServicing {
     var fetchResult: Result<DeviceNotificationSettings, Error> = .success(.allEnabled)
     /// Every copy sent to the server; each save answers with the copy it was sent.
     private(set) var updateCalls: [DeviceNotificationSettings] = []
+    private(set) var fetchCount = 0
+    /// Each Weekly Brief save: the device it named and the value it sent.
+    private(set) var weeklyBriefCalls: [(deviceID: String, enabled: Bool)] = []
+    var storesWeeklyBrief = true
+    var weeklyBriefError: Error?
+    var weeklyBriefHold: Gate?
 
-    func fetchSettings(deviceID: String) async throws -> DeviceNotificationSettings { try fetchResult.get() }
+    func fetchSettings(deviceID: String) async throws -> DeviceNotificationSettings {
+        fetchCount += 1
+        return try fetchResult.get()
+    }
 
     func updateSettings(_ settings: DeviceNotificationSettings) async throws -> DeviceNotificationSettings {
         updateCalls.append(settings)
         return settings
+    }
+
+    func updateWeeklyBrief(deviceID: String, enabled: Bool) async throws -> DeviceNotificationSettings {
+        weeklyBriefCalls.append((deviceID, enabled))
+        if let weeklyBriefHold { await weeklyBriefHold.wait() }
+        if let weeklyBriefError { throw weeklyBriefError }
+        var saved = (try? fetchResult.get()) ?? .allEnabled
+        saved.deviceID = deviceID
+        saved.notifyWeeklyBrief = storesWeeklyBrief ? enabled : nil
+        if storesWeeklyBrief, case .success = fetchResult { fetchResult = .success(saved) }
+        return saved
     }
 }
 
