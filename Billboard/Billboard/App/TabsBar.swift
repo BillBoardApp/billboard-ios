@@ -197,6 +197,13 @@ struct TabsBar: View {
         weeklyBriefReads.readAgain(store: weeklyDigestStore, profile: userStore.profile)
     }
 
+    /// A tap on the Sunday push, as its pending link opens Updates (UX-28, D59): one read with `trigger=push`, kept and
+    /// cancelled when the tabs go.
+    @MainActor
+    private func readWeeklyBriefAfterPushTap() {
+        weeklyBriefReads.readAfterPushTap(store: weeklyDigestStore, profile: userStore.profile)
+    }
+
     /// While the app stays open, the badge is counted again, and the brief read if it is not here, at each time the
     /// brief's count can change: Sunday 10:30 AM and Tuesday 00:00, New York time (`nextBadgeCheck`). A return to the
     /// app does the same (`scenePhase`). Cancelled with the view.
@@ -631,6 +638,16 @@ struct TabsBar: View {
             .onReceive(weeklyDigestStore.$digest) { _ in
                 scheduleTabBadgeRefresh()
             }
+            .onReceive(NotificationCenter.default.publisher(for: .billboardWeeklyBriefPushReceived)) { note in
+                // UX-28: a Sunday push that arrives while the app runs reads the brief if it names another release. A
+                // tap is read where its pending link opens (`readWeeklyBriefAfterPushTap`), a cold launch's too.
+                guard (note.userInfo?["user_interaction"] as? Bool) != true else { return }
+                weeklyBriefReads.readAfterPushArrival(
+                    digestID: note.userInfo?["digestId"] as? String,
+                    store: weeklyDigestStore,
+                    profile: userStore.profile
+                )
+            }
             .onChange(of: billboardHistoryWindowDays) { _, _ in
                 scheduleTabBadgeRefresh()
             }
@@ -693,7 +710,8 @@ struct TabsBar: View {
                 isReadyForDeepLinks: isReadyForDeepLinkNavigation,
                 onCacheRestoreReady: {
                     scheduleDeferredHomeQueueRefreshIfNeeded(reason: "startup_after_cache_restore")
-                }
+                },
+                onOpenWeeklyBriefFromPush: readWeeklyBriefAfterPushTap
             )
         )
         .modifier(
