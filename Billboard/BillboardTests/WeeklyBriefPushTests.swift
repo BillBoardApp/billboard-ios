@@ -120,6 +120,45 @@ final class WeeklyBriefPushTests: XCTestCase {
         ))
     }
 
+    /// A cold launch from the Sunday push, with last week's brief on the device: while the tap's link waits to open
+    /// Updates, the first read and a later read leave the brief to it, so the launch makes one request, the tap's.
+    func testAColdLaunchFromThePushMakesOneRequest() async throws {
+        let window = WeeklyDigestStore.latestPublishedWindow(relativeTo: Self.now)
+        let lastWeek = Self.lastWeeksWindow()
+        let service = FakeWeeklyDigestService(digest: brief(id: serverID(for: window), window: window))
+        let (store, _, _) = try makeStore(service: service, saved: brief(id: serverID(for: lastWeek), window: lastWeek))
+        let suiteName = "WeeklyBriefPush.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let payload = PushNotificationPayload(userInfo: try PushNotificationPayloadTests.serversSundayPush())
+        _ = PushNotificationsAppDelegate.handlePushWithoutBills(payload, wasUserInteraction: true, defaults: defaults, notificationCenter: NotificationCenter())
+        let reads = WeeklyBriefReads(isBriefTapPending: { WeeklyBriefReads.isBriefTapPending(defaults: defaults) })
+
+        await reads.firstReadIfReady(store: store, profile: profile, profileHasLoaded: true)
+        reads.readAgain(store: store, profile: profile)
+        await reads.laterRead?.value
+        XCTAssertEqual(service.fetchCount, 0, "left to the tap")
+        XCTAssertTrue(reads.hasCompletedFirstRead)
+
+        let pending = try XCTUnwrap(PendingPushDeepLink.consume(defaults: defaults))
+        let appState = AppState()
+        var profilePath = NavigationPath()
+        XCTAssertTrue(PushDeepLinkRouter.openPendingWithoutBills(
+            pending,
+            appState: appState,
+            profilePath: &profilePath,
+            readWeeklyBrief: { reads.readAfterPushTap(store: store, profile: self.profile) }
+        ))
+        for read in reads.pushReadsOut { await read.value }
+        XCTAssertEqual(service.triggers, [.push], "one request, the tap's")
+        XCTAssertEqual(store.digest?.id, serverID(for: window))
+
+        // Once the link has opened, a later read asks nothing: this week's brief is here.
+        reads.readAgain(store: store, profile: profile)
+        await reads.laterRead?.value
+        XCTAssertEqual(service.fetchCount, 1)
+    }
+
     /// A tap while another read is out is counted by one more request when that one ends, and a tap before the
     /// profile has its id (a cold launch) by the first read, which then asks the server though the brief is saved.
     func testATapIsCountedWhenAReadIsOutOrTheProfileIsNotHereYet() async throws {

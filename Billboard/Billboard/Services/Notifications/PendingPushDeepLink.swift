@@ -83,6 +83,12 @@ enum PendingPushDeepLink {
         defaults.set(data, forKey: key)
     }
 
+    /// The pending deep link, left in place for `consume`.
+    static func peek(defaults: UserDefaults = .standard) -> Kind? {
+        guard let data = defaults.data(forKey: key) else { return nil }
+        return (try? JSONDecoder.usingDefaultKeys().decode(Kind.self, from: data))?.sanitized()
+    }
+
     /// Loads and clears the pending deep link.
     static func consume(defaults: UserDefaults = .standard) -> Kind? {
         guard let data = defaults.data(forKey: key) else { return nil }

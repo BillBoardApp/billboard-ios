@@ -6,10 +6,27 @@ import Foundation
 /// writes each person's brief on Sunday and keeps it as written all week. The Sunday push adds two: one when it
 /// arrives while the app runs, and one when it is tapped.
 ///
+/// A tapped Sunday push whose link waits to open Updates (`isBriefTapPending`) reads the brief itself, with
+/// `trigger=push`, as the link opens. Until then the first read and the later reads leave the brief to it, so a cold
+/// launch from the push makes one request, not a plain one and then the tap's.
+///
 /// A later read is kept, so the tabs cancel it when they go at sign-out (`cancel`). The store also writes nothing
 /// for an account that signed out after it was made, so a read that answers late leaves nothing on the device.
 @MainActor
 final class WeeklyBriefReads {
+    /// Whether a tapped Weekly Brief push waits to open Updates (`PendingPushDeepLink`).
+    private let isBriefTapPending: @MainActor () -> Bool
+
+    init(isBriefTapPending: @escaping @MainActor () -> Bool = { WeeklyBriefReads.isBriefTapPending() }) {
+        self.isBriefTapPending = isBriefTapPending
+    }
+
+    /// Whether the pending push link in `defaults` is a tapped Weekly Brief push.
+    static func isBriefTapPending(defaults: UserDefaults = .standard) -> Bool {
+        if case .weeklyDigest = PendingPushDeepLink.peek(defaults: defaults) { return true }
+        return false
+    }
+
     private(set) var hasCompletedFirstRead = false
     /// The read started by `readAgain`, until it finishes.
     private(set) var laterRead: Task<Void, Never>?
@@ -20,18 +37,21 @@ final class WeeklyBriefReads {
     var pushReadsOut: [Task<Void, Never>] { Array(pushReads.values) }
 
     /// The first read, once the profile has loaded (`profileHasLoaded`) with an id. A profile load that leaves no
-    /// id leaves it to the next load.
+    /// id leaves it to the next load. A tapped push waiting to open Updates makes it instead (`readAfterPushTap`).
     func firstReadIfReady(store: WeeklyDigestStore, profile: UserProfile, profileHasLoaded: Bool) async {
         guard profileHasLoaded, !hasCompletedFirstRead else { return }
         guard !profile.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        await store.refresh(profile: profile)
+        if !isBriefTapPending() {
+            await store.refresh(profile: profile)
+        }
         hasCompletedFirstRead = true
     }
 
     /// A read on a return to the app, or when the badge can change: this week's brief if it is not here yet
-    /// (`WeeklyDigestStore.refreshOnReturnToApp`). Nothing before the first read, and nothing while one is out.
+    /// (`WeeklyDigestStore.refreshOnReturnToApp`). Nothing before the first read, nothing while one is out, and
+    /// nothing while a tapped push waits to open Updates: its read comes as the link opens.
     func readAgain(store: WeeklyDigestStore, profile: UserProfile) {
-        guard hasCompletedFirstRead, laterRead == nil else { return }
+        guard hasCompletedFirstRead, laterRead == nil, !isBriefTapPending() else { return }
         laterRead = Task { [weak self] in
             defer { self?.laterRead = nil }
             await store.refreshOnReturnToApp(profile: profile)
