@@ -282,10 +282,17 @@ final class FakeDeviceNotificationSettingsService: DeviceNotificationSettingsSer
     private(set) var weeklyBriefCalls: [(deviceID: String, enabled: Bool)] = []
     var storesWeeklyBrief = true
     var weeklyBriefError: Error?
+    /// Holds the next Weekly Brief save until it opens; later saves answer at once.
     var weeklyBriefHold: Gate?
+    /// Holds the next read until it opens; later reads answer at once.
+    var fetchHold: Gate?
 
     func fetchSettings(deviceID: String) async throws -> DeviceNotificationSettings {
         fetchCount += 1
+        if let fetchHold {
+            self.fetchHold = nil
+            await fetchHold.wait()
+        }
         return try fetchResult.get()
     }
 
@@ -296,7 +303,10 @@ final class FakeDeviceNotificationSettingsService: DeviceNotificationSettingsSer
 
     func updateWeeklyBrief(deviceID: String, enabled: Bool) async throws -> DeviceNotificationSettings {
         weeklyBriefCalls.append((deviceID, enabled))
-        if let weeklyBriefHold { await weeklyBriefHold.wait() }
+        if let weeklyBriefHold {
+            self.weeklyBriefHold = nil
+            await weeklyBriefHold.wait()
+        }
         if let weeklyBriefError { throw weeklyBriefError }
         var saved = (try? fetchResult.get()) ?? .allEnabled
         saved.deviceID = deviceID
