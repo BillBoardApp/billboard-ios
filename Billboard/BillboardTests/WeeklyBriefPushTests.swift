@@ -49,15 +49,15 @@ final class WeeklyBriefPushTests: XCTestCase {
 
         for sameRelease in [serverID(for: window), window.id] {
             reads.readAfterPushArrival(digestID: sameRelease, store: store, profile: profile)
-            for read in reads.pushReadsOut { await read.value }
+            for read in reads.pushReads.values { await read.value }
         }
         reads.readAfterPushArrival(digestID: nil, store: store, profile: profile)
-        for read in reads.pushReadsOut { await read.value }
+        for read in reads.pushReads.values { await read.value }
         XCTAssertEqual(service.fetchCount, 1, "the brief on hand")
 
         let nextRelease = try XCTUnwrap(FlexibleISO8601.parse(serverID(for: window))).addingTimeInterval(7 * 24 * 60 * 60)
         reads.readAfterPushArrival(digestID: ISO8601DateFormatter().string(from: nextRelease), store: store, profile: profile)
-        for read in reads.pushReadsOut { await read.value }
+        for read in reads.pushReads.values { await read.value }
         XCTAssertEqual(service.fetchCount, 2, "another release")
         XCTAssertEqual(service.triggers, [nil, nil], "an arrival is not an open")
 
@@ -101,14 +101,14 @@ final class WeeklyBriefPushTests: XCTestCase {
         }
 
         try tapAndOpen()
-        for read in reads.pushReadsOut { await read.value }
+        for read in reads.pushReads.values { await read.value }
         XCTAssertEqual(appState.selectedTab, TabsBar.Tab.updates.rawValue)
         XCTAssertEqual(service.fetchCount, 2)
         XCTAssertEqual(service.triggers, [nil, .push])
         XCTAssertEqual(store.digest?.isRead, true, "the read state is kept")
 
         try tapAndOpen()
-        for read in reads.pushReadsOut { await read.value }
+        for read in reads.pushReads.values { await read.value }
         XCTAssertEqual(service.triggers, [nil, .push, .push], "each tap is counted")
 
         // A district check is not a brief: it reads nothing.
@@ -149,7 +149,7 @@ final class WeeklyBriefPushTests: XCTestCase {
             profilePath: &profilePath,
             readWeeklyBrief: { reads.readAfterPushTap(store: store, profile: self.profile) }
         ))
-        for read in reads.pushReadsOut { await read.value }
+        for read in reads.pushReads.values { await read.value }
         XCTAssertEqual(service.triggers, [.push], "one request, the tap's")
         XCTAssertEqual(store.digest?.id, serverID(for: window))
 
@@ -172,7 +172,7 @@ final class WeeklyBriefPushTests: XCTestCase {
         let first = Task { await store.refresh(profile: profile) }
         await waitUntil { service.fetchCount == 1 }
         reads.readAfterPushTap(store: store, profile: profile)
-        for read in reads.pushReadsOut { await read.value }
+        for read in reads.pushReads.values { await read.value }
         XCTAssertEqual(service.fetchCount, 1, "waits for the read that is out")
         hold.open()
         await first.value
