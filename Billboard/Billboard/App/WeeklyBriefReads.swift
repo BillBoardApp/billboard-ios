@@ -31,10 +31,7 @@ final class WeeklyBriefReads {
     /// The read started by `readAgain`, until it finishes.
     private(set) var laterRead: Task<Void, Never>?
     /// The reads started by the Sunday push, until each finishes.
-    private var pushReads: [UUID: Task<Void, Never>] = [:]
-
-    /// The reads the Sunday push started that have not finished, for tests to wait on.
-    var pushReadsOut: [Task<Void, Never>] { Array(pushReads.values) }
+    private(set) var pushReads: [UUID: Task<Void, Never>] = [:]
 
     /// The first read, once the profile has loaded (`profileHasLoaded`) with an id. A profile load that leaves no
     /// id leaves it to the next load. A tapped push waiting to open Updates makes it instead (`readAfterPushTap`).
