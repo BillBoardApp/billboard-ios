@@ -42,6 +42,11 @@ final class CongressMembersManifestStore: ObservableObject {
            !items.isEmpty,
            let cachedFresh = service.cachedCongressMembersManifest(maxAge: ManifestCachePolicy.ttl),
            !cachedFresh.isEmpty {
+            // The list on hand may be one kept after a failed load: the fresh cache replaces it, so the list and
+            // `loadedWithoutError` always agree, and the failure it said is over.
+            let fresh = sorted(cachedFresh)
+            if fresh != items { items = fresh }
+            errorMessage = nil
             hasLoadedOnce = true
             loadedWithoutError = true
             return
@@ -55,10 +60,13 @@ final class CongressMembersManifestStore: ObservableObject {
 
             if let cachedFresh = service.cachedCongressMembersManifest(maxAge: ManifestCachePolicy.ttl),
                !cachedFresh.isEmpty {
+                errorMessage = nil
                 hasLoadedOnce = true
                 loadedWithoutError = true
                 return
             }
+            // A stale list now on hand has not loaded, whatever an earlier empty answer said.
+            loadedWithoutError = false
         }
 
         isLoading = true

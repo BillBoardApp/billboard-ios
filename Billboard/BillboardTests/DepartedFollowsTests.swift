@@ -240,6 +240,54 @@ final class DepartedFollowsTests: XCTestCase {
         XCTAssertTrue(fromStaleCache.canTellWhoLeft)
     }
 
+    /// An answer with no members leaves an older list on disk. A later load puts that stale list on hand before its
+    /// request; if the request is cancelled, the stale list has not loaded, though the empty answer had.
+    func testAStaleListTakenAfterAnEmptyAnswerHasNotLoaded() async throws {
+        let service = HeldCongressService(cachedManifest: try roster())
+        service.result = .success([])
+        let store = CongressMembersManifestStore(service: service)
+        await store.load()
+        XCTAssertTrue(store.items.isEmpty, "precondition: the empty answer")
+        XCTAssertTrue(store.loadedWithoutError)
+
+        service.hold = CancellableGate()
+        let retry = Task { await store.load() }
+        try await waitUntil { store.isLoading }
+        retry.cancel()
+        await retry.value
+
+        XCTAssertFalse(store.items.isEmpty, "the stale list from disk")
+        XCTAssertFalse(store.loadedWithoutError)
+        XCTAssertFalse(store.canTellWhoLeft, "a stale list cannot say who left")
+    }
+
+    /// A list kept after a failed load counts as loaded only as the fresh list another load put on disk: the store
+    /// takes that list, so a member the stale list lacks is not said to have left, and the failure is over.
+    func testAFreshCacheAfterAFailedLoadReplacesTheListKept() async throws {
+        let newcomer = try departing()
+        let service = HeldCongressService(cachedManifest: try roster())
+        service.result = .failure(URLError(.notConnectedToInternet))
+        let store = CongressMembersManifestStore(service: service)
+        await store.load()
+        XCTAssertNotNil(store.errorMessage, "precondition: the load failed")
+        XCTAssertFalse(store.canTellWhoLeft)
+
+        let current = try roster(plus: [newcomer])
+        service.freshCache = current
+        await store.load()
+
+        XCTAssertEqual(store.items, CongressMemberManifestItem.rosterSorted(current), "the fresh list, not the one kept")
+        XCTAssertTrue(store.loadedWithoutError)
+        XCTAssertNil(store.errorMessage)
+        XCTAssertTrue(store.canTellWhoLeft)
+        XCTAssertNil(CongressTabModel.departedFollows(
+            followedIDs: [uuid(newcomer.id)],
+            manifest: store.items,
+            archive: [entry(newcomer)],
+            manifestLoadedWithoutError: store.loadedWithoutError
+        ), "the fresh list names the member")
+    }
+
     /// Waits, on the main actor, until `condition` holds.
     private func waitUntil(_ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
         let deadline = Date().addingTimeInterval(5)
@@ -631,7 +679,8 @@ final class DepartedFollowsTests: XCTestCase {
 
 // MARK: - Fakes held mid-request
 
-/// A members list whose cached copy is never fresh, and whose request waits for `hold` (when set) and then gives
+/// A members list whose cached copy is fresh only as `freshCache` (none until a test sets one), and whose request
+/// waits for `hold` (when set) and then gives
 /// `result`; a cancelled wait throws, as a cancelled request does.
 @MainActor
 private final class HeldCongressService: CongressServicing {
@@ -650,7 +699,10 @@ private final class HeldCongressService: CongressServicing {
 
     func cachedCongressMembersManifest() -> [CongressMemberManifestItem]? { cachedManifest }
 
-    func cachedCongressMembersManifest(maxAge: TimeInterval) -> [CongressMemberManifestItem]? { nil }
+    /// The list on disk while it is still fresh: none until a test sets one.
+    var freshCache: [CongressMemberManifestItem]?
+
+    func cachedCongressMembersManifest(maxAge: TimeInterval) -> [CongressMemberManifestItem]? { freshCache }
 }
 
 /// Preferences whose PUT waits for `putHold` (when set), then throws `putError` when set.
