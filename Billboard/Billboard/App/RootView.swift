@@ -84,6 +84,10 @@ struct RootView: View {
                     }
                 }
                 .task(id: bootstrapAttempt) {
+                    // A sign-out from here on stops this bootstrap's Weekly Brief copy (step 5).
+                    let weeklyBriefSwitch = WeeklyBriefPushSwitch()
+                    let signOutsAtStart = weeklyBriefSwitch.signOutCount
+
                     // R1 set this flag to show the age gate after a failed sign-up answer; R2
                     // retries the stored answer instead, so a value left by R1 is dropped.
                     UserDefaults.standard.removeObject(forKey: AccountComplianceStorage.pendingSignupAgeGateKey)
@@ -127,8 +131,9 @@ struct RootView: View {
 
                     // 5. The Weekly Brief push switch (UX-28 B): the choice kept from this account's last sign-out
                     //    here, else once app 1.2's switch. Whatever is not stored yet is tried again next launch.
+                    //    Nothing is sent once a sign-out has begun since this bootstrap started.
                     if !Task.isCancelled, userStore.canPerformUserWrites {
-                        await WeeklyBriefPushSwitch().syncAtSignIn(accountID: userId)
+                        await weeklyBriefSwitch.syncAtSignIn(accountID: userId, signOutsAtBootstrap: signOutsAtStart)
                     }
                 }
                 .onChange(of: auth.status) { _, newStatus in

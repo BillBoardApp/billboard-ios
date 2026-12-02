@@ -11,10 +11,11 @@ import XCTest
 /// The server is `FakeDeviceNotificationSettingsService`: a Weekly Brief save stores the flag (or, with
 /// `storesWeeklyBrief` off, ignores it as a server that predates it does) and a later read returns it. Each test keeps
 /// the choices in a Keychain service of its own and runs its own `WeeklyBriefSignOutGate`. That
-/// `AuthManager.signOut` runs `prepareForSignOut` before `Amplify.Auth.signOut`, that `deleteCurrentAccount` and
-/// `setSignedOutLocally` call `forgetAtAccountDeletion`, that `recoverFromInvalidSession` calls
-/// `prepareForSignOutWithoutSession`, and that `RootView`'s bootstrap calls `syncAtSignIn` are checked in review: they
-/// call Amplify. Profile's switch calls `saveFromProfile`, tested here.
+/// `AuthManager.signOut` runs `prepareForSignOut` before `Amplify.Auth.signOut` and `finishSignOut` once it returns,
+/// that `deleteCurrentAccount` and `setSignedOutLocally` call `forgetAtAccountDeletion`, that
+/// `recoverFromInvalidSession` calls `prepareForSignOutWithoutSession` and then `finishSignOut` the same way, and that
+/// `RootView`'s bootstrap reads `signOutCount` when it starts and passes it to `syncAtSignIn` are checked in review:
+/// they call Amplify. Profile's switch calls `saveFromProfile`, tested here.
 @MainActor
 final class WeeklyBriefSwitchTests: XCTestCase {
     private nonisolated static let device = "sample-device-1"
@@ -82,6 +83,18 @@ final class WeeklyBriefSwitchTests: XCTestCase {
         guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
               let items = result as? [[String: Any]] else { return [] }
         return items.compactMap { $0[kSecAttrAccount as String] as? String }
+    }
+
+    /// A whole sign-out as `AuthManager.signOut` runs it: `prepareForSignOut`, then `finishSignOut` once the session
+    /// is signed out.
+    private func signOutAsAuthDoes(
+        _ service: FakeDeviceNotificationSettingsService,
+        account: String = account,
+        limit: Duration = .seconds(3)
+    ) async {
+        let weeklyBrief = makeSwitch(service, limit: limit)
+        await weeklyBrief.prepareForSignOut(accountID: account)
+        weeklyBrief.finishSignOut()
     }
 
     /// What sign-out clears after `prepareForSignOut` (`AuthManager.purgeLocalDataForSignOut`), on the test suite. The
@@ -269,26 +282,64 @@ final class WeeklyBriefSwitchTests: XCTestCase {
     }
 
     /// The choice kept at sign-out is the account's effective one: the server's flag when this device's copy carries
-    /// it, else app 1.2's switch not copied yet, else on.
+    /// it, else app 1.2's switch not copied yet, else on (when the row has no flag either; see
+    /// `testASignOutThatKnowsNoChoiceKeepsTheRowsFlag`).
     func testSignOutKeepsTheServersFlagElseThe12SwitchElseOn() async throws {
         let service = FakeDeviceNotificationSettingsService()
 
         PushPresentationSettings.save(Self.serverRow(weeklyBrief: false), defaults: defaults)
         save12Switch(true)
-        await makeSwitch(service).prepareForSignOut(accountID: Self.account)
+        await signOutAsAuthDoes(service)
         XCTAssertEqual(keptChoice(), false, "the server's flag wins")
 
         purgeAsSignOutDoes()
         dropKeptChoice()
         PushPresentationSettings.save(Self.serverRow(weeklyBrief: nil), defaults: defaults)
         save12Switch(false)
-        await makeSwitch(service).prepareForSignOut(accountID: Self.account)
+        await signOutAsAuthDoes(service)
         XCTAssertEqual(keptChoice(), false, "an unsynced 1.2 off")
 
         purgeAsSignOutDoes()
         dropKeptChoice()
-        await makeSwitch(service).prepareForSignOut(accountID: Self.account)
-        XCTAssertEqual(keptChoice(), true, "nothing saved: on")
+        service.fetchResult = .success(Self.serverRow(weeklyBrief: nil))
+        await signOutAsAuthDoes(service)
+        XCTAssertEqual(keptChoice(), true, "nothing saved, and a row without the flag: on")
+    }
+
+    /// A sign-out with nothing on the device that says what the account chose (after a reinstall, or a sign-in copy
+    /// whose read failed, before Profile loaded) reads the row first and keeps the flag it holds, else on. A read that
+    /// never answers cannot hold sign-out, and the off is still sent. When the device knows the choice, the row is not
+    /// read.
+    func testASignOutThatKnowsNoChoiceKeepsTheRowsFlag() async throws {
+        let service = FakeDeviceNotificationSettingsService()
+        service.fetchResult = .success(Self.serverRow(weeklyBrief: false))
+        await signOutAsAuthDoes(service)
+        XCTAssertEqual(service.fetchCount, 1)
+        XCTAssertEqual(service.weeklyBriefCalls.map(\.enabled), [false], "the off, after the read")
+        XCTAssertEqual(keptChoice(), false, "the row's earlier off")
+
+        dropKeptChoice()
+        service.fetchResult = .success(Self.serverRow(weeklyBrief: nil))
+        await signOutAsAuthDoes(service)
+        XCTAssertEqual(keptChoice(), true, "a row without the flag: on")
+
+        dropKeptChoice()
+        service.fetchResult = .success(Self.serverRow(weeklyBrief: false))
+        let hold = Gate()
+        addTeardownBlock { @MainActor in hold.open() }
+        service.fetchHold = hold
+        let started = ContinuousClock.now
+        await signOutAsAuthDoes(service, limit: .milliseconds(400))
+        XCTAssertLessThan(ContinuousClock.now - started, .seconds(2), "sign-out went on at the limit")
+        XCTAssertEqual(service.weeklyBriefCalls.map(\.enabled), [false, false, false], "the off is still sent")
+        XCTAssertEqual(keptChoice(), true, "no answer in time: on")
+
+        dropKeptChoice()
+        PushPresentationSettings.save(Self.serverRow(weeklyBrief: true), defaults: defaults)
+        let reads = service.fetchCount
+        await signOutAsAuthDoes(service)
+        XCTAssertEqual(service.fetchCount, reads, "the device knows it: no read")
+        XCTAssertEqual(keptChoice(), true)
     }
 
     /// App 1.2's off that never reached the server (one that predates the flag) is still off after a sign-out and
@@ -301,7 +352,7 @@ final class WeeklyBriefSwitchTests: XCTestCase {
         await makeSwitch(service).syncAtSignIn(accountID: Self.account)
         XCTAssertTrue(has12Switch(), "precondition: not copied")
 
-        await makeSwitch(service).prepareForSignOut(accountID: Self.account)
+        await signOutAsAuthDoes(service)
         purgeAsSignOutDoes()
         XCTAssertFalse(has12Switch(), "the purge removes the 1.2 key")
         XCTAssertEqual(keptChoice(), false)
@@ -361,7 +412,7 @@ final class WeeklyBriefSwitchTests: XCTestCase {
         let service = FakeDeviceNotificationSettingsService()
         service.fetchResult = .success(Self.serverRow(weeklyBrief: true))
         PushPresentationSettings.save(Self.serverRow(weeklyBrief: true), defaults: defaults)
-        await makeSwitch(service).prepareForSignOut(accountID: Self.account)
+        await signOutAsAuthDoes(service)
         purgeAsSignOutDoes()
         XCTAssertEqual(try service.fetchResult.get().notifyWeeklyBrief, false, "precondition: off while signed out")
 
@@ -383,7 +434,7 @@ final class WeeklyBriefSwitchTests: XCTestCase {
         let service = FakeDeviceNotificationSettingsService()
         service.fetchResult = .success(Self.serverRow(weeklyBrief: true))
         PushPresentationSettings.save(Self.serverRow(weeklyBrief: true), defaults: defaults)
-        await makeSwitch(service).prepareForSignOut(accountID: Self.account)
+        await signOutAsAuthDoes(service)
         purgeAsSignOutDoes()
         XCTAssertEqual(try service.fetchResult.get().notifyWeeklyBrief, false, "off while signed out")
 
@@ -417,7 +468,7 @@ final class WeeklyBriefSwitchTests: XCTestCase {
     func testTheKeptChoiceIsRestoredOnlyForTheSameAccount() async throws {
         let service = FakeDeviceNotificationSettingsService()
         PushPresentationSettings.save(Self.serverRow(weeklyBrief: false), defaults: defaults)
-        await makeSwitch(service).prepareForSignOut(accountID: Self.account)
+        await signOutAsAuthDoes(service)
         purgeAsSignOutDoes()
 
         // Another account signs in here. Its row has no flag, and it had no 1.2 switch: on.
@@ -435,19 +486,21 @@ final class WeeklyBriefSwitchTests: XCTestCase {
     }
 
     /// Account deletion sends nothing and removes the account's kept choice. A sign-in copy still out then saves
-    /// nothing.
+    /// nothing, and one that starts later (the next account's) is not refused.
     func testAccountDeletionSendsNothingAndForgetsTheKeptChoice() async throws {
         let service = FakeDeviceNotificationSettingsService()
-        await makeSwitch(service).prepareForSignOut(accountID: Self.account)
+        await signOutAsAuthDoes(service)
         let signOutCalls = service.weeklyBriefCalls.count
+        let signOutReads = service.fetchCount
         XCTAssertNotNil(keptChoice())
 
         makeSwitch(service).forgetAtAccountDeletion(accountID: Self.account)
 
         XCTAssertNil(keptChoice())
         XCTAssertEqual(service.weeklyBriefCalls.count, signOutCalls, "nothing sent")
-        XCTAssertEqual(service.fetchCount, 0)
+        XCTAssertEqual(service.fetchCount, signOutReads, "nothing read")
         XCTAssertTrue(service.updateCalls.isEmpty)
+        XCTAssertFalse(gate.isSigningOut, "the deletion holds no later write back")
         makeSwitch(service).forgetAtAccountDeletion(accountID: nil)
         makeSwitch(service).forgetAtAccountDeletion(accountID: "  ")
 
@@ -456,7 +509,7 @@ final class WeeklyBriefSwitchTests: XCTestCase {
         service.fetchHold = hold
         service.fetchResult = .success(Self.serverRow(weeklyBrief: true))
         let sync = Task { await makeSwitch(service).syncAtSignIn(accountID: Self.account) }
-        await waitUntil { service.fetchCount == 1 }
+        await waitUntil { service.fetchCount == signOutReads + 1 }
         makeSwitch(service).forgetAtAccountDeletion(accountID: Self.account)
         purgeAsSignOutDoes()
         hold.open()
@@ -487,7 +540,7 @@ final class WeeklyBriefSwitchTests: XCTestCase {
         let service = FakeDeviceNotificationSettingsService()
         service.fetchResult = .success(Self.serverRow(weeklyBrief: true))
         PushPresentationSettings.save(Self.serverRow(weeklyBrief: true), defaults: defaults)
-        await makeSwitch(service).prepareForSignOut(accountID: Self.account)
+        await signOutAsAuthDoes(service)
         purgeAsSignOutDoes()
         XCTAssertEqual(keptChoice(), true, "precondition")
 
@@ -518,7 +571,7 @@ final class WeeklyBriefSwitchTests: XCTestCase {
         let service = FakeDeviceNotificationSettingsService()
         service.fetchResult = .success(Self.serverRow(weeklyBrief: true))
         PushPresentationSettings.save(Self.serverRow(weeklyBrief: true), defaults: defaults)
-        await makeSwitch(service).prepareForSignOut(accountID: Self.account)
+        await signOutAsAuthDoes(service)
         purgeAsSignOutDoes()
 
         let hold = Gate()
@@ -567,6 +620,82 @@ final class WeeklyBriefSwitchTests: XCTestCase {
         XCTAssertNil(PushPresentationSettings.load(defaults: defaults))
     }
 
+    /// A Weekly Brief write that starts while a sign-out is under way (its off still out) sends and reads nothing:
+    /// the bootstrap's copy with a kept choice to send back, the copy of another account's 1.2 switch to a row
+    /// without the flag, and a Profile change. The kept choice and app 1.2's switch stay, and Profile's switch stays
+    /// as it was. Once the sign-out ends, the account's next sign-in sends its choice back.
+    func testWritesThatStartDuringASignOutSendNothing() async throws {
+        let service = FakeDeviceNotificationSettingsService()
+        service.fetchResult = .success(Self.serverRow(weeklyBrief: true))
+        let store = NotificationSettingsStore(defaults: defaults, service: service)
+        await store.load()
+        let earlier = makeSwitch(service)
+        earlier.prepareForSignOutWithoutSession(accountID: Self.account)
+        earlier.finishSignOut()
+        XCTAssertEqual(keptChoice(), true, "precondition: a choice kept from an earlier sign-out")
+        save12Switch(false, account: Self.otherAccount)
+        service.fetchResult = .success(Self.serverRow(weeklyBrief: nil))
+        let reads = service.fetchCount
+
+        let hold = Gate()
+        addTeardownBlock { @MainActor in hold.open() }
+        service.weeklyBriefHold = hold
+        let signOut = Task { await makeSwitch(service).prepareForSignOut(accountID: Self.account) }
+        await waitUntil { service.weeklyBriefCalls.count == 1 }
+        XCTAssertTrue(gate.isSigningOut, "precondition: the off is out")
+
+        let restored = await makeSwitch(service).syncAtSignIn(accountID: Self.account)
+        let copied = await makeSwitch(service).syncAtSignIn(accountID: Self.otherAccount)
+        await makeSwitch(service).saveFromProfile(false, store: store, accountID: Self.account)
+
+        XCTAssertNil(restored)
+        XCTAssertNil(copied)
+        XCTAssertEqual(service.weeklyBriefCalls.map(\.enabled), [false], "only the sign-out's off")
+        XCTAssertEqual(service.fetchCount, reads, "nothing read")
+        XCTAssertEqual(keptChoice(), true, "the kept choice stays")
+        XCTAssertTrue(has12Switch(Self.otherAccount), "app 1.2's switch stays")
+        XCTAssertEqual(store.settings.notifyWeeklyBrief, true, "Profile's switch stays as it was")
+        XCTAssertNil(store.errorMessage)
+
+        hold.open()
+        await signOut.value
+        XCTAssertEqual(service.weeklyBriefCalls.map(\.enabled), [false])
+        XCTAssertEqual(keptChoice(), true)
+
+        makeSwitch(service).finishSignOut()
+        XCTAssertFalse(gate.isSigningOut)
+        let next = await makeSwitch(service).syncAtSignIn(accountID: Self.account)
+        XCTAssertEqual(service.weeklyBriefCalls.map(\.enabled), [false, true], "sent back at the next sign-in")
+        XCTAssertEqual(next?.notifyWeeklyBrief, true)
+        XCTAssertNil(keptChoice())
+    }
+
+    /// A bootstrap that a whole sign-out outlived (it started before the sign-out, and reaches its copy after) sends
+    /// and reads nothing: its copy compares the count it read when it started. The next sign-in's bootstrap sends
+    /// the kept choice back.
+    func testACopyFromABootstrapThatASignOutOutlivedSendsNothing() async throws {
+        let service = FakeDeviceNotificationSettingsService()
+        service.fetchResult = .success(Self.serverRow(weeklyBrief: nil))
+        save12Switch(false)
+        let atBootstrap = makeSwitch(service).signOutCount
+
+        await signOutAsAuthDoes(service)
+        XCTAssertFalse(gate.isSigningOut, "precondition: the sign-out ended")
+        let synced = await makeSwitch(service).syncAtSignIn(accountID: Self.account, signOutsAtBootstrap: atBootstrap)
+
+        XCTAssertNil(synced)
+        XCTAssertEqual(service.weeklyBriefCalls.map(\.enabled), [false], "only the sign-out's off")
+        XCTAssertEqual(service.fetchCount, 0)
+        XCTAssertEqual(keptChoice(), false, "app 1.2's off is kept")
+        XCTAssertTrue(has12Switch(), "the copy removed nothing")
+
+        let next = makeSwitch(service)
+        let restored = await next.syncAtSignIn(accountID: Self.account, signOutsAtBootstrap: next.signOutCount)
+        XCTAssertEqual(service.weeklyBriefCalls.map(\.enabled), [false, false])
+        XCTAssertEqual(restored?.notifyWeeklyBrief, false)
+        XCTAssertNil(keptChoice())
+    }
+
     // MARK: - Profile
 
     /// Profile's switch: a choice the server stored replaces a kept one, and a failed save keeps it. A save still
@@ -577,7 +706,9 @@ final class WeeklyBriefSwitchTests: XCTestCase {
         service.fetchResult = .success(Self.serverRow(weeklyBrief: false))
         let store = NotificationSettingsStore(defaults: defaults, service: service)
         await store.load()
-        makeSwitch(service).prepareForSignOutWithoutSession(accountID: Self.account)
+        let invalidSession = makeSwitch(service)
+        invalidSession.prepareForSignOutWithoutSession(accountID: Self.account)
+        invalidSession.finishSignOut()
         XCTAssertEqual(keptChoice(), false, "precondition")
 
         service.weeklyBriefError = Self.offline
