@@ -37,8 +37,7 @@ struct YourRepresentativesSection: View {
     /// The profile follows every representative listed (UX-39b): Members you follow leaves them out, so this section
     /// says they are followed.
     private var followsRepresentatives: Bool {
-        let followed = Set(userStore.profile.subscribedMemberIDs)
-        return !representatives.isEmpty && representatives.allSatisfy { followed.contains(UUID.deterministic(from: $0.id)) }
+        CongressTabModel.followsEveryRepresentative(representatives, followedIDs: userStore.profile.subscribedMemberIDs)
     }
 
     private var billsAreReady: Bool {

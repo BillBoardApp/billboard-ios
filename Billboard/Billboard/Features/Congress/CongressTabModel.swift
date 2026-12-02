@@ -310,15 +310,17 @@ enum CongressTabModel {
         /// The representatives the profile does not follow, in the same order.
         let unfollowedRepresentatives: [CongressMemberManifestItem]
 
-        /// The profile follows every representative: Your representatives says so ("You follow your representatives.").
-        var followsEveryRepresentative: Bool {
-            !representatives.isEmpty && unfollowedRepresentatives.isEmpty
-        }
-
         /// The only listed members followed are representatives: Members you follow asks for others.
         var followsOnlyRepresentatives: Bool {
             others.isEmpty && unfollowedRepresentatives.count < representatives.count
         }
+    }
+
+    /// The profile follows every one of `representatives` (none: false): Your representatives says so with its quiet
+    /// line ("You follow your representatives."), since Members you follow leaves them out (UX-39b).
+    static func followsEveryRepresentative(_ representatives: [CongressMemberManifestItem], followedIDs: [UUID]) -> Bool {
+        let followed = Set(followedIDs)
+        return !representatives.isEmpty && representatives.allSatisfy { followed.contains(UUID.deterministic(from: $0.id)) }
     }
 
     /// `followedMembers` without the user's representatives for `state` and `district`: the senators, and the House
@@ -355,9 +357,9 @@ enum CongressTabModel {
         return seats.house >= completeRosterMinimum.house && seats.senate >= completeRosterMinimum.senate
     }
 
-    /// Whether the members list can say who left Congress: it loaded without an error (`CongressMembersManifestStore`'s
-    /// `hasLoadedOnce` with no `errorMessage`; a list kept from the cache after a failed load can be out of date) and
-    /// it `rosterLooksComplete`.
+    /// Whether the members list can say who left Congress: its last finished load got it (`CongressMembersManifestStore`'s
+    /// `loadedWithoutError`; a list kept from the cache after a failed load can be out of date, also while a retry runs)
+    /// and it `rosterLooksComplete`.
     static func canTellWhoLeft(manifest: [CongressMemberManifestItem], loadedWithoutError: Bool) -> Bool {
         loadedWithoutError && rosterLooksComplete(manifest)
     }

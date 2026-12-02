@@ -56,9 +56,11 @@ struct CongressTab: View {
         )
     }
 
-    /// Followed members who left Congress (REL-46 A4), once the follows are known and the members list loaded whole.
+    /// Followed members who left Congress (REL-46 A4), once the members list loaded whole and a refresh this session
+    /// loaded the follows from the server: a profile cached on disk (`hasRefreshedOnce` at launch) can be out of date,
+    /// and one an older build cached has no stored values for the Unfollow to name.
     private var departedFollows: CongressTabModel.DepartedFollows? {
-        guard userStore.hasRefreshedOnce else { return nil }
+        guard userStore.hasLoadedPreferences else { return nil }
         return CongressTabModel.departedFollows(
             followedIDs: userStore.profile.subscribedMemberIDs,
             manifest: manifestStore.items,
