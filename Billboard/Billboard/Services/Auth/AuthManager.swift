@@ -225,9 +225,11 @@ final class AuthManager: ObservableObject {
         let userId = await currentUserIdForLocalPurge()
         // UX-28 B (a project decision, 2026-11-26): while the session still works, keep this account's Weekly Brief
         // push choice for its next sign-in here and turn the push off for this device, after any Weekly Brief write
-        // still out. At most about 3 s; it never fails sign-out.
+        // still out. At most about 3 s; it never fails sign-out. No Weekly Brief write starts until the session is
+        // signed out, whatever the result.
         await weeklyBriefSwitch.prepareForSignOut(accountID: userId)
         let result = await Amplify.Auth.signOut()
+        weeklyBriefSwitch.finishSignOut()
         purgeLocalDataForSignOut(userId: userId)
 
         // The Auth category returns an abstract result. With Cognito, it is AWSCognitoSignOutResult.
@@ -306,6 +308,7 @@ final class AuthManager: ObservableObject {
         // purge removes app 1.2's switch.
         weeklyBriefSwitch.prepareForSignOutWithoutSession(accountID: userId)
         _ = await Amplify.Auth.signOut()
+        weeklyBriefSwitch.finishSignOut()
         purgeLocalDataForSignOut(userId: userId)
         username = nil
         status = .error(message)
