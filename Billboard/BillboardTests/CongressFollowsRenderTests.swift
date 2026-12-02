@@ -189,7 +189,11 @@ final class CongressFollowsRenderTests: XCTestCase {
             RunLoop.current.run(until: Date().addingTimeInterval(0.01))
         }
         XCTAssertTrue(user.hasRefreshedOnce, "precondition: the profile loaded")
+        return Tab(view: tabView(user: user, manifest: manifest, spoken: spoken), user: user, preferences: preferences)
+    }
 
+    /// The Congress tab for `user`, with `manifest` as its members list, fresh in the cache.
+    private func tabView(user: UserStore, manifest: [CongressMemberManifestItem], spoken: SpokenLines) -> AnyView {
         let congress = FakeCongressService()
         congress.cachedManifest = manifest
         congress.cacheIsFresh = true
@@ -204,7 +208,7 @@ final class CongressFollowsRenderTests: XCTestCase {
             .environmentObject(user)
             .environmentObject(billsStore)
             .environment(\.announceToVoiceOver, spoken.announce)
-        return Tab(view: AnyView(view), user: user, preferences: preferences)
+        return AnyView(view)
     }
 
     private func host(_ tab: Tab) -> AccessibilityTreeText.Host {
@@ -298,6 +302,61 @@ final class CongressFollowsRenderTests: XCTestCase {
         XCTAssertNil(host.label(ofIdentifier: CongressDepartedFollowsNotice.errorIdentifier))
         host.run(0.3)
         XCTAssertEqual(spoken.lines, ["Couldn't unfollow those members."], "said once")
+    }
+
+    /// The next launch shows the profile cached on disk before the refresh: it can be out of date, and one an older
+    /// build cached has no stored values for the Unfollow to name. The notice waits for a refresh that loads the follows
+    /// from the server, and a refresh that fails is not one.
+    func testTheNoticeWaitsForTheFollowsFromTheServer() throws {
+        let gone = try departing()
+        let follows = ["K000384", gone.id]
+        let earlier = congressTab(follows: follows, manifest: try roster(), archived: try roster(plus: [gone]), spoken: SpokenLines())
+        let userId = earlier.user.profile.id
+        let noticeText = "Not found. 1 member you follow left Congress. Avery Quinn is no longer in Congress."
+
+        let preferences = FakePreferencesService()
+        preferences.getPreferencesError = Self.offline
+        let user = UserStore(preferencesService: preferences, congressService: FakeCongressService())
+        user.prepareForRefreshBootstrap()
+        user.hydrateCachedProfileIfAvailable(userId: userId)
+        XCTAssertTrue(user.hasRefreshedOnce, "precondition: the cached profile is shown")
+        XCTAssertEqual(Set(user.profile.subscribedMemberIDs), Set(follows.map { UUID.deterministic(from: $0) }))
+        XCTAssertFalse(user.hasLoadedPreferences)
+
+        let host = AccessibilityTreeText.Host(
+            tabView(user: user, manifest: try roster(), spoken: SpokenLines()),
+            size: CGSize(width: 390, height: 4000),
+            settle: 0.5
+        )
+        defer { host.close() }
+        XCTAssertTrue(host.strings().contains { $0.contains("Tim Kaine") }, "precondition: the tab shows: \(host.text())")
+        XCTAssertFalse(host.strings().contains { $0.contains("left Congress") }, "no refresh has loaded the follows: \(host.text())")
+
+        let me = Data(#"{"userId":"\#(userId)","adultStatus":"attested_adult","deletionStatus":"not_requested","canWrite":true}"#.utf8)
+        func startRefresh() {
+            let transport = RecordingTransport()
+            transport.responses = [me, me]
+            APIClient.$current.withValue(transport.client) {
+                Task {
+                    await user.refresh(userId: userId, attributes: [
+                        AuthUserAttribute(.custom("state"), value: "VA"),
+                        AuthUserAttribute(.custom("district"), value: "11")
+                    ])
+                }
+            }
+        }
+
+        startRefresh()
+        XCTAssertTrue(host.run(until: { user.errorMessage != nil }), "precondition: the refresh failed")
+        XCTAssertFalse(user.hasLoadedPreferences)
+        host.run(0.3)
+        XCTAssertFalse(host.strings().contains { $0.contains("left Congress") }, "a failed refresh: \(host.text())")
+
+        preferences.getPreferencesError = nil
+        preferences.preferences = PreferencesMutations.congressMemberItems(values: follows)
+        startRefresh()
+        XCTAssertTrue(host.run(until: { host.strings().contains(noticeText) }), host.text())
+        XCTAssertTrue(user.hasLoadedPreferences)
     }
 
     /// Follow your representatives follows the ones not followed, only on a tap: a failed save says so and leaves

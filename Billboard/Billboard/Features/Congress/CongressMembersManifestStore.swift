@@ -8,13 +8,12 @@ final class CongressMembersManifestStore: ObservableObject {
     @Published private(set) var isLoading: Bool = false
     @Published private(set) var hasLoadedOnce: Bool = false
     @Published private(set) var errorMessage: String?
+    /// The last load that finished got the list, from the server or from a cache still fresh. False until then and
+    /// after a failed load; a load that starts or is cancelled (APPF-22) leaves it as it was, so a list kept from the
+    /// cache after a failed load does not count as loaded while a retry runs, nor after the retry is cancelled.
+    @Published private(set) var loadedWithoutError: Bool = false
 
     private let service: any CongressServicing
-
-    /// The list loaded without an error. A list kept from the cache after a failed load can be out of date.
-    var loadedWithoutError: Bool {
-        hasLoadedOnce && errorMessage == nil
-    }
 
     /// Whether the list can say which followed members left Congress (REL-46 A4): it loaded without an error and
     /// looks like a whole Congress (`CongressTabModel.canTellWhoLeft`).
@@ -31,6 +30,7 @@ final class CongressMembersManifestStore: ObservableObject {
             if let cachedFresh = service.cachedCongressMembersManifest(maxAge: ManifestCachePolicy.ttl),
                !cachedFresh.isEmpty {
                 hasLoadedOnce = true
+                loadedWithoutError = true
             }
         }
     }
@@ -43,6 +43,7 @@ final class CongressMembersManifestStore: ObservableObject {
            let cachedFresh = service.cachedCongressMembersManifest(maxAge: ManifestCachePolicy.ttl),
            !cachedFresh.isEmpty {
             hasLoadedOnce = true
+            loadedWithoutError = true
             return
         }
 
@@ -55,6 +56,7 @@ final class CongressMembersManifestStore: ObservableObject {
             if let cachedFresh = service.cachedCongressMembersManifest(maxAge: ManifestCachePolicy.ttl),
                !cachedFresh.isEmpty {
                 hasLoadedOnce = true
+                loadedWithoutError = true
                 return
             }
         }
@@ -69,10 +71,12 @@ final class CongressMembersManifestStore: ObservableObject {
         do {
             let fresh = try await service.getCongressMembersManifest()
             items = sorted(fresh)
+            loadedWithoutError = true
         } catch {
             // Leaving the screen mid-load is not a failure (APPF-22).
             if APIErrorResponse.isCancellation(error) { return }
             errorMessage = "Could not load members right now."
+            loadedWithoutError = false
             #if DEBUG
             print("[CongressMembersManifestStore] load failed: \(CongressService.debugString(for: error))")
             #endif

@@ -1,10 +1,10 @@
 import SwiftUI
 
 /// The notice above Members you follow when followed members have left Congress (REL-46 A4, project decisions D73
-/// and D74): a RecordNotice with the NOT FOUND stamp, "1 member you follow left Congress.", and, when one or two names
-/// are kept on this device, "Jane Doe is no longer in Congress."; then Unfollow, which unfollows them all in one save,
-/// and, when the user has an address and a representative they do not follow, Follow your representatives. Nothing is
-/// followed or unfollowed without a tap. A save that fails says so under the buttons (UX-48).
+/// and D74): a RecordNotice with the NOT FOUND stamp, "1 member you follow left Congress.", and, when one or two left
+/// and this device kept their names, "Jane Doe is no longer in Congress."; then Unfollow, which unfollows them all in
+/// one save, and, when the user has an address and a representative they do not follow, Follow your representatives.
+/// Nothing is followed or unfollowed without a tap. A save that fails says so under the buttons (UX-48).
 struct CongressDepartedFollowsNotice: View {
     struct Content: Equatable {
         /// How many followed members left.
@@ -42,9 +42,11 @@ struct CongressDepartedFollowsNotice: View {
     }
 
     /// "Jane Doe is no longer in Congress." / "Jane Doe and John Roe are no longer in Congress.", only when one or
-    /// two names are kept; with more, or none, the title alone.
-    static func message(names: [String]) -> String? {
-        switch names.count {
+    /// two members left and this device kept every one's name; with more, or fewer names than members (a follow made
+    /// on another device), the title alone.
+    static func message(names: [String], count: Int) -> String? {
+        guard names.count == count else { return nil }
+        switch count {
         case 1: return "\(names[0]) is no longer in Congress."
         case 2: return "\(names[0]) and \(names[1]) are no longer in Congress."
         default: return nil
@@ -62,7 +64,7 @@ struct CongressDepartedFollowsNotice: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: BillboardStyle.Space.s) {
-            RecordNotice(.notFound, title: Self.title(count: content.count), message: Self.message(names: content.names))
+            RecordNotice(.notFound, title: Self.title(count: content.count), message: Self.message(names: content.names, count: content.count))
                 .accessibilityIdentifier(Self.identifier)
 
             Button(Self.unfollowTitle, action: onUnfollow)

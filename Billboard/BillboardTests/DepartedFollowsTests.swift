@@ -102,7 +102,7 @@ final class DepartedFollowsTests: XCTestCase {
     /// `state` and `district`. The members list on disk is `cachedManifest`.
     private func signedInUser(
         userId: String,
-        preferences: FakePreferencesService,
+        preferences: any PreferencesServicing,
         cachedManifest: [CongressMemberManifestItem]? = nil,
         state: String = "VA",
         district: String = "11"
@@ -178,6 +178,75 @@ final class DepartedFollowsTests: XCTestCase {
             archive: [],
             manifestLoadedWithoutError: true
         ), "400 and 90")
+    }
+
+    /// A list kept from the cache after a failed load cannot tell who left while a retry runs: the retry clears the
+    /// error message before its request, and the failed load already set `hasLoadedOnce`. Once the retry gets the list
+    /// it can.
+    func testAListKeptAfterAFailedLoadCannotTellWhileARetryRuns() async throws {
+        let service = HeldCongressService(cachedManifest: try roster(plus: [try departing()]))
+        service.result = .failure(URLError(.notConnectedToInternet))
+        let store = CongressMembersManifestStore(service: service)
+        await store.load()
+        XCTAssertNotNil(store.errorMessage, "precondition: the load failed")
+        XCTAssertFalse(store.canTellWhoLeft)
+
+        service.result = .success(try roster())
+        service.hold = CancellableGate()
+        let retry = Task { await store.load() }
+        try await waitUntil { store.isLoading }
+        XCTAssertNil(store.errorMessage, "precondition: the retry cleared the message")
+        XCTAssertTrue(store.hasLoadedOnce)
+        XCTAssertFalse(store.loadedWithoutError)
+        XCTAssertFalse(store.canTellWhoLeft, "the list kept from the cache, while the retry runs")
+
+        service.hold?.open()
+        await retry.value
+        XCTAssertTrue(store.loadedWithoutError)
+        XCTAssertTrue(store.canTellWhoLeft, "the retry got the list")
+    }
+
+    /// A cancelled retry is not a failure (APPF-22) and sets no message, but it got no list either: a list kept from
+    /// the cache after a failed load still cannot tell who left, and neither can a stale cache whose first load was
+    /// cancelled.
+    func testAListKeptAfterAFailedLoadCannotTellAfterACancelledRetry() async throws {
+        let service = HeldCongressService(cachedManifest: try roster(plus: [try departing()]))
+        service.result = .failure(URLError(.notConnectedToInternet))
+        let store = CongressMembersManifestStore(service: service)
+        await store.load()
+        XCTAssertNotNil(store.errorMessage, "precondition: the load failed")
+
+        service.result = .success(try roster())
+        service.hold = CancellableGate()
+        let retry = Task { await store.load() }
+        try await waitUntil { store.isLoading }
+        retry.cancel()
+        await retry.value
+        XCTAssertFalse(store.isLoading)
+        XCTAssertNil(store.errorMessage, "a cancelled load says nothing")
+        XCTAssertTrue(store.hasLoadedOnce)
+        XCTAssertFalse(store.canTellWhoLeft, "the list kept from the cache, after the cancelled retry")
+
+        let stale = HeldCongressService(cachedManifest: try roster())
+        stale.result = .failure(CancellationError())
+        let fromStaleCache = CongressMembersManifestStore(service: stale)
+        await fromStaleCache.load()
+        XCTAssertNil(fromStaleCache.errorMessage)
+        XCTAssertTrue(fromStaleCache.hasLoadedOnce)
+        XCTAssertFalse(fromStaleCache.canTellWhoLeft, "a stale cache whose load was cancelled")
+
+        stale.result = .success(try roster())
+        await fromStaleCache.load()
+        XCTAssertTrue(fromStaleCache.canTellWhoLeft)
+    }
+
+    /// Waits, on the main actor, until `condition` holds.
+    private func waitUntil(_ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
+        let deadline = Date().addingTimeInterval(5)
+        while !condition(), Date() < deadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertTrue(condition(), "timed out", file: file, line: line)
     }
 
     // MARK: - Stored values
@@ -335,20 +404,24 @@ final class DepartedFollowsTests: XCTestCase {
         ))
         XCTAssertEqual(departed.names, ["Avery Quinn"])
         XCTAssertEqual(CongressDepartedFollowsNotice.title(count: departed.count), "1 member you follow left Congress.")
-        XCTAssertEqual(CongressDepartedFollowsNotice.message(names: departed.names), "Avery Quinn is no longer in Congress.")
+        XCTAssertEqual(CongressDepartedFollowsNotice.message(names: departed.names, count: departed.count), "Avery Quinn is no longer in Congress.")
     }
 
+    /// The message names the members only when one or two left and every one's name is kept: "2 members you follow
+    /// left Congress. Avery Quinn is no longer in Congress." would leave one out.
     func testTheNoticeNamesOneOrTwoMembersAndCountsMore() {
         XCTAssertEqual(CongressDepartedFollowsNotice.title(count: 1), "1 member you follow left Congress.")
         XCTAssertEqual(CongressDepartedFollowsNotice.title(count: 2), "2 members you follow left Congress.")
         XCTAssertEqual(CongressDepartedFollowsNotice.title(count: 5), "5 members you follow left Congress.")
-        XCTAssertEqual(CongressDepartedFollowsNotice.message(names: ["Avery Quinn"]), "Avery Quinn is no longer in Congress.")
+        XCTAssertEqual(CongressDepartedFollowsNotice.message(names: ["Avery Quinn"], count: 1), "Avery Quinn is no longer in Congress.")
         XCTAssertEqual(
-            CongressDepartedFollowsNotice.message(names: ["Morgan Lee", "Avery Quinn"]),
+            CongressDepartedFollowsNotice.message(names: ["Morgan Lee", "Avery Quinn"], count: 2),
             "Morgan Lee and Avery Quinn are no longer in Congress."
         )
-        XCTAssertNil(CongressDepartedFollowsNotice.message(names: []), "a new device has no names")
-        XCTAssertNil(CongressDepartedFollowsNotice.message(names: ["A", "B", "C"]), "the title only")
+        XCTAssertNil(CongressDepartedFollowsNotice.message(names: [], count: 1), "a new device has no names")
+        XCTAssertNil(CongressDepartedFollowsNotice.message(names: ["Avery Quinn"], count: 2), "one of two names: the title only")
+        XCTAssertNil(CongressDepartedFollowsNotice.message(names: ["Morgan Lee", "Avery Quinn"], count: 3), "two of three")
+        XCTAssertNil(CongressDepartedFollowsNotice.message(names: ["A", "B", "C"], count: 3), "the title only")
     }
 
     /// An unfollow takes the member's entry out; a failed one keeps it.
@@ -402,6 +475,58 @@ final class DepartedFollowsTests: XCTestCase {
         XCTAssertEqual(restored.archivedFollowedMembers, [], "nothing shows once signed out")
     }
 
+    /// The profile read from the disk cache at launch does not count as follows loaded from the server; a refresh
+    /// that loads them does, and sign-out forgets it.
+    func testOnlyARefreshFromTheServerLoadsTheFollows() async throws {
+        let userId = testUserID()
+        let preferences = FakePreferencesService()
+        preferences.preferences = PreferencesMutations.congressMemberItems(values: ["K000384"])
+        let user = await signedInUser(userId: userId, preferences: preferences, cachedManifest: try roster())
+        XCTAssertTrue(user.hasLoadedPreferences)
+
+        let nextLaunch = UserStore(preferencesService: FakePreferencesService(), congressService: FakeCongressService())
+        nextLaunch.prepareForRefreshBootstrap()
+        nextLaunch.hydrateCachedProfileIfAvailable(userId: userId)
+        XCTAssertTrue(nextLaunch.hasRefreshedOnce, "the cached profile is shown")
+        XCTAssertEqual(nextLaunch.profile.subscribedMemberIDs, [uuid("K000384")])
+        XCTAssertFalse(nextLaunch.hasLoadedPreferences)
+
+        user.clearForSignOut()
+        XCTAssertFalse(user.hasLoadedPreferences)
+    }
+
+    /// The notice keeps Unfollow while Follow your representatives saves. If that follow fails after the Unfollow
+    /// saved, only the representatives it followed go: the members who left stay unfollowed, with their stored values
+    /// forgotten.
+    func testAFailedFollowLeavesAnUnfollowSavedMeanwhile() async throws {
+        let userId = testUserID()
+        let gone = try departing()
+        let preferences = HeldPreferencesService()
+        preferences.preferences = PreferencesMutations.congressMemberItems(values: ["K000384", gone.id])
+        let user = await signedInUser(userId: userId, preferences: preferences, cachedManifest: try roster(plus: [gone]))
+        XCTAssertEqual(Set(user.profile.subscribedMemberIDs), [uuid("K000384"), uuid(gone.id)], "precondition")
+
+        preferences.putHold = CancellableGate()
+        let follow = Task { try await user.subscribeToCongressMembers(manifestIds: ["W000805", "W000831"], reportsFailure: false) }
+        try await waitUntil { user.profile.subscribedMemberIDs.contains(self.uuid("W000805")) }
+
+        let unfollowed = await user.removeMembers([uuid(gone.id)]).value
+        XCTAssertTrue(unfollowed)
+        XCTAssertEqual(preferences.deleteCalls.map { $0.map(\.value) }, [[gone.id]])
+
+        preferences.putError = URLError(.notConnectedToInternet)
+        preferences.putHold?.open()
+        do {
+            try await follow.value
+            XCTFail("the follow failed")
+        } catch {}
+
+        XCTAssertEqual(user.profile.subscribedMemberIDs, [uuid("K000384")], "the representatives go; the member who left stays unfollowed")
+        XCTAssertNil(user.profile.memberPreferenceValues[uuid(gone.id)], "their stored value stays forgotten")
+        XCTAssertNotNil(user.profile.memberPreferenceValues[uuid("K000384")])
+        XCTAssertNil(user.errorMessage, "the notice says it")
+    }
+
     // MARK: - Profile's count
 
     /// While the list loads every follow counts; once it has loaded whole, only the members it names.
@@ -438,7 +563,7 @@ final class DepartedFollowsTests: XCTestCase {
 
         XCTAssertEqual(Set(split.others.map(\.id)), ["S000033", "H-VA-10"], "another Virginia district stays")
         XCTAssertEqual(split.representatives.map(\.id), ["K000384", "W000805", "W000831"])
-        XCTAssertTrue(split.followsEveryRepresentative)
+        XCTAssertTrue(CongressTabModel.followsEveryRepresentative(split.representatives, followedIDs: followed))
         XCTAssertFalse(split.followsOnlyRepresentatives)
         XCTAssertEqual(split.unfollowedRepresentatives, [])
     }
@@ -451,7 +576,7 @@ final class DepartedFollowsTests: XCTestCase {
             XCTAssertEqual(split.others.map(\.id), ["H-VA-1"], district)
             XCTAssertEqual(Set(split.representatives.map(\.id)), ["S-WY-1", "S-WY-2", "H-WY-1"], district)
             XCTAssertEqual(split.unfollowedRepresentatives.map(\.id), ["S-WY-2"], district)
-            XCTAssertFalse(split.followsEveryRepresentative, district)
+            XCTAssertFalse(CongressTabModel.followsEveryRepresentative(split.representatives, followedIDs: followed), district)
         }
     }
 
@@ -464,7 +589,7 @@ final class DepartedFollowsTests: XCTestCase {
             let split = CongressTabModel.splitFollowedMembers(followedIDs: followed, state: "DC", district: district, in: manifest)
             XCTAssertEqual(split.others.map(\.id), ["K000384"], district)
             XCTAssertEqual(split.representatives.map(\.id), [delegate.id], district)
-            XCTAssertTrue(split.followsEveryRepresentative, district)
+            XCTAssertTrue(CongressTabModel.followsEveryRepresentative(split.representatives, followedIDs: followed), district)
         }
         XCTAssertEqual(CongressTabModel.chamberCounts(in: manifest).house, 435, "the delegate is not a voting seat")
     }
@@ -478,17 +603,18 @@ final class DepartedFollowsTests: XCTestCase {
 
         XCTAssertEqual(split.others.map(\.id), ["W000831"])
         XCTAssertEqual(split.representatives.map(\.id), ["K000384", "W000805"])
-        XCTAssertTrue(split.followsEveryRepresentative)
+        XCTAssertTrue(CongressTabModel.followsEveryRepresentative(split.representatives, followedIDs: followed))
 
         let noState = CongressTabModel.splitFollowedMembers(followedIDs: followed, state: "", district: "", in: manifest)
         XCTAssertEqual(noState.others.count, 3, "no address: nobody is left out")
         XCTAssertEqual(noState.representatives, [])
-        XCTAssertFalse(noState.followsEveryRepresentative)
+        XCTAssertFalse(CongressTabModel.followsEveryRepresentative(noState.representatives, followedIDs: followed), "no representatives")
     }
 
     func testFollowingOnlyYourRepresentatives() throws {
+        let followed = ["K000384", "W000805"].map(uuid)
         let split = CongressTabModel.splitFollowedMembers(
-            followedIDs: ["K000384", "W000805"].map(uuid),
+            followedIDs: followed,
             state: "VA",
             district: "11",
             in: try roster()
@@ -496,9 +622,53 @@ final class DepartedFollowsTests: XCTestCase {
 
         XCTAssertEqual(split.others, [])
         XCTAssertTrue(split.followsOnlyRepresentatives)
-        XCTAssertFalse(split.followsEveryRepresentative, "not the House member")
+        XCTAssertFalse(CongressTabModel.followsEveryRepresentative(split.representatives, followedIDs: followed), "not the House member")
         XCTAssertEqual(split.unfollowedRepresentatives.map(\.id), ["W000831"])
         XCTAssertEqual(CongressFollowedMembersSection.onlyRepresentativesEmptyText, "Follow other members to see their bills on your Bills tab.")
         XCTAssertEqual(YourRepresentativesContent.followsRepresentativesText, "You follow your representatives.")
+    }
+}
+
+// MARK: - Fakes held mid-request
+
+/// A members list whose cached copy is never fresh, and whose request waits for `hold` (when set) and then gives
+/// `result`; a cancelled wait throws, as a cancelled request does.
+@MainActor
+private final class HeldCongressService: CongressServicing {
+    var result: Result<[CongressMemberManifestItem], Error> = .success([])
+    var hold: CancellableGate?
+    private let cachedManifest: [CongressMemberManifestItem]?
+
+    init(cachedManifest: [CongressMemberManifestItem]?) {
+        self.cachedManifest = cachedManifest
+    }
+
+    func getCongressMembersManifest() async throws -> [CongressMemberManifestItem] {
+        if let hold { try await hold.wait() }
+        return try result.get()
+    }
+
+    func cachedCongressMembersManifest() -> [CongressMemberManifestItem]? { cachedManifest }
+
+    func cachedCongressMembersManifest(maxAge: TimeInterval) -> [CongressMemberManifestItem]? { nil }
+}
+
+/// Preferences whose PUT waits for `putHold` (when set), then throws `putError` when set.
+@MainActor
+private final class HeldPreferencesService: PreferencesServicing {
+    var preferences: [PreferencesItem] = []
+    var putHold: CancellableGate?
+    var putError: Error?
+    private(set) var deleteCalls: [[PreferencesItem]] = []
+
+    func getPreferences() async throws -> [PreferencesItem] { preferences }
+
+    func putPreferences(_ items: [PreferencesItem]) async throws {
+        if let putHold { try await putHold.wait() }
+        if let putError { throw putError }
+    }
+
+    func deletePreferences(_ items: [PreferencesItem]) async throws {
+        deleteCalls.append(items)
     }
 }

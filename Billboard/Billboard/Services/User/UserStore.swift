@@ -30,6 +30,8 @@ final class UserStore: ObservableObject {
     @Published private(set) var archivedFollowedMembers: [FollowedMembersArchive.Entry] = []
     /// The account `archivedFollowedMembers` was read for.
     private var archivedFollowedMembersUserId: String?
+    /// A refresh this session set the follows from the server, not only from the profile cached on disk (REL-46 A4).
+    @Published private(set) var hasLoadedPreferences: Bool = false
     @Published private(set) var compliance: ComplianceSnapshot = UserStore.defaultCompliance
     /// True once `GET /me` answered for this session. Until then `compliance.adultStatus` is
     /// `.unknown` because nothing is known, not because the account has no age answer, so the age
@@ -188,7 +190,7 @@ final class UserStore: ObservableObject {
             #endif
 
             setProfile(base.applying(summary))
-            archiveFollowedMembersFromCachedManifest()
+            didLoadPreferences()
 
             #if DEBUG
             print(
@@ -267,7 +269,7 @@ final class UserStore: ObservableObject {
         #endif
 
         setProfile(base.applying(summary))
-        archiveFollowedMembersFromCachedManifest()
+        didLoadPreferences()
 
         #if DEBUG
         print(
@@ -287,6 +289,7 @@ final class UserStore: ObservableObject {
         errorMessage = nil
         isLoading = false
         hasRefreshedOnce = false
+        hasLoadedPreferences = false
         isCompletingOnboarding = false
     }
 
@@ -644,7 +647,7 @@ final class UserStore: ObservableObject {
         }
     }
 
-    /// Subscribes the user to the provided congress member manifest IDs in bulk.
+    /// Follows these members in one save. A failure unfollows only the ones it followed: an unfollow saved meanwhile stays.
     ///
     /// - Parameter reportsFailure: false leaves `errorMessage` alone when the save fails: the control that started it
     ///   says so (UX-48; the departed-follows notice's Follow your representatives, REL-46 A4).
@@ -655,7 +658,7 @@ final class UserStore: ObservableObject {
         guard !cleaned.isEmpty else { return }
 
         let newUUIDs = cleaned.map { UUID.deterministic(from: $0) }
-        let previous = profile
+        let added = Set(newUUIDs).subtracting(profile.subscribedMemberIDs)
 
         let next = Array(Set(profile.subscribedMemberIDs).union(newUUIDs)).sorted { $0.uuidString < $1.uuidString }
         setProfile(profile.updating(subscribedMemberIDs: next))
@@ -665,13 +668,9 @@ final class UserStore: ObservableObject {
         do {
             try await preferencesService.putPreferences(items)
         } catch {
-            setProfile(previous)
+            setProfile(profile.updating(subscribedMemberIDs: profile.subscribedMemberIDs.filter { !added.contains($0) }))
             if reportsFailure {
-                setUserFacingError(
-                    "Couldn't follow those members.",
-                    debug: error,
-                    context: "subscribeToCongressMembers() failed"
-                )
+                setUserFacingError("Couldn't follow those members.", debug: error, context: "subscribeToCongressMembers() failed")
             } else {
                 logFailure(error, context: "subscribeToCongressMembers() failed")
             }
@@ -883,7 +882,6 @@ final class UserStore: ObservableObject {
         return true
     }
 
-
     /// Unfollows a member: optimistic, then saved. False when the save failed and the member was followed again.
     @discardableResult
     func removeMember(_ memberId: UUID) -> Task<Bool, Never> {
@@ -1088,11 +1086,7 @@ extension UserStore {
         let removed = Set(memberIds).intersection(profile.subscribedMemberIDs)
         guard !removed.isEmpty else { return true }
         // A profile cached before 1.3 has no stored values: the member's id in the list, else in the archive.
-        let manifestIDs = FollowedMembersArchive.manifestIDs(
-            for: removed,
-            manifest: congressService.cachedCongressMembersManifest() ?? [],
-            entries: archivedFollowedMembers
-        )
+        let manifestIDs = FollowedMembersArchive.manifestIDs(for: removed, manifest: congressService.cachedCongressMembersManifest() ?? [], entries: archivedFollowedMembers)
         let values = profile.congressMemberDeleteValues(for: removed, manifestIDs: manifestIDs)
         setProfile(profile.updating(subscribedMemberIDs: profile.subscribedMemberIDs.filter { !removed.contains($0) }))
 
@@ -1107,6 +1101,12 @@ extension UserStore {
         }
         forgetUnfollowedMembers(removed)
         return true
+    }
+
+    /// A refresh set the follows from the server (`hasLoadedPreferences`); the archive takes those the cached list names.
+    private func didLoadPreferences() {
+        hasLoadedPreferences = true
+        archiveFollowedMembersFromCachedManifest()
     }
 
     /// Notes the values a follow just saved, so its unfollow names them.
