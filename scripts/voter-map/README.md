@@ -55,6 +55,28 @@ The TIGER/Line files are at full resolution and their districts reach over water
 sea out to the state's limit). Each holds one state; its `.prj` is the same NAD83 longitude/latitude. The
 generator finds the district-number field (`CD119FP`, `CD120FP`) by itself and takes the Congress from its name.
 
+### SHA-256
+
+`--check` is expected to pass only with these exact downloads, the ones the committed files were checked against
+on 2026-12-03:
+
+```text
+2b4238aed7e865df75d0c9cfcd8dffa1b79007b24519ecc4b213e683078b031a  cb_2024_us_cd119_500k.zip
+0c6742aa2cd407ad6b78b6931844ef7ce9774635c66042e7a0c148597c1c171b  tl_2026_01_cd120.zip
+644e5a3f2468c882749ba51877917cea473f649be195cd3d0349f7b1c696ed1d  tl_2026_06_cd120.zip
+d61eed23775e201110cde13d832822ee5e876b1f22fbbe29e1a55678c9882539  tl_2026_12_cd120.zip
+33be639ca87fe36785777ebfac96e06d930d3f1bb1cb883c594d820b25af4911  tl_2026_22_cd120.zip
+6bb140687cf8e12e595f032f18a2773026c46f9a3b65b78467580cfa2b33d1ad  tl_2026_37_cd120.zip
+91f135ea400821327aec466c4704c992ec8459dfae6dce12f2169003a2645a79  tl_2026_39_cd120.zip
+dab6788291ea57f5fa4ee2738f3b043726dc144f8f2dcdce7915b58e75d589dc  tl_2026_47_cd120.zip
+0d700a7f7845bc4580bf666db81cee7203d34d3dde16ecc195c1c9e525dc2ffd  tl_2026_48_cd120.zip
+a3a9aba9faa38f25e8ee641f081c9f7aec9099f6a26897e9bf2f1cc2ebfade10  tl_2026_49_cd120.zip
+```
+
+`shasum -a 256 <download folder>/*.zip` prints the values to compare. The Census Bureau re-issues its files from
+time to time; when a download's SHA-256 differs from this list, a failing `--check` may mean that the input
+changed rather than the generator.
+
 `THIRD_PARTY_NOTICES.md` names `cb_2024_us_state_500k` as the source of the national map's state outlines.
 This generator does not use that file: it makes each state's outline by merging the state's districts from
 `cb_2024_us_cd119_500k`. Every point of the committed national map is a (projected, rounded) point of that
@@ -245,10 +267,16 @@ generator with an error instead of producing a guess.
 
 Where a TIGER/Line district line follows a shore that the 1:500,000 outline draws slightly differently, the clip
 leaves slivers: bits of the generalised land just across the district line. A piece with edges from both sources
-is a sliver, and is dropped, when it is smaller than 1 square canvas unit (on a phone, a speck under 2 points
-across even at the map's largest zoom) and smaller than 10% of the land polygon it lies on. The second condition
-keeps a small island that a district line really divides: in Corpus Christi Bay, an island split between TX-27
-and TX-34 keeps both parts. A whole piece, such as an island that lies in one district, is never dropped.
+is a sliver, and is dropped, when it is smaller than 1 square canvas unit and smaller than 10% of the land
+polygon it lies on. The second condition keeps a small island that a district line really divides: in Corpus
+Christi Bay, an island split between TX-27 and TX-34 keeps both parts. A whole piece, such as an island that lies
+in one district, is never dropped.
+
+One canvas unit is a thousandth of the canvas width. The app fits a state's districts to the width of the map,
+so at its largest (5x) zoom one canvas unit is roughly 2 to 5 points on a phone, depending on the phone and the
+state's shape: about 2 for the wide states (NC, TN), 2.3 to 3.6 for the others, and up to 4.8 for Alabama,
+which is tall and narrow. The slivers actually dropped are much smaller than the threshold (see
+[Validation](#validation)).
 
 ### Simplification of the redrawn files
 

@@ -1,9 +1,9 @@
 import SwiftUI
 
-/// "Map: verified voters": the Yea share of verified voters by state (national) or by district in
-/// the user's state, on the district lines of the bill's Congress (`congress`). State and district rollups count
-/// verified voters only (spec D 2.2), and the
-/// fill uses the plain `yeaPct`. Regions under the floor are hatched (spec D 2.3.5).
+/// "Map: verified voters": the Yea share of verified voters by state (national) or by district in the user's
+/// state, on the district lines of the bill's Congress (`congress`). State and district rollups count verified
+/// voters only (spec D 2.2), and the fill uses the plain `yeaPct`. Regions under the floor are hatched
+/// (spec D 2.3.5).
 ///
 /// Civic Record (spec 3.9): the sublabel in the `label` role, the National / state segmented control,
 /// the map on a `plate` that bleeds 10 pt past the gutter, an 8 pt square ramp with mono labels, the hatch
