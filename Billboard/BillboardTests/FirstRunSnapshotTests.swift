@@ -152,7 +152,6 @@ final class FirstRunSnapshotTests: XCTestCase {
     func testNavyBarsCoverTheBarAndNothingElse() throws {
         let auth = signedOutAuth()
         let userStore = store()
-        let civicScore = CivicScoreStore(scope: "navy-bar-tests", service: FakeCivicService())
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
         let specDate = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 10, day: 17, hour: 12)))
@@ -163,8 +162,8 @@ final class FirstRunSnapshotTests: XCTestCase {
             ("tab-root", AnyView(NavigationStack {
                 ScrollView { PageTitle(title: "Updates").padding(.horizontal, 20) }
                     .billboardBackground()
-                    .tabRootBar(wordmark: .compact) {}
-            }.environmentObject(civicScore))),
+                    .tabRootBar(wordmark: .compact)
+            })),
             ("bills-root", AnyView(NavigationStack {
                 ScrollView {
                     VStack(spacing: 0) {
@@ -173,8 +172,8 @@ final class FirstRunSnapshotTests: XCTestCase {
                     }
                 }
                 .billboardBackground()
-                .tabRootBar(wordmark: .masthead) {}
-            }.environmentObject(civicScore)))
+                .tabRootBar(wordmark: .masthead)
+            }))
         ]
         let navy = BillboardPalette.navy.light
         for (styleName, style) in Self.styles {
@@ -204,14 +203,14 @@ final class FirstRunSnapshotTests: XCTestCase {
             let pushed = AnyView(NavigationStack(path: .constant([1])) {
                 ScrollView { PageTitle(title: "Profile") }
                     .billboardBackground()
-                    .tabRootBar(wordmark: .compact) {}
+                    .tabRootBar(wordmark: .compact)
                     .navigationDestination(for: Int.self) { _ in
                         ScrollView { Text("About Billboard").padding(20) }
                             .billboardBackground()
                             .navigationTitle("About Billboard")
                             .glassNavigationBar()
                     }
-            }.environmentObject(civicScore))
+            })
             let image = try snapshot(pushed, style: style)
             let column = try SnapshotPixels.column(of: image, x: 6)
             XCTAssertFalse(column.contains { SnapshotPixels.matches($0, navy, tolerance: 0.02) }, "\(styleName): a pushed glass screen has no navy band")

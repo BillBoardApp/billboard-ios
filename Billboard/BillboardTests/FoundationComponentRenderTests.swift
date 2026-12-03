@@ -236,89 +236,26 @@ final class FoundationComponentRenderTests: XCTestCase {
         }
     }
 
-    // MARK: - Tally marks (Civic Record spec 3.23)
+    // MARK: - Tab root bar (Civic Record spec 3.21; UX-41 concept 3)
 
-    /// At 24 pt the glyph's grid is one unit per point: four uprights at x 5.5, 9.5, 13.5 and 17.5
-    /// from y 5 to 19, and the diagonal from (3, 16.6) to (20.5, 7.4). Drawn 2 pt wide here so whole
-    /// pixels are covered.
-    func testTallyMarksDrawFourUprightsAndOneDiagonal() throws {
-        func glyph(struck: Bool) -> some View {
-            TallyMarks(count: 4, struck: struck)
-                .stroke(style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                .foregroundStyle(BillboardColors.primaryText)
-                .frame(width: 24, height: 24)
-                .background(BillboardColors.background)
-        }
-        let variant = Variant(scheme: .light, size: .large)
-        let struck = try render(glyph(struck: true), variant: variant, width: 24)
-        let unstruck = try render(glyph(struck: false), variant: variant, width: 24)
-        attach(struck, name: "tally-marks")
-        XCTAssertEqual(struck.width, 24)
-        XCTAssertEqual(struck.height, 24)
-
-        func isInk(_ image: CGImage, _ x: Int, _ y: Int) throws -> Bool {
-            luminance(try pixel(of: image, x: x, y: y)) < 0.3
-        }
-        func isPaper(_ image: CGImage, _ x: Int, _ y: Int) throws -> Bool {
-            luminance(try pixel(of: image, x: x, y: y)) > 0.85
-        }
-        for x in [5, 9, 13, 17] {
-            XCTAssertTrue(try isInk(struck, x, 8), "an upright at x \(x)")
-        }
-        for x in [7, 11, 15, 21] {
-            XCTAssertTrue(try isPaper(struck, x, 8), "a gap at x \(x)")
-        }
-        XCTAssertTrue(try isPaper(struck, 12, 2), "nothing above the uprights")
-        XCTAssertTrue(try isPaper(struck, 12, 22), "nothing below the uprights")
-        XCTAssertTrue(try isInk(struck, 11, 12), "the diagonal crosses the middle gap")
-        XCTAssertTrue(try isPaper(unstruck, 11, 12), "no diagonal when not struck")
-    }
-
-    /// The masthead chips (spec 3.23): a white star and white tally marks on navy, never teal or the
-    /// flame, and each reads as what it counts. Before the score has loaded they show a dash, not a false 0
-    /// (UX-39 N11; this test pinned "Civic Score 0" for a store that had read nothing).
-    func testTheMastheadChipsAreWhiteAndSayWhatTheyCount() async throws {
-        let service = FakeCivicService()
-        let store = CivicScoreStore(scope: "render-tests", userDefaults: try isolatedDefaults(), service: service)
-        let chips = HStack(spacing: 24) {
-            CivicScoreLeadingBadge {}
-            StreakTrailingBadge {}
-        }
-        .padding(8)
-        .background(BillboardColors.navy)
-        .environmentObject(store)
-
-        let notLoaded = AccessibilityTreeText.text(of: chips)
-        XCTAssertTrue(notLoaded.contains("Civic Score, not loaded"), notLoaded)
-        XCTAssertTrue(notLoaded.contains("Day streak, not loaded"), notLoaded)
-        XCTAssertFalse(notLoaded.contains("Civic Score 0"), notLoaded)
-        XCTAssertEqual(HeaderMetricCopy.value(nil), "–")
-        for scheme in [ColorScheme.light, .dark] {
-            attach(try render(chips, variant: Variant(scheme: scheme, size: .large), width: 200), name: "masthead-chips-not-loaded-\(scheme == .dark ? "dark" : "light")")
-        }
-
-        // A zero score that the server sent is a real 0.
-        await store.refresh()
-        let text = AccessibilityTreeText.text(of: chips)
-        XCTAssertTrue(text.contains("Civic Score 0"), text)
-        XCTAssertTrue(text.contains("0-day streak"), text)
-        XCTAssertTrue(text.contains("Shows your civic rank details"), text)
-        XCTAssertFalse(text.localizedCaseInsensitiveContains("flame"), text)
-        XCTAssertEqual(HeaderMetricCopy.scoreLabel(48), "Civic Score 48")
-        XCTAssertEqual(HeaderMetricCopy.streakLabel(4), "4-day streak")
-        XCTAssertEqual(HeaderMetricCopy.value(48), "48")
-
-        for scheme in [ColorScheme.light, .dark] {
-            let image = try render(chips, variant: Variant(scheme: scheme, size: .large), width: 200)
-            attach(image, name: "masthead-chips-\(scheme == .dark ? "dark" : "light")")
-            let pixels = try allPixels(of: image)
-            let teal = BillboardPalette.brandTeal.light
-            let tealPixels = pixels.filter {
-                abs($0.red - teal.red) <= 2.0 / 255 && abs($0.green - teal.green) <= 2.0 / 255 && abs($0.blue - teal.blue) <= 2.0 / 255
+    /// Every tab root's bar carries the wordmark and nothing else: the Civic Score and streak chips left the masthead
+    /// for Your record on Profile, so the bar reads no score, no streak and no Civic Rank hint, and needs no Civic
+    /// Score store (none is given here).
+    func testTheTabRootBarCarriesOnlyTheWordmark() throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        for size in [Wordmark.Size.masthead, .compact] {
+            let root = NavigationStack {
+                ScrollView { PageTitle(title: "Updates").padding(.horizontal, 16) }
+                    .billboardBackground()
+                    .tabRootBar(wordmark: size)
             }
-            XCTAssertTrue(tealPixels.isEmpty, "\(scheme): no brand teal in the chips")
-            let white = pixels.filter { $0.red > 0.97 && $0.green > 0.97 && $0.blue > 0.97 }
-            XCTAssertGreaterThan(white.count, 40, "\(scheme): the glyphs and figures are white")
+            let host = AccessibilityTreeText.Host(root, size: CGSize(width: 390, height: 844), settle: 0.3, scene: scene)
+            defer { host.close() }
+            let text = host.text()
+            XCTAssertTrue(host.strings().contains("Billboard"), "the wordmark \(size): \(text)")
+            for chip in ["Civic Score", "streak", "Shows your civic rank details", "not loaded"] {
+                XCTAssertFalse(text.localizedCaseInsensitiveContains(chip), "\(chip) \(size): \(text)")
+            }
         }
     }
 
@@ -334,55 +271,6 @@ final class FoundationComponentRenderTests: XCTestCase {
 
         let bar = try XCTUnwrap(ImageRenderer(content: TallySplitBar(yea: 3, nay: 1).frame(width: 202)).cgImage)
         XCTAssertEqual(bar.height, Int(TallySplitBar.height), "no tick, no room for one")
-    }
-
-    /// The streak chip's Large Content Viewer shows the tally marks, not only "4-day streak" (spec 3.23:
-    /// `HeaderMetricBadge`'s viewer stays). The viewer takes a picture only from an `Image`, so the chip
-    /// hands it this template image: 68 pt like the star symbol the score chip gives it, with the four
-    /// uprights inked and the gaps between them clear.
-    func testTheStreakChipGivesTheLargeContentViewerItsTallyMarks() throws {
-        let image = StreakTrailingBadge.largeContentImage
-        XCTAssertEqual(image.renderingMode, .alwaysTemplate, "tinted by the viewer like a symbol")
-        XCTAssertEqual(image.size, CGSize(width: 68, height: 68))
-        let cgImage = try XCTUnwrap(image.cgImage)
-        let unit = 68.0 / 24
-        func alpha(atUnit x: Double, _ y: Double) throws -> Double {
-            try alphaValue(of: cgImage, x: Int(x * unit * image.scale), y: Int(y * unit * image.scale))
-        }
-        for x in [5.5, 9.5, 13.5, 17.5] {
-            XCTAssertGreaterThan(try alpha(atUnit: x, 8), 0.9, "an upright at \(x)")
-        }
-        for x in [7.5, 11.5, 15.5] {
-            XCTAssertEqual(try alpha(atUnit: x, 8), 0, accuracy: 0.01, "a gap at \(x)")
-        }
-        XCTAssertGreaterThan(try alpha(atUnit: 11.5, 12), 0.9, "the diagonal")
-    }
-
-    /// The alpha of one pixel, 0 to 1.
-    private func alphaValue(of image: CGImage, x: Int, y: Int) throws -> Double {
-        var bytes = [UInt8](repeating: 0, count: 4)
-        let drawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
-            guard let context = CGContext(
-                data: buffer.baseAddress,
-                width: 1,
-                height: 1,
-                bitsPerComponent: 8,
-                bytesPerRow: 4,
-                space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-            ) else { return false }
-            context.draw(image, in: CGRect(x: -x, y: y - image.height + 1, width: image.width, height: image.height))
-            return true
-        }
-        XCTAssertTrue(drawn, "bitmap context")
-        return Double(bytes[3]) / 255
-    }
-
-    private func isolatedDefaults() throws -> UserDefaults {
-        let suiteName = "FoundationComponentRenderTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        addTeardownBlock { UserDefaults().removePersistentDomain(forName: suiteName) }
-        return defaults
     }
 
     /// Every pixel of `image` in sRGB, row by row.

@@ -30,7 +30,7 @@ final class BillPageBarTests: XCTestCase {
             NavigationStack(path: .constant([Page.bill(billID)])) {
                 ScrollView { PageTitle(title: "Updates") }
                     .billboardBackground()
-                    .tabRootBar(wordmark: .compact) {}
+                    .tabRootBar(wordmark: .compact)
                     .navigationDestination(for: Page.self) { page in
                         switch page {
                         case .bill(let id): BillDetail(billID: id)
@@ -42,7 +42,6 @@ final class BillPageBarTests: XCTestCase {
             .environmentObject(AppReadState(scope: .user(scope), store: InMemoryReadStateStore()))
             .environmentObject(UserStore(preferencesService: StaticPreferencesService(items: []), congressService: FakeCongressService()))
             .environmentObject(CongressMembersManifestStore(service: FakeCongressService()))
-            .environmentObject(CivicScoreStore(scope: scope, service: FakeCivicService()))
         )
     }
 

@@ -20,11 +20,14 @@ struct ForegroundReturnDetector: Equatable {
     }
 }
 
-/// Reads the Civic Score (the masthead chips and the Civic Rank sheet, with the streak) and the Civic
-/// Profile again besides launch and a saved vote (UX-39 N11): when the app returns from the background,
-/// and when the day turns over in America/New_York while it is open, so a streak broken overnight does not
-/// show the next morning. Profile's pull to refresh reads them too. UI-test launches stay off the network,
-/// as at launch.
+/// Reads the Civic Score (Your record on Profile and the Civic Rank sheet) and the Civic Profile again besides
+/// launch and a saved vote (UX-39 N11): when the app returns from the background, and when the day turns over in
+/// America/New_York while it is open. Profile's pull to refresh reads them too. UI-test launches stay off the
+/// network, as at launch.
+///
+/// The weeks turn over with the days (UX-41 concept 3): the server's weeks run Sunday to Saturday in
+/// America/New_York, so a new week starts at an Eastern midnight, Sunday's, and the read at that midnight moves
+/// Your record's strip on by one week ("This week" is the server's last week).
 struct CivicStatsRefresh: ViewModifier {
     let scoreStore: CivicScoreStore
     let profileStore: CivicProfileStore
@@ -41,7 +44,8 @@ struct CivicStatsRefresh: ViewModifier {
                 refresh()
             }
             .task(id: day) {
-                // Until the next Eastern midnight; a timer that fires a little early waits again.
+                // Until the next Eastern midnight (Sunday's also starts a new week); a timer that fires a
+                // little early waits again.
                 while !Task.isCancelled, EasternDay.key(for: .now) == day {
                     let wait = EasternDay.nextStart(after: .now).timeIntervalSinceNow
                     try? await Task.sleep(for: .seconds(max(wait, 1)))

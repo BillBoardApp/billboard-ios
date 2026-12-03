@@ -4,8 +4,8 @@ import UIKit
 import XCTest
 @testable import Billboard
 
-/// Renders the Profile tab, its sections, the Civic Profile and the Civic Rank sheet (with their loading and
-/// error states, UX-39 N11) with fixture data (Civic Record spec 4.60 to 4.71, 10.1), in light and dark, at the default text size and AX3,
+/// Renders the Profile tab, its sections (Your record first, UX-41 concept 3), the Civic Profile and the Civic Rank
+/// sheet (with their loading and error states, UX-39 N11) with fixture data (Civic Record spec 4.60 to 4.71, 10.1), in light and dark, at the default text size and AX3,
 /// the header also at AX5 on a 375 pt phone, and attaches each image to the result bundle for review. The
 /// settings lists (Settings, App settings, About Billboard, Delete account and data) are system lists, which
 /// `ImageRenderer` cannot draw, so they are drawn through UIKit in a window. No network, no credentials, no
@@ -126,14 +126,14 @@ final class ProfileRenderTests: XCTestCase {
         minThemeVotes: 8
     )
 
-    private func score(rank: String, title: String, next: (id: String, title: String)?, recentVoteDays: [VoteDay]? = nil) -> CivicScore {
+    private func score(rank: String, title: String, next: (id: String, title: String)?, weeks: [VoteWeek]? = nil) -> CivicScore {
         CivicScore(
             civicScore: 340,
             totalVotes: 52,
             currentStreak: 4,
             longestStreak: 9,
             lastVotedAt: nil,
-            recentVoteDays: recentVoteDays,
+            recentVoteDays: nil,
             voteScore: 260,
             streakBonus: 30,
             honorBonus: 50,
@@ -144,12 +144,16 @@ final class ProfileRenderTests: XCTestCase {
             honors: [
                 CivicHonor(id: "steady-hand", title: "Steady Hand", description: "", bonusScore: 50, category: "consistency"),
                 CivicHonor(id: "broad-view", title: "Broad View", description: "", bonusScore: 50, category: "breadth")
-            ]
+            ],
+            recentVoteWeeks: weeks,
+            weeksVotedRecent: weeks.map { weeks in weeks.filter { $0.count > 0 }.count }
         )
     }
 
-    private static func thirtyDays(voted: (Int) -> Bool) -> [VoteDay] {
-        (1...30).map { VoteDay(date: String(format: "2026-09-%02d", $0), count: voted($0) ? 2 : 0) }
+    /// The last 8 Eastern weeks, Sundays from 2026-10-04 to 2026-11-22 (this week last), `counts` oldest first.
+    private static func weeks(_ counts: [Int] = [3, 0, 1, 4, 0, 2, 5, 1]) -> [VoteWeek] {
+        let sundays = ["2026-10-04", "2026-10-11", "2026-10-18", "2026-10-25", "2026-11-01", "2026-11-08", "2026-11-15", "2026-11-22"]
+        return zip(sundays, counts).map { VoteWeek(weekStart: $0.0, count: $0.1) }
     }
 
     private func notifications(permission: UNAuthorizationStatus?, settings: DeviceNotificationSettings? = nil, error: String? = nil) -> NotificationsSectionContent {
@@ -172,6 +176,8 @@ final class ProfileRenderTests: XCTestCase {
                 // The page title on paper under the compact masthead (Civic Record spec 3.21).
                 PageTitle(title: "Profile")
                 ProfileHeader(displayName: "Alex Morgan", email: "alex@example.com")
+                // First under the header (UX-41 concept 3, D86 a).
+                YourRecordSection(score: score(rank: "steward", title: "Steward", next: ("advocate", "Advocate"), weeks: Self.weeks()), onOpenCivicRank: {})
                 WhereYouVoteContent(
                     summary: WhereYouVoteSummary.make(state: "VA", district: "11", status: status(verified: true, method: "address_geocode"), isLoading: false),
                     onChange: {}
@@ -612,10 +618,9 @@ final class ProfileRenderTests: XCTestCase {
         XCTAssertEqual(host.identifier(of: "Current rank: Steward"), "civicRank.rank")
     }
 
-    /// The whole sheet once at the default size and at AX3 and AX5.
+    /// The whole sheet once at the default size and at AX3 and AX5, with the weeks strip where the 30-day tally was.
     func testCivicRankSheetRenders() throws {
-        let days = Self.thirtyDays { $0 % 3 != 0 }
-        let sheet = CivicRankSheetContent(score: score(rank: "steward", title: "Steward", next: ("advocate", "Advocate"), recentVoteDays: days), isLoading: false)
+        let sheet = CivicRankSheetContent(score: score(rank: "steward", title: "Steward", next: ("advocate", "Advocate"), weeks: Self.weeks()), isLoading: false)
         for variant in Self.variants + [Self.ax5] {
             let image = try render(screen(sheet), variant: variant, width: variant.size == .accessibility5 ? 375 : 390)
             attach(image, name: "profile-rank-sheet-\(variant.name)")
@@ -623,34 +628,43 @@ final class ProfileRenderTests: XCTestCase {
         }
     }
 
-    /// UX-31 (project decision of 2026-10-29): the Civic Score never goes down, so the breakdown's streak row, 5 points
-    /// a day of the best streak, says "Best streak", as the figures row above it does, and How it works opens with
-    /// the approved sentence. VoiceOver reads each ledger row as one element: "Best streak: 9" in the figures,
-    /// then "Best streak: +30" under Score breakdown. Rendered light and dark at the default size, AX3 and AX5.
-    func testTheRankSheetCountsTheBestStreakAndSaysTheScoreNeverGoesDown() throws {
-        XCTAssertEqual(
-            CivicRankSheetContent.howItWorks.first,
-            "Your Civic Score grows through voting, your best streak, and one-time Honors earned along the way. It never goes down."
-        )
-        let sheet = CivicRankSheetContent(score: score(rank: "steward", title: "Steward", next: ("advocate", "Advocate")), isLoading: false)
+    /// UX-31 and D85 (a): the Civic Score never goes down, and the day-streak bonus is frozen, so How it works opens
+    /// with the approved sentence (voting and Honors, no best streak; "It never goes down." stays) and then says how
+    /// Weeks you voted is counted. The figures are Civic Score and Bills voted only: no Day streak and no "Best
+    /// streak: <n>" figure. The frozen bonus stays under Score breakdown, "Best streak: +30". Rendered light and dark
+    /// at the default size, AX3 and AX5.
+    func testTheRankSheetKeepsTheFrozenStreakBonusAndSaysTheScoreNeverGoesDown() throws {
+        XCTAssertEqual(CivicRankSheetContent.howItWorks, [
+            "Your Civic Score grows through voting and one-time Honors earned along the way. It never goes down.",
+            "Weeks you voted counts the weeks, Sunday to Saturday Eastern time, in which you voted on at least one bill.",
+            "Your Civic Rank is based on Civic Score milestones, with approximate vote counts shown as a reference point.",
+            "Some features unlock only when there is enough voting history to make them accurate, like the Civic Profile."
+        ])
+        let sheet = CivicRankSheetContent(score: score(rank: "steward", title: "Steward", next: ("advocate", "Advocate"), weeks: Self.weeks()), isLoading: false)
         for variant in Self.variants + [Self.ax5, Variant(scheme: .dark, size: .accessibility5)] {
             let image = try render(screen(sheet), variant: variant, width: variant.size == .accessibility5 ? 375 : 390)
             attach(image, name: "profile-rank-sheet-best-streak-\(variant.name)")
         }
 
-        let host = AccessibilityTreeText.Host(sheet.padding(16), size: CGSize(width: 390, height: 1600))
+        let host = AccessibilityTreeText.Host(sheet.padding(16), size: CGSize(width: 390, height: 1800))
         defer { host.close() }
         let labels = host.elements().map(\.label)
+        let joined = labels.joined(separator: " | ")
         let streakRows = labels.filter { label in ["Day streak", "Best streak", "Current streak"].contains { label.hasPrefix("\($0):") } }
-        XCTAssertEqual(streakRows, ["Day streak: 4", "Best streak: 9", "Best streak: +30"], labels.joined(separator: " | "))
-        let breakdown = try XCTUnwrap(labels.firstIndex(of: "Score breakdown"), labels.joined(separator: " | "))
+        XCTAssertEqual(streakRows, ["Best streak: +30"], joined)
+        XCTAssertTrue(labels.contains("Civic Score: 340"), joined)
+        XCTAssertTrue(labels.contains("Bills voted: 52"), joined)
+        let breakdown = try XCTUnwrap(labels.firstIndex(of: "Score breakdown"), joined)
         XCTAssertEqual(Array(labels[(breakdown + 1)...].prefix(3)), ["Votes: +260", "Best streak: +30", "Honors: +50"])
-        XCTAssertFalse(host.text().localizedCaseInsensitiveContains("current streak"), host.text())
-        XCTAssertTrue(host.text().contains("It never goes down."), host.text())
+        let text = host.text()
+        XCTAssertFalse(text.localizedCaseInsensitiveContains("day streak"), text)
+        XCTAssertFalse(text.localizedCaseInsensitiveContains("current streak"), text)
+        XCTAssertFalse(text.localizedCaseInsensitiveContains("your best streak"), text)
+        XCTAssertTrue(text.contains("It never goes down."), text)
     }
 
     /// Before the score has loaded (UX-39 N11: a new device, offline at launch): a loading line in place of the
-    /// rank, the figures and the days, never `CivicScore.empty`'s "Citizen" with a full bar and "Top rank
+    /// rank, the figures and the weeks, never `CivicScore.empty`'s "Citizen" with a full bar and "Top rank
     /// reached". How it works stays.
     func testCivicRankSheetShowsNoRankBeforeTheScoreLoads() throws {
         let sheet = CivicRankSheetContent(score: .empty, isLoading: true, phase: .loading)
@@ -712,25 +726,88 @@ final class ProfileRenderTests: XCTestCase {
         XCTAssertFalse(text.contains(CivicRankSheetContent.loadingText), text)
     }
 
-    /// The last 30 days as tally marks (spec 4.65): ink for days with a vote, `rule2` for days without, read
-    /// as one sentence that says whether today counts.
-    func testLastThirtyDaysAreTallyMarksReadAsOneSentence() throws {
-        let days = Self.thirtyDays { $0 % 2 == 0 }
-        XCTAssertEqual(VotingStreakView.groups(days).map(\.count), [5, 5, 5, 5, 5, 5])
-        XCTAssertEqual(VotingStreakView.accessibilitySummary(days, today: "2026-09-30"), "Voted on 15 of the last 30 days, including today")
-        XCTAssertEqual(VotingStreakView.accessibilitySummary(days, today: "2026-09-29"), "Voted on 15 of the last 30 days")
-
-        for variant in [Self.variants[0], Self.variants[1]] {
-            let image = try render(screen(VotingStreakView(recentVoteDays: days, today: "2026-09-30")), variant: variant)
-            attach(image, name: "profile-rank-days-\(variant.name)")
-            XCTAssertTrue(try contains(image, BillboardPalette.primaryText.resolved(dark: variant.isDark), tolerance: 0.02), "voted days in ink \(variant.name)")
-            let rule2OnPaper = composite(BillboardPalette.rule2.resolved(dark: variant.isDark), over: BillboardPalette.background.resolved(dark: variant.isDark))
-            XCTAssertTrue(try contains(image, rule2OnPaper, tolerance: 0.02), "missed days in rule2 \(variant.name)")
-        }
-
-        let host = AccessibilityTreeText.Host(VotingStreakView(recentVoteDays: days, today: "2026-09-30").padding(16), size: CGSize(width: 390, height: 300))
+    /// The Civic Rank sheet's weeks (UX-41 concept 3): the strip where the 30-day tally marks were, under "Weeks you
+    /// voted" with "6 of the last 8", read as one sentence; no "Last 30 days". A score without the week fields (cached
+    /// before 1.3) shows neither.
+    func testTheRankSheetShowsTheWeeksStripAndNoLastThirtyDays() throws {
+        let sheet = CivicRankSheetContent(score: score(rank: "steward", title: "Steward", next: ("advocate", "Advocate"), weeks: Self.weeks()), isLoading: false)
+        let host = AccessibilityTreeText.Host(sheet.padding(16), size: CGSize(width: 390, height: 1800))
         defer { host.close() }
-        XCTAssertEqual(host.identifier(of: "Voted on 15 of the last 30 days, including today"), "civicRank.lastThirtyDays")
+        let text = host.text()
+        XCTAssertTrue(text.contains("Weeks you voted, 6 of the last 8"), text)
+        XCTAssertEqual(host.identifier(of: "Voted in 6 of the last 8 weeks."), "record.weeks")
+        XCTAssertFalse(text.contains("Last 30 days"), text)
+        XCTAssertFalse(text.localizedCaseInsensitiveContains("tally"), text)
+        let labels = host.elements().map(\.label)
+        let breakdown = try XCTUnwrap(labels.firstIndex(of: "Score breakdown"), labels.joined(separator: " | "))
+        let weeks = try XCTUnwrap(labels.firstIndex(of: "Weeks you voted, 6 of the last 8"), labels.joined(separator: " | "))
+        let howItWorks = try XCTUnwrap(labels.firstIndex(of: "How it works"), labels.joined(separator: " | "))
+        XCTAssertTrue(breakdown < weeks && weeks < howItWorks, "the weeks sit where the days were: \(labels.joined(separator: " | "))")
+
+        let noWeeks = AccessibilityTreeText.text(
+            of: CivicRankSheetContent(score: score(rank: "steward", title: "Steward", next: ("advocate", "Advocate")), isLoading: false).padding(16),
+            size: CGSize(width: 390, height: 1800)
+        )
+        XCTAssertFalse(noWeeks.contains("Voted in"), noWeeks)
+        XCTAssertFalse(noWeeks.contains("Weeks you voted,"), noWeeks)
+        XCTAssertTrue(noWeeks.contains("Current rank: Steward"), noWeeks)
+    }
+
+    // MARK: - Your record (UX-41 concept 3, D86 a)
+
+    /// Profile itself, hosted with its stores: Your record is the first section, right under the header (after the
+    /// Settings gear, before Where you vote), and its Civic Rank row opens the Civic Rank sheet, which shows the rank
+    /// and the weeks strip and no "Last 30 days".
+    func testYourRecordComesFirstUnderTheHeaderAndItsCivicRankRowOpensTheSheet() throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let suiteName = "ProfileRenderTests.record.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { UserDefaults().removePersistentDomain(forName: suiteName) }
+        let civic = FakeCivicService()
+        civic.scoreResult = .success(score(rank: "steward", title: "Steward", next: ("advocate", "Advocate"), weeks: Self.weeks()))
+        let scoreStore = CivicScoreStore(scope: "profile-record", userDefaults: defaults, service: civic)
+        let read = expectation(description: "the Civic Score is read")
+        Task { @MainActor in
+            await scoreStore.refresh()
+            read.fulfill()
+        }
+        wait(for: [read], timeout: 5)
+        XCTAssertEqual(scoreStore.phase, .loaded)
+
+        let profile = NavigationStack {
+            ProfileView(isActive: false, notificationSettings: NotificationSettingsStore(defaults: defaults, service: FakeDeviceNotificationSettingsService()))
+        }
+        .environmentObject(AppState())
+        .environmentObject(UserStore(preferencesService: StaticPreferencesService(items: []), congressService: FakeCongressService()))
+        .environmentObject(CivicProfileStore(service: civic))
+        .environmentObject(scoreStore)
+        .environmentObject(CongressMembersManifestStore(service: FakeCongressService()))
+        let host = AccessibilityTreeText.Host(profile, size: CGSize(width: 390, height: 2400), settle: 0.5, scene: scene)
+        defer { host.close() }
+
+        let labels = host.elements().map(\.label)
+        let joined = labels.joined(separator: " | ")
+        let settings = try XCTUnwrap(labels.firstIndex(of: "Settings"), joined)
+        let record = try XCTUnwrap(labels.firstIndex(of: "Your record"), joined)
+        let whereYouVote = try XCTUnwrap(labels.firstIndex(of: "Where you vote"), joined)
+        XCTAssertTrue(settings < record && record < whereYouVote, "Your record first under the header: \(joined)")
+        let sections = ["Your record", "Where you vote", "Topics you follow", "Members you follow"].compactMap { labels.firstIndex(of: $0) }
+        XCTAssertEqual(sections, sections.sorted(), joined)
+        XCTAssertTrue(labels.contains("Bills voted: 52"), joined)
+        XCTAssertTrue(labels.contains("Weeks you voted: 6 of the last 8"), joined)
+        XCTAssertTrue(labels.contains("Voted in 6 of the last 8 weeks."), joined)
+        XCTAssertEqual(host.hint(of: "Civic Rank, Steward"), "Shows your civic rank details")
+        XCTAssertEqual(host.identifier(of: "Civic Rank, Steward"), "record.civicRank")
+
+        XCTAssertTrue(host.activate("Civic Rank, Steward"))
+        XCTAssertTrue(host.run(until: { host.window.rootViewController?.presentedViewController != nil }), "the Civic Rank sheet opens")
+        let sheet = try XCTUnwrap(host.window.rootViewController?.presentedViewController)
+        XCTAssertTrue(host.run(until: { host.strings(under: sheet.view).contains("Current rank: Steward") }), host.strings(under: sheet.view).joined(separator: " | "))
+        let sheetText = host.strings(under: sheet.view).joined(separator: " | ")
+        XCTAssertTrue(sheetText.contains("Voted in 6 of the last 8 weeks."), sheetText)
+        XCTAssertFalse(sheetText.contains("Last 30 days"), sheetText)
+        sheet.dismiss(animated: false)
+        host.run(0.3)
     }
 
     // MARK: - Settings lists (spec 3.25, 4.68 to 4.71)

@@ -136,7 +136,7 @@ final class TabCapsuleTests: XCTestCase {
                     }
                 }
                 .billboardBackground()
-                .tabRootBar(wordmark: .masthead) {}
+                .tabRootBar(wordmark: .masthead)
                 .navigationDestination(for: Int.self) { value in
                     if value == Page.bill.rawValue {
                         BillDetail(billID: billID)
@@ -195,7 +195,6 @@ final class TabCapsuleTests: XCTestCase {
             .environmentObject(AppReadState(scope: .user(scope), store: InMemoryReadStateStore()))
             .environmentObject(UserStore(preferencesService: StaticPreferencesService(items: []), congressService: FakeCongressService()))
             .environmentObject(CongressMembersManifestStore(service: FakeCongressService()))
-            .environmentObject(CivicScoreStore(scope: scope, service: FakeCivicService()))
             .tint(BillboardColors.interactive)
         return (AnyView(view), router)
     }
@@ -305,7 +304,7 @@ final class TabCapsuleTests: XCTestCase {
                     .padding(16)
                 }
                 .billboardBackground()
-                .tabRootBar(wordmark: .masthead) {}
+                .tabRootBar(wordmark: .masthead)
                 .sheet(isPresented: $router.showsSheet) {
                     ScrollView { VStack { ForEach(0..<40) { Text("Sheet row \($0)").frame(height: 44) } } }
                         .withoutTabCapsuleClearance()
@@ -367,7 +366,6 @@ final class TabCapsuleTests: XCTestCase {
         let router = Router()
         let undoCenter = UndoCenter(isVoiceOverRunning: { false }, isSwitchControlRunning: { false }, announce: { _ in })
         let view = ListShell(router: router, undoCenter: undoCenter)
-            .environmentObject(CivicScoreStore(scope: "tab-capsule-lists-\(UUID().uuidString)", service: FakeCivicService()))
         let host = AccessibilityTreeText.Host(view, size: size, settle: 1.0, scene: scene)
         defer { host.close() }
         let safeAreaBottom = host.window.safeAreaInsets.bottom

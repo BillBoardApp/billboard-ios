@@ -597,8 +597,9 @@ struct EmailText: View {
 
 // MARK: - Profile
 
-/// The Profile tab (spec D 2.5.7), top to bottom: header and Settings; Where you vote (Change opens
-/// the location editor); Topics you follow (Edit opens the topic picker); Members you follow;
+/// The Profile tab (spec D 2.5.7), top to bottom: header and Settings; Your record (UX-41 concept 3, D86 a: the
+/// score and the weeks that left the masthead; its Civic Rank row opens the Civic Rank sheet); Where you vote
+/// (Change opens the location editor); Topics you follow (Edit opens the topic picker); Members you follow;
 /// Notifications; the civic profile chart. Every row is edited in place, with the same endpoints R1's
 /// Personal Info and Subscriptions screens used. Your votes by topic is gone (UX-39 N11): it counted
 /// only the bills loaded on the device, and the server sends no counts by topic.
@@ -608,6 +609,8 @@ struct ProfileView: View {
     enum Sheet: String, Identifiable {
         case location
         case topics
+        /// The Civic Rank sheet, from Your record's Civic Rank row.
+        case civicRank
 
         var id: String { rawValue }
     }
@@ -618,12 +621,19 @@ struct ProfileView: View {
     @EnvironmentObject private var civicProfileStore: CivicProfileStore
     @EnvironmentObject private var civicScoreStore: CivicScoreStore
     @EnvironmentObject private var congressManifestStore: CongressMembersManifestStore
-    @StateObject private var notificationSettingsStore = NotificationSettingsStore()
+    @StateObject private var notificationSettingsStore: NotificationSettingsStore
     @State private var districtVerificationStatus: DistrictVerificationStatus?
     @State private var isLoadingDistrictVerification = false
     @State private var activeSheet: Sheet?
 
     @State private var hasFinishedFirstVerificationLoad = false
+
+    /// `notificationSettings` is the Notifications section's store: render tests give one with a fake service, so the
+    /// page reads nothing from the network. Nil makes the app's own, once, when Profile first shows.
+    init(isActive: Bool, notificationSettings: NotificationSettingsStore? = nil) {
+        self.isActive = isActive
+        _notificationSettingsStore = StateObject(wrappedValue: notificationSettings ?? NotificationSettingsStore())
+    }
 
     /// "Checking…" until the first status read finishes (UI-test launches skip that read).
     private var isCheckingVerification: Bool {
@@ -653,8 +663,16 @@ struct ProfileView: View {
                 )
                 .padding(.top, BillboardStyle.Space.m)
 
-                // Sections in order (spec 4.60), each under a section head on paper: no cards.
+                // Sections in order (spec 4.60), each under a section head on paper: no cards. Your record comes
+                // first (D86 a).
                 VStack(alignment: .leading, spacing: ProfileLayout.sectionGap) {
+                    YourRecordSection(
+                        score: civicScoreStore.score,
+                        phase: civicScoreStore.phase,
+                        onOpenCivicRank: { activeSheet = .civicRank },
+                        onRetry: { Task { await civicScoreStore.refresh() } }
+                    )
+
                     WhereYouVoteContent(summary: whereYouVote) {
                         activeSheet = .location
                     }
@@ -694,7 +712,7 @@ struct ProfileView: View {
         .navigationTitle("Profile")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable {
-            // The masthead chips' score and streak too (UX-39 N11).
+            // Your record and the Civic Rank sheet too (UX-39 N11).
             await civicScoreStore.refresh()
             await refreshProfileData()
             await notificationSettingsStore.load(isRefresh: true)
@@ -759,6 +777,8 @@ struct ProfileView: View {
             }
             .presentationBackground(BillboardColors.background)
             .environmentObject(userStore)
+        case .civicRank:
+            CivicScoreInfoOverlay(store: civicScoreStore)
         }
     }
 
