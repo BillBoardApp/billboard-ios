@@ -152,10 +152,10 @@ Census Bureau's 2026 TIGER/Line files of the 120th Congress districts, published
 
 The conversion kept the longitude and latitude as flat x and y and scaled them to each file's drawing canvas. It
 then simplified the outlines and rounded points to 0.01. On the national map, Alaska and Hawaii are drawn in
-enlarged insets, and Alaska's islands west of the 180th meridian are joined to the rest of the state. DC's
-delegate district (Census code `98`) is written as `DC-AL`. The 120th Congress districts, which in the TIGER/Line
-files reach over water, were first cut to the state's land as the 119th Congress file draws it, then drawn on the
-same canvas as the state's 119th Congress map, so the two line up.
+reduced insets at their own scales, and Alaska's islands west of the 180th meridian are joined to the rest of the
+state. DC's delegate district (Census code `98`) is written as `DC-AL`. The 120th Congress districts, which in
+the TIGER/Line files reach over water, were first cut to the state's land as the 119th Congress file draws it,
+then drawn on the same canvas as the state's 119th Congress map, so the two line up.
 
 The Census Bureau's cartographic boundary files and TIGER/Line files are works of the U.S. federal government and
 are not subject to copyright in the United States (17 U.S.C. § 105). The source is credited here as a courtesy.

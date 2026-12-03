@@ -167,7 +167,7 @@ final class VoterMapGeometryLoaderTests: XCTestCase {
         let loader = VoterMapGeometryLoader()
         let for120 = try await loader.districtGeometry(stateCode: "MO", congress: 120)
         XCTAssertEqual(for120, base)
-        // Asked again, from the cache.
+        // Asked again, the same file.
         let again = try await loader.districtGeometry(stateCode: "MO", congress: 120)
         XCTAssertEqual(again, base)
     }
