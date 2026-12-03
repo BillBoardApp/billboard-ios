@@ -200,48 +200,74 @@ final class BillsStore: ObservableObject {
 
     private func scheduleActiveManifestBillsRecalculation() {
         activeManifestBillsRecalculator.schedule(
-            snapshot: {
-                (
-                    manifestEntries: self.manifestEntries,
-                    billsByGuid: self.billsByGuid,
-                    billsByID: self.billsByID,
-                    historyWindow: self.activeManifestHistoryWindow,
-                    companions: self.companionGroupIndex
-                )
-            },
-            compute: { snapshot -> [Bill] in
-                #if DEBUG
-                let startedAt = CFAbsoluteTimeGetCurrent()
-                #endif
-
-                let visibleManifestEntries = Self.visibleManifestEntries(
-                    from: snapshot.manifestEntries,
-                    historyWindow: snapshot.historyWindow,
-                    companions: snapshot.companions
-                )
-
-                let resolvedBills = Self.resolveManifestBills(
-                    manifestEntries: visibleManifestEntries,
-                    billsByGuid: snapshot.billsByGuid,
-                    billsByID: snapshot.billsByID
-                )
-
-                #if DEBUG
-                let elapsedMs = Int((CFAbsoluteTimeGetCurrent() - startedAt) * 1_000)
-                if elapsedMs >= 40 {
-                    HomePerfTimeline.mark(
-                        "active_manifest_bills_recalculated",
-                        detail: "visible=\(resolvedBills.count) manifest=\(snapshot.manifestEntries.count) bills=\(snapshot.billsByID.count) elapsedMs=\(elapsedMs)"
-                    )
-                }
-                #endif
-
-                return resolvedBills
-            },
+            snapshot: { self.activeManifestBillsInput() },
+            compute: { Self.resolveActiveManifestBills($0) },
             apply: { resolvedBills in
                 self.activeManifestBills = resolvedBills
             }
         )
+    }
+
+    /// Resolves `activeManifestBills` for the current window now, off the main actor, and returns once they
+    /// are applied; the pending debounced recalculation is superseded. A load whose manifest did not change
+    /// calls it, so the bills it leaves are its window's when it returns: `widenHistoryWindow` reads them next.
+    private func recalculateActiveManifestBillsNow() async {
+        await activeManifestBillsRecalculator.runNow(
+            snapshot: { self.activeManifestBillsInput() },
+            compute: { Self.resolveActiveManifestBills($0) },
+            apply: { resolvedBills in
+                self.activeManifestBills = resolvedBills
+            }
+        )
+    }
+
+    /// What `activeManifestBills` is resolved from, read on the main actor.
+    nonisolated struct ActiveManifestBillsInput: Sendable {
+        let manifestEntries: [ManifestEntry]
+        let billsByGuid: [String: Bill]
+        let billsByID: [UUID: Bill]
+        let historyWindow: BillboardHistoryWindow
+        let companions: CompanionGroupIndex
+    }
+
+    private func activeManifestBillsInput() -> ActiveManifestBillsInput {
+        ActiveManifestBillsInput(
+            manifestEntries: manifestEntries,
+            billsByGuid: billsByGuid,
+            billsByID: billsByID,
+            historyWindow: activeManifestHistoryWindow,
+            companions: companionGroupIndex
+        )
+    }
+
+    nonisolated private static func resolveActiveManifestBills(_ input: ActiveManifestBillsInput) -> [Bill] {
+        #if DEBUG
+        let startedAt = CFAbsoluteTimeGetCurrent()
+        #endif
+
+        let visibleManifestEntries = Self.visibleManifestEntries(
+            from: input.manifestEntries,
+            historyWindow: input.historyWindow,
+            companions: input.companions
+        )
+
+        let resolvedBills = Self.resolveManifestBills(
+            manifestEntries: visibleManifestEntries,
+            billsByGuid: input.billsByGuid,
+            billsByID: input.billsByID
+        )
+
+        #if DEBUG
+        let elapsedMs = Int((CFAbsoluteTimeGetCurrent() - startedAt) * 1_000)
+        if elapsedMs >= 40 {
+            HomePerfTimeline.mark(
+                "active_manifest_bills_recalculated",
+                detail: "visible=\(resolvedBills.count) manifest=\(input.manifestEntries.count) bills=\(input.billsByID.count) elapsedMs=\(elapsedMs)"
+            )
+        }
+        #endif
+
+        return resolvedBills
     }
 
     /// Default time window for fetching updated bills. Controlled by the user's Home history setting.
@@ -440,7 +466,11 @@ final class BillsStore: ObservableObject {
             }
         }
 
-        applyManifestUpdate(await manifestUpdate(for: manifest))
+        if !applyManifestUpdate(await manifestUpdate(for: manifest)) {
+            // Nothing changed, so nothing was applied, but the window may be new (a wider window over the manifest
+            // in memory). Resolve its bills before the load returns rather than after the debounce.
+            await recalculateActiveManifestBillsNow()
+        }
         hasFullManifestCoverage = fullManifestCoverage
         #if DEBUG
         reportDuplicateBillIDs()
@@ -594,12 +624,13 @@ final class BillsStore: ObservableObject {
     }
 
     /// Publishes a manifest update. When `bills` changed while it was computed (a vote, a hydration),
-    /// the placeholders are merged into the current bills instead, so that change is kept.
-    private func applyManifestUpdate(_ computed: (update: ManifestUpdate, billsRevision: Int)) {
+    /// the placeholders are merged into the current bills instead, so that change is kept. False when the
+    /// manifest and its groups had not changed, so nothing was published.
+    private func applyManifestUpdate(_ computed: (update: ManifestUpdate, billsRevision: Int)) -> Bool {
         let update = computed.update
         guard let changes = update.changes else {
             HomePerfTimeline.mark("manifest_apply_skipped_no_change", detail: "count=\(update.manifest.count)")
-            return
+            return false
         }
 
         var mergedBills = changes.mergedBills
@@ -634,6 +665,7 @@ final class BillsStore: ObservableObject {
         applyRevoteFlagsIfNeeded()
         reconcileVotesFromCache()
         HomePerfTimeline.mark("manifest_post_apply_reconciliation_completed")
+        return true
     }
 
     #if DEBUG
