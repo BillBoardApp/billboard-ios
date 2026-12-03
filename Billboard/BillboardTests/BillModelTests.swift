@@ -482,6 +482,53 @@ final class BillModelTests: XCTestCase {
         )
     }
 
+    // MARK: - Sponsor details (REL-46 A3)
+
+    /// The sponsor's details from a /processed-bill response (REL-46 A3) survive every merge that lacks them: a
+    /// manifest row (which never has them), a processed bill the server has not rewritten since, and a bill read back
+    /// from the cache without the key. A copy that has them wins.
+    @MainActor
+    func testHydrationMergeKeepsTheSponsorDetails() {
+        let hydrated = Bill(
+            id: UUID.deterministic(from: "BILLS-119hr4242"),
+            title: "Heritage Month Act",
+            category: "Other",
+            soWhat: "",
+            billStatus: .new,
+            sponsorMemberID: UUID.deterministic(from: "A000001"),
+            sponsorDetail: Self.sponsorDetail,
+            userVoted: false,
+            isProcessedDetailHydrated: true
+        )
+        let manifestRow = Bill(id: hydrated.id, title: "Heritage Month Act", category: "Other", soWhat: "", billStatus: .updated, userVoted: false)
+        var notRewritten = hydrated
+        notRewritten.sponsorDetail = nil
+
+        XCTAssertEqual(
+            BillsStore.mergedBillPreservingExistingContext(incoming: manifestRow, existing: hydrated, source: .manifestRow).sponsorDetail,
+            Self.sponsorDetail
+        )
+        XCTAssertEqual(BillsStore.mergedBillPreservingExistingContext(incoming: notRewritten, existing: hydrated).sponsorDetail, Self.sponsorDetail)
+        XCTAssertEqual(
+            BillsStore.mergedBillPreservingExistingContext(incoming: notRewritten, existing: hydrated, source: .cachedBill).sponsorDetail,
+            Self.sponsorDetail
+        )
+        XCTAssertEqual(BillsStore.mergedBillPreservingExistingContext(incoming: hydrated, existing: manifestRow).sponsorDetail, Self.sponsorDetail)
+
+        var renamed = hydrated
+        renamed.sponsorDetail = Bill.SponsorDetail(bioguideId: "A000001", name: "Avery J. Quinn", title: "Rep", party: "R", state: "TX", district: "07")
+        XCTAssertEqual(
+            BillsStore.mergedBillPreservingExistingContext(incoming: renamed, existing: hydrated).sponsorDetail?.name,
+            "Avery J. Quinn",
+            "the incoming details win"
+        )
+    }
+
+    /// The processed bill's details of its sponsor (REL-46 A3). Fictional.
+    private static let sponsorDetail = Bill.SponsorDetail(
+        bioguideId: "A000001", name: "Avery Quinn", title: "Rep", party: "R", state: "TX", district: "07"
+    )
+
     // MARK: - Renamed topics (LLM-10)
 
     /// A bill with every field set to a value other than its default.
@@ -525,6 +572,7 @@ final class BillModelTests: XCTestCase {
             billType: "hr",
             billID: "4242",
             sponsorMemberID: UUID.deterministic(from: "A000001"),
+            sponsorDetail: Self.sponsorDetail,
             relatedMemberIDs: [UUID.deterministic(from: "A000001"), UUID.deterministic(from: "B000002")],
             passedHouse: true,
             passedSenate: true,
@@ -565,6 +613,7 @@ final class BillModelTests: XCTestCase {
 
         XCTAssertEqual(canonical.subCategory, "Heritage and Identity")
         XCTAssertEqual(canonical.category, SubscriptionsConfig.categoryCulturalAndEthicalIssues)
+        XCTAssertEqual(canonical.sponsorDetail, Self.sponsorDetail, "the sponsor's details are kept (REL-46 A3)")
         XCTAssertNil(canonical.congressHouseYeaCount, "a missing count is not filled from officialVotes")
         XCTAssertEqual(canonical.congressHouseNayCount, 190)
         XCTAssertEqual(canonical.congressSenateYeaCount, 59)

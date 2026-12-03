@@ -458,4 +458,177 @@ final class ProcessedBillDecodingTests: XCTestCase {
         let reversed = BillsStore.mergedBillPreservingExistingContext(incoming: hydrated, existing: manifestOnly)
         XCTAssertEqual(reversed.officialTitle, "To expand access to clean energy programs.")
     }
+
+    // MARK: - Sponsor details (REL-46 A3)
+
+    /// The fixture as another bill: its guid and identifier, its sponsors, and its `sponsorDetails` (left out when nil,
+    /// as on a bill the server has not rewritten since it began storing them). The decoded bill gets its locator from
+    /// the guid, as `BillsService.getProcessedBill` sets it.
+    @MainActor
+    private func sponsoredBill(guid: String, billType: String, number: String, sponsors: [String], details: [[String: Any]]?) throws -> Bill {
+        var object = try fixtureObject()
+        object["guid"] = guid
+        object["identifier"] = ["congress": "119", "billType": billType, "billNumber": number]
+        object["sponsors"] = sponsors
+        if let details {
+            object["sponsorDetails"] = details
+        } else {
+            object.removeValue(forKey: "sponsorDetails")
+        }
+        let payload = try data(object)
+        XCTAssertTrue(contractDecodes(payload), "the contract takes \(guid)")
+        var bill = try BillsService.decodeProcessedBill(from: payload, guid: guid)
+        bill.guid = guid
+        bill.congress = "119"
+        bill.billType = billType
+        bill.billID = number
+        return bill
+    }
+
+    /// GET /processed-bill's `sponsorDetails` (backend #41, services/src/shared/billSponsors.ts) give the sponsor's
+    /// name and seat: the bill keeps the first sponsor's, and names them as the Sponsor section does when the members
+    /// list does not: a representative (the backend fixture's Jane Doe), a senator (null district), a resident
+    /// commissioner (said "Representative", seat "00") and a House sponsor whose seat Congress.gov did not give (null
+    /// district: the state alone, still the House). Every other sponsor is fictional.
+    @MainActor
+    func testSponsorDetailsMapTheSponsorsNameAndSeat() throws {
+        // The backend fixture (contracts/fixtures/entities/processed-bill.v1.valid.json) as it is on main.
+        let representative = try sponsoredBill(guid: "BILLS-119hr1285", billType: "hr", number: "1285", sponsors: ["D000001"], details: [
+            ["bioguideId": "D000001", "name": "Jane Doe", "title": "Rep", "party": "D", "state": "CA", "district": "12"]
+        ])
+        XCTAssertEqual(representative.sponsorDetail, Bill.SponsorDetail(
+            bioguideId: "D000001", name: "Jane Doe", title: "Rep", party: "D", state: "CA", district: "12"
+        ))
+        let rep = try XCTUnwrap(BillSponsorRow.Content(sponsorDetailOf: representative))
+        XCTAssertEqual(rep, BillSponsorRow.Content(name: "Jane Doe", party: .democratic, chamber: .house, stateCode: "CA", district: "12"))
+        XCTAssertEqual(rep.affiliation, "D · House · CA-12")
+        XCTAssertEqual(rep.accessibilityLabel, "Sponsor: Representative Jane Doe, Democrat, California's 12th district")
+
+        let senator = try sponsoredBill(guid: "BILLS-119s570", billType: "s", number: "570", sponsors: ["X000301"], details: [
+            ["bioguideId": "X000301", "name": "Morgan Lee", "title": "Sen", "party": "I", "state": "MT", "district": NSNull()]
+        ])
+        XCTAssertNil(try XCTUnwrap(senator.sponsorDetail).district)
+        let sen = try XCTUnwrap(BillSponsorRow.Content(sponsorDetailOf: senator))
+        XCTAssertEqual(sen, BillSponsorRow.Content(name: "Morgan Lee", party: .independent, chamber: .senate, stateCode: "MT"))
+        XCTAssertEqual(sen.affiliation, "I · Senate · MT")
+        XCTAssertEqual(sen.accessibilityLabel, "Sponsor: Senator Morgan Lee, Independent, Montana")
+
+        let commissioner = try sponsoredBill(guid: "BILLS-119hr900", billType: "hr", number: "900", sponsors: ["X000302"], details: [
+            ["bioguideId": "X000302", "name": "Rosa Vega", "title": "ResComm", "party": "R", "state": "PR", "district": "00"]
+        ])
+        let resComm = try XCTUnwrap(BillSponsorRow.Content(sponsorDetailOf: commissioner))
+        XCTAssertEqual(resComm.chamber, .house)
+        XCTAssertEqual(resComm.affiliation, "R · House · PR")
+        XCTAssertEqual(resComm.accessibilityLabel, "Sponsor: Representative Rosa Vega, Republican, Puerto Rico's at-large district")
+
+        let unknownSeat = try sponsoredBill(guid: "BILLS-119hr77", billType: "hr", number: "77", sponsors: ["X000303"], details: [
+            ["bioguideId": "X000303", "name": "Avery Quinn", "title": "Rep", "party": "R", "state": "OH", "district": NSNull()]
+        ])
+        let noSeat = try XCTUnwrap(BillSponsorRow.Content(sponsorDetailOf: unknownSeat))
+        XCTAssertEqual(noSeat.chamber, .house, "a null House district is an unknown seat, not the Senate")
+        XCTAssertEqual(noSeat.affiliation, "R · House · OH")
+        XCTAssertEqual(noSeat.accessibilityLabel, "Sponsor: Representative Avery Quinn, Republican, Ohio")
+    }
+
+    /// With no title, the sponsor's chamber is the bill's (the contract: a House bill type has a House sponsor), and a
+    /// Delegate is said "Representative". The bill keeps its first sponsor's details wherever they sit in the list, a
+    /// sponsor without details has none, and a bill without `sponsorDetails` (not rewritten since) decodes with none.
+    @MainActor
+    func testSponsorDetailsFollowTheBillWithoutATitleAndMatchTheFirstSponsor() throws {
+        let untitledHouse = try sponsoredBill(guid: "BILLS-119hres12", billType: "hres", number: "12", sponsors: ["X000304"], details: [
+            ["bioguideId": "X000304", "name": "Sam Roe", "party": "D", "state": "NV", "district": "04"]
+        ])
+        XCTAssertEqual(BillSponsorRow.Content(sponsorDetailOf: untitledHouse)?.chamber, .house)
+        let untitledSenate = try sponsoredBill(guid: "BILLS-119sres40", billType: "sres", number: "40", sponsors: ["X000305"], details: [
+            ["bioguideId": "X000305", "name": "Pat Lee", "state": "ME", "district": NSNull()]
+        ])
+        let senate = try XCTUnwrap(BillSponsorRow.Content(sponsorDetailOf: untitledSenate))
+        XCTAssertEqual(senate.chamber, .senate)
+        XCTAssertNil(senate.party, "a party the contract leaves out is not guessed")
+        XCTAssertEqual(senate.affiliation, "Senate · ME")
+        XCTAssertEqual(senate.accessibilityLabel, "Sponsor: Senator Pat Lee, Maine")
+
+        let delegate = try sponsoredBill(guid: "BILLS-119hr5", billType: "hr", number: "5", sponsors: ["X000306"], details: [
+            ["bioguideId": "X000306", "name": "Kai Moana", "title": "Del", "party": "D", "state": "GU", "district": "00"]
+        ])
+        XCTAssertEqual(
+            BillSponsorRow.Content(sponsorDetailOf: delegate)?.accessibilityLabel,
+            "Sponsor: Representative Kai Moana, Democrat, Guam's at-large district"
+        )
+
+        let reordered = try sponsoredBill(guid: "BILLS-119hr6", billType: "hr", number: "6", sponsors: ["X000308", "X000307"], details: [
+            ["bioguideId": "X000307", "name": "Second Sponsor", "title": "Rep", "party": "R", "state": "TX", "district": "02"],
+            ["bioguideId": "X000308", "name": "First Sponsor", "title": "Rep", "party": "D", "state": "TX", "district": "01"]
+        ])
+        XCTAssertEqual(reordered.sponsorDetail?.name, "First Sponsor")
+
+        let unnamed = try sponsoredBill(guid: "BILLS-119hr7", billType: "hr", number: "7", sponsors: ["X000309"], details: [
+            ["bioguideId": "X000310", "name": "Someone Else", "title": "Rep", "party": "R", "state": "TX", "district": "03"]
+        ])
+        XCTAssertNil(unnamed.sponsorDetail, "the server left the sponsor out: no details of anyone else")
+
+        let notRewritten = try sponsoredBill(guid: "BILLS-119hr8", billType: "hr", number: "8", sponsors: ["X000311"], details: nil)
+        XCTAssertNil(notRewritten.sponsorDetail)
+        XCTAssertNil(BillSponsorRow.Content(sponsorDetailOf: notRewritten))
+    }
+
+    /// The server trims the details' bioguide IDs but not the sponsors list's (billSponsors.ts), so a first sponsor
+    /// written with spaces around the ID still gets their details, and the member ID the members list gives them.
+    /// Details of another member than the bill's sponsor, as a bill whose first sponsor changed keeps when a newer copy
+    /// has none, name no one: not on the bill page, the slip or In Congress.
+    @MainActor
+    func testSponsorDetailsMatchATrimmedSponsorAndNameOnlyTheBillsSponsor() throws {
+        let spaced = try sponsoredBill(guid: "BILLS-119hr9", billType: "hr", number: "9", sponsors: [" X000313 "], details: [
+            ["bioguideId": "X000313", "name": "Drew Park", "title": "Rep", "party": "D", "state": "WA", "district": "09"]
+        ])
+        XCTAssertEqual(spaced.sponsorDetail?.name, "Drew Park")
+        XCTAssertEqual(spaced.sponsorMemberID, UUID.deterministic(from: "X000313"), "the members list's ID for them")
+        XCTAssertEqual(spaced.sponsorDetail?.memberID, spaced.sponsorMemberID)
+        XCTAssertEqual(BillSponsorRow.Content(sponsorDetailOf: spaced)?.name, "Drew Park")
+
+        var changed = spaced
+        changed.sponsorMemberID = UUID.deterministic(from: "X000314")
+        XCTAssertNil(BillSponsorRow.Content(sponsorDetailOf: changed), "the earlier sponsor's details")
+        XCTAssertNil(BillSponsorSection.shown(for: changed))
+        XCTAssertNil(BillSlipContent.Sponsor(sponsorOf: changed))
+        XCTAssertNil(BillCompanionMemberRow.sponsor(for: changed))
+    }
+
+    /// A bill cached before 1.3 has no `sponsorDetail` key and still decodes, with none; a bill cached with one keeps
+    /// it through the cache's encoding.
+    @MainActor
+    func testACachedBillWithoutSponsorDetailDecodesAndOneWithItKeepsIt() throws {
+        let decoder = JSONDecoder.usingDefaultKeys(dates: .iso8601)
+        let old = Self.liveCommitteeShapes[0].fallbackBill
+        XCTAssertFalse(old.contains("sponsorDetail"), "precondition: an old cached bill")
+        let cached = try decoder.decode(Bill.self, from: Data(old.utf8))
+        XCTAssertNil(cached.sponsorDetail)
+        XCTAssertEqual(cached.sponsorMemberID, UUID.deterministic(from: "D000001"))
+
+        var withDetail = cached
+        withDetail.sponsorDetail = Bill.SponsorDetail(bioguideId: "D000001", name: "Jane Doe", title: "Rep", party: "D", state: "CA", district: "12")
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let reread = try decoder.decode(Bill.self, from: try encoder.encode(withDetail))
+        XCTAssertEqual(reread.sponsorDetail, withDetail.sponsorDetail)
+    }
+
+    /// In Congress names a member bill's sponsor from its own details when the members list does not (REL-46 A3), as
+    /// the Sponsor section does, without the Sponsor section's "No longer in Congress."
+    @MainActor
+    func testInCongressNamesASponsorWhoLeftFromTheBillsOwnDetails() throws {
+        let bill = try sponsoredBill(guid: "BILLS-119s456", billType: "s", number: "456", sponsors: ["X000312"], details: [
+            ["bioguideId": "X000312", "name": "Morgan Lee", "title": "Sen", "party": "D", "state": "MT", "district": NSNull()]
+        ])
+        let sponsor = try XCTUnwrap(BillCompanionMemberRow.sponsor(for: bill))
+        XCTAssertEqual(sponsor, BillSponsorRow.Content(name: "Morgan Lee", party: .democratic, chamber: .senate, stateCode: "MT"))
+        XCTAssertNil(sponsor.note)
+        XCTAssertNil(sponsor.photoURL)
+        XCTAssertEqual(sponsor.affiliation, "D · Senate · MT")
+
+        let row = BillCompanionMemberRow(memberGuid: "BILLS-119s456", bill: bill, isHydrated: true, isUnavailable: false, sponsor: sponsor)
+        let text = AccessibilityTreeText.text(of: row)
+        XCTAssertTrue(text.contains("Sponsor: Senator Morgan Lee, Democrat, Montana"), text)
+        XCTAssertFalse(text.contains("No longer in Congress"), text)
+    }
 }

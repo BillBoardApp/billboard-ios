@@ -30,17 +30,25 @@ extension BillsStore {
     /// Returns a user-facing message when hydration failed (nil on success, cancellation,
     /// or when there is nothing to hydrate). Pass `reportsError: false` when the caller
     /// shows the returned message itself instead of the shared `errorMessage` banner.
+    ///
+    /// Pass `sponsorIsUnlisted` when the members list looks whole and does not name the bill's
+    /// sponsor (`BillSponsorSection.sponsorIsUnlisted`): a bill whose details are current is then
+    /// fetched once more when they hold none of its sponsor's (`needsSponsorDetailRecheck`, REL-46
+    /// A3). That second look fails quietly, since the details on screen are current.
     @discardableResult
-    func ensureHydrated(billID: UUID, reportsError: Bool = true) async -> String? {
+    func ensureHydrated(billID: UUID, reportsError: Bool = true, sponsorIsUnlisted: Bool = false) async -> String? {
         guard let index = bills.firstIndex(where: { $0.id == billID }) else { return nil }
 
         // Avoid spamming the backend if we already have processed-only fields.
         // NOTE: The manifest may include `summary`/`soWhat`, so those are not reliable signals
         // that we have hydrated via /processed-bill.
         let current = bills[index]
-        if Self.hasHydratedProcessedFields(current) { return nil }
+        let isCurrent = Self.hasHydratedProcessedFields(current)
+        if isCurrent, !needsSponsorDetailRecheck(current, sponsorIsUnlisted: sponsorIsUnlisted) { return nil }
 
         guard let guid = current.guid, !guid.isEmpty else { return nil }
+        // Marked before the request, so the page's other caller (In Congress) does not look as well.
+        if isCurrent { Self.sponsorDetailRecheckedBillIDs.insert(billID) }
 
         do {
             let processed = try await service.getProcessedBill(
@@ -56,6 +64,12 @@ extension BillsStore {
             cacheBills(bills)
             return nil
         } catch {
+            if isCurrent {
+                // The details on screen are current, so a failed look for the sponsor's says nothing; the
+                // next open looks again.
+                Self.sponsorDetailRecheckedBillIDs.remove(billID)
+                return nil
+            }
             // Amplify reports a cancelled request as an `APIError` wrapping `URLError.cancelled`.
             if APIErrorResponse.isCancellation(error) { return nil }
             if reportsError {
@@ -72,6 +86,23 @@ extension BillsStore {
     /// When false, `ensureHydrated` fetches them (again).
     func isBillDetailHydrated(_ bill: Bill) -> Bool {
         Self.hasHydratedProcessedFields(bill)
+    }
+
+    /// The bills fetched once more this launch for their sponsor's details (`needsSponsorDetailRecheck`).
+    private static var sponsorDetailRecheckedBillIDs: Set<UUID> = []
+
+    /// Whether `ensureHydrated` fetches `bill` once more for its sponsor's details (REL-46 A3): its
+    /// details are current but hold none of its sponsor's, and `sponsorIsUnlisted`, so the Sponsor
+    /// section could name the sponsor only from them. App 1.2 does not read the details, so a bill it
+    /// loaded after the server began storing them was cached without them; a bill held outside the
+    /// manifest's window has no row to mark it out of date once they are stored; and a bill that has
+    /// ended rarely changes again (D71). Once a launch, so a bill the server has none for is not
+    /// fetched each time it opens.
+    func needsSponsorDetailRecheck(_ bill: Bill, sponsorIsUnlisted: Bool) -> Bool {
+        sponsorIsUnlisted
+            && bill.sponsorDetail?.memberID != bill.sponsorMemberID
+            && Self.hasHydratedProcessedFields(bill)
+            && !Self.sponsorDetailRecheckedBillIDs.contains(bill.id)
     }
 
     /// The bill has processed details to show, current or not: a bill a newer manifest row marked
@@ -277,6 +308,10 @@ extension BillsStore {
             billType: incoming.billType ?? existing.billType,
             billID: incoming.billID ?? existing.billID,
             sponsorMemberID: incoming.sponsorMemberID ?? existing.sponsorMemberID,
+            // A manifest row never has the details, and a bill the server has not rewritten since it began storing
+            // them comes without, so a copy that has none keeps the ones held (REL-46 A3). The bill names a sponsor
+            // from them only while they are its sponsor's (`BillSponsorRow.Content(sponsorDetailOf:)`).
+            sponsorDetail: incoming.sponsorDetail ?? existing.sponsorDetail,
             relatedMemberIDs: mergedMemberIDs(incoming: incoming, existing: existing),
             passedHouse: incoming.passedHouse || existing.passedHouse,
             passedSenate: incoming.passedSenate || existing.passedSenate,

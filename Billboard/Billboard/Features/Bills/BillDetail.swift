@@ -23,6 +23,7 @@ struct BillDetail: View {
     var mode: Mode = .full
 
     @EnvironmentObject private var billsStore: BillsStore
+    @EnvironmentObject private var congressManifestStore: CongressMembersManifestStore
     @State private var isPreparingBillDetails = true
     @State private var fallbackBill: Bill?
     @State private var hydrationErrorMessage: String?
@@ -107,7 +108,11 @@ struct BillDetail: View {
             isPreparingBillDetails = false
             return
         }
-        guard !billsStore.isBillDetailHydrated(bill) else {
+        // Current details are fetched once more when they hold none of a sponsor the members list no
+        // longer names (REL-46 A3).
+        let sponsorIsUnlisted = BillSponsorSection.sponsorIsUnlisted(bill, in: congressManifestStore)
+        guard !billsStore.isBillDetailHydrated(bill)
+                || billsStore.needsSponsorDetailRecheck(bill, sponsorIsUnlisted: sponsorIsUnlisted) else {
             isPreparingBillDetails = false
             return
         }
@@ -120,7 +125,11 @@ struct BillDetail: View {
         hydrationErrorMessage = nil
         if billsStore.bill(for: contentID) != nil {
             // This screen shows the failure itself (with Retry), so skip the shared banner.
-            hydrationErrorMessage = await billsStore.ensureHydrated(billID: contentID, reportsError: false)
+            hydrationErrorMessage = await billsStore.ensureHydrated(
+                billID: contentID,
+                reportsError: false,
+                sponsorIsUnlisted: sponsorIsUnlisted
+            )
         } else if let guid = bill.guid?.trimmingCharacters(in: .whitespacesAndNewlines), !guid.isEmpty {
             do {
                 let processed = try await BillsService.getProcessedBill(
@@ -1342,7 +1351,11 @@ private struct BillDetailContent: View {
                     titleBottom = bottom
                 }
 
-                BillSponsorSection(bill: bill, showsRule: lead != .sponsor)
+                BillSponsorSection(
+                    bill: bill,
+                    showsRule: lead != .sponsor,
+                    sponsorLeftCongress: BillSponsorSection.sponsorLeftCongress(bill, in: congressManifestStore)
+                )
 
                 BillSoWhatSection(bill: bill, showsRule: lead != .whyItMatters)
 

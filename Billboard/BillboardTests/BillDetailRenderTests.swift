@@ -1735,6 +1735,271 @@ final class BillDetailRenderTests: XCTestCase {
         XCTAssertEqual(host.strings(), [Self.sponsor.accessibilityLabel])
     }
 
+    // MARK: Sponsor from the bill's own details (REL-46 A3)
+
+    /// A House sponsor of the 119th Congress the members list no longer names, as the processed bill's
+    /// `sponsorDetails` gives them. Fictional.
+    private static let departedSponsor = Bill.SponsorDetail(
+        bioguideId: "X000201", name: "Avery Quinn", title: "Rep", party: "R", state: "TX", district: "07"
+    )
+
+    private static let departedSponsorLabel = "Sponsor: Representative Avery Quinn, Republican, Texas's 7th district"
+
+    /// The document bill, sponsored by `detail`'s member and carrying their details.
+    private static func billSponsored(by detail: Bill.SponsorDetail) -> Bill {
+        var bill = documentBill()
+        bill.sponsorMemberID = UUID.deterministic(from: detail.bioguideId)
+        bill.sponsorDetail = detail
+        return bill
+    }
+
+    /// A whole Congress of fictional members: every state's House seats (435) and two senators each (100). `houseShort`
+    /// leaves that many House seats out, as a list of a new Congress in early January may.
+    private static func wholeRoster(houseShort: Int = 0, plus extra: [CongressMemberManifestItem] = []) throws -> [CongressMemberManifestItem] {
+        var house: [CongressMemberManifestItem] = []
+        var senate: [CongressMemberManifestItem] = []
+        for place in DistrictPickerModel.states where !place.hasDelegateOnly {
+            for seat in 1...place.houseSeats {
+                house.append(try manifestMember(
+                    "H-\(place.code)-\(seat)", "House \(place.code) \(seat)",
+                    chamber: "House of Representatives", state: place.code, district: place.isAtLarge ? 0 : seat, party: "R"
+                ))
+            }
+            senate.append(try manifestMember("S-\(place.code)-1", "Senate \(place.code) 1", chamber: "Senate", state: place.code, party: "D"))
+            senate.append(try manifestMember("S-\(place.code)-2", "Senate \(place.code) 2", chamber: "Senate", state: place.code, party: "R"))
+        }
+        house.removeLast(houseShort)
+        return CongressMemberManifestItem.rosterSorted(house + senate + extra)
+    }
+
+    /// Puts `members` in the members list on disk, the one the Sponsor section looks the sponsor up in
+    /// (`CongressService.cachedMemberManifestItem`), and puts the file back as it was after the test.
+    private func cacheMembers(_ members: [CongressMemberManifestItem]) {
+        let file = "CongressService.congressMembersManifest.data"
+        let stamp = "CongressService.congressMembersManifest.timestamp"
+        let previousData = DiskJSONCache.data(forKey: file)
+        let previousTimestamp = UserDefaults.standard.object(forKey: stamp)
+        addTeardownBlock {
+            if let previousData {
+                DiskJSONCache.store(previousData, forKey: file)
+            } else {
+                DiskJSONCache.removeData(forKey: file)
+            }
+            if let previousTimestamp {
+                UserDefaults.standard.set(previousTimestamp, forKey: stamp)
+            } else {
+                UserDefaults.standard.removeObject(forKey: stamp)
+            }
+            CongressService.invalidateMemberIndex()
+        }
+        CongressService.cacheCongressMembersManifest(members)
+    }
+
+    /// A sponsor the members list does not name is named from the bill's own details (REL-46 A3; project decisions
+    /// D70, D72): the member roll row with the initials (no photo), the letter-led affiliation, "No longer in
+    /// Congress." under it once the list can tell, nothing at the trailing edge and no link, so VoiceOver reads one
+    /// element with no button trait: "Sponsor: Representative Avery Quinn, Republican, Texas's 7th district. No
+    /// longer in Congress."
+    func testASponsorWhoLeftCongressIsNamedFromTheBillInARowThatOpensNothing() throws {
+        cacheMembers(try Self.wholeRoster())
+        let bill = Self.billSponsored(by: Self.departedSponsor)
+        let label = "\(Self.departedSponsorLabel). No longer in Congress."
+
+        XCTAssertTrue(BillSponsorSection.isShown(for: bill), "the section leads the document")
+        guard case let .fromBill(row)? = BillSponsorSection.shown(for: bill, sponsorLeftCongress: true) else {
+            return XCTFail("the sponsor from the bill's own details")
+        }
+        XCTAssertEqual(row, BillSponsorRow.Content(
+            name: "Avery Quinn", party: .republican, chamber: .house, stateCode: "TX", district: "07", note: "No longer in Congress."
+        ))
+        XCTAssertNil(row.photoURL, "the initials, with no photo")
+        XCTAssertEqual(row.affiliation, "R · House · TX-7")
+        XCTAssertEqual(BillSponsorSection.leftCongressNote, "No longer in Congress.")
+        XCTAssertEqual(row.accessibilityLabel, label)
+
+        let host = AccessibilityTreeText.Host(NavigationStack { self.onDocument(BillSponsorSection(bill: bill, sponsorLeftCongress: true)) })
+        defer { host.close() }
+        XCTAssertTrue(host.strings().contains(label), host.text())
+        XCTAssertEqual(host.strings().filter { $0.contains("No longer in Congress") }, [label], "the note is read with the sponsor, once")
+        let traits = try XCTUnwrap(host.traits(of: label), host.text())
+        XCTAssertFalse(traits.contains(.button), "the row opens nothing")
+        XCTAssertFalse(traits.contains(.link))
+
+        // No chevron: drawn as the member roll row with nothing at the trailing edge, not as the linked one.
+        func roll(_ trailing: MemberRollRow.Trailing) -> MemberRollRow {
+            MemberRollRow(
+                name: row.name,
+                party: row.party,
+                affiliation: row.affiliation,
+                note: row.note,
+                photoURL: nil,
+                monogramSize: .roll,
+                trailing: trailing,
+                insets: EdgeInsets(),
+                groundColor: BillboardColors.document,
+                accessibilityLabel: row.accessibilityLabel
+            )
+        }
+        func pixels(_ image: CGImage) throws -> [Double] {
+            try bitmap(image).flatMap { $0.flatMap { [$0.red, $0.green, $0.blue] } }
+        }
+        let section = RecordSection(BillSponsorSection.title, showsRule: false) { BillSponsorRow(content: row, isLinked: false) }
+        for variant in Self.variants(.accessibility3) + [Variant(scheme: .light, size: .accessibility5)] {
+            let drawn = try render(onDocument(BillSponsorRow(content: row, isLinked: false)), variant: variant, width: 375)
+            XCTAssertEqual(try pixels(drawn), try pixels(try render(onDocument(roll(.none)), variant: variant, width: 375)), variant.name)
+            XCTAssertNotEqual(try pixels(drawn), try pixels(try render(onDocument(roll(.chevron)), variant: variant, width: 375)), "\(variant.name): no chevron")
+            attach(try render(onDocument(section), variant: variant, width: 390), name: "sponsor-left-congress-\(variant.name)")
+        }
+    }
+
+    /// "No longer in Congress." only once the members list can tell (D72; `CongressMembersManifestStore.canTellWhoLeft`):
+    /// not before it loads, not after a failed load (a list kept from the cache can be out of date), not under a part
+    /// of a Congress (fewer than 400 House members or 90 senators, as in early January), and never for a sponsor it
+    /// names. Without it the row still names the sponsor, with no extra line.
+    func testNoLongerInCongressWaitsForAWholeMembersListToLoad() async throws {
+        cacheMembers(try Self.wholeRoster())
+        let bill = Self.billSponsored(by: Self.departedSponsor)
+
+        let service = FakeCongressService()
+        let notLoaded = CongressMembersManifestStore(service: service)
+        XCTAssertFalse(BillSponsorSection.sponsorLeftCongress(bill, in: notLoaded), "before the list loads")
+
+        service.manifestResult = .success(try Self.wholeRoster(houseShort: 36))
+        let partial = CongressMembersManifestStore(service: service)
+        await partial.load()
+        XCTAssertTrue(partial.loadedWithoutError, "precondition: the part list loaded")
+        XCTAssertFalse(BillSponsorSection.sponsorLeftCongress(bill, in: partial), "399 House members")
+
+        let offline = FakeCongressService()
+        offline.cachedManifest = try Self.wholeRoster()
+        offline.manifestResult = .failure(URLError(.notConnectedToInternet))
+        let failed = CongressMembersManifestStore(service: offline)
+        await failed.load()
+        XCTAssertFalse(failed.items.isEmpty, "precondition: the list kept from the cache")
+        XCTAssertFalse(BillSponsorSection.sponsorLeftCongress(bill, in: failed), "a failed load")
+
+        service.manifestResult = .success(try Self.wholeRoster())
+        let whole = CongressMembersManifestStore(service: service)
+        await whole.load()
+        XCTAssertTrue(BillSponsorSection.sponsorLeftCongress(bill, in: whole), "a whole list without them")
+
+        let quinn = try Self.manifestMember("X000201", "Avery Quinn", chamber: "House of Representatives", state: "TX", district: 7, party: "R")
+        service.manifestResult = .success(try Self.wholeRoster(plus: [quinn]))
+        let naming = CongressMembersManifestStore(service: service)
+        await naming.load()
+        XCTAssertFalse(BillSponsorSection.sponsorLeftCongress(bill, in: naming), "a list that names them")
+
+        var noDetails = bill
+        noDetails.sponsorDetail = nil
+        XCTAssertFalse(BillSponsorSection.sponsorLeftCongress(noDetails, in: whole), "a bill without the details")
+
+        for store in [notLoaded, partial, failed] {
+            let text = AccessibilityTreeText.text(of: onDocument(BillSponsorSection(
+                bill: bill,
+                sponsorLeftCongress: BillSponsorSection.sponsorLeftCongress(bill, in: store)
+            )))
+            XCTAssertTrue(text.contains(Self.departedSponsorLabel), text)
+            XCTAssertFalse(text.contains("No longer in Congress"), text)
+        }
+    }
+
+    /// A sponsor the members list names keeps the linked row exactly as before: the member's own details and photo,
+    /// the chevron, the button trait and no note, whatever the bill's own details say.
+    func testTheLinkedSponsorRowIsUnchangedForACurrentMember() throws {
+        let ellis = try Self.manifestMember("X000202", "Jordan Ellis", chamber: "House of Representatives", state: "TX", district: 7, party: "R")
+        cacheMembers(try Self.wholeRoster(plus: [ellis]))
+        let bill = Self.billSponsored(by: Bill.SponsorDetail(
+            bioguideId: "X000202", name: "Jordan T. Ellis", title: "Rep", party: "R", state: "TX", district: "07"
+        ))
+
+        guard case let .member(row, manifest)? = BillSponsorSection.shown(for: bill, sponsorLeftCongress: true) else {
+            return XCTFail("the listed member")
+        }
+        XCTAssertEqual(manifest, ellis)
+        let member = try XCTUnwrap(CongressService.congressMember(for: UUID.deterministic(from: "X000202")))
+        XCTAssertEqual(row, BillSponsorRow.Content(member: member))
+        XCTAssertNil(row.note)
+        XCTAssertEqual(row.accessibilityLabel, "Sponsor: Representative Jordan Ellis, Republican, Texas's 7th district")
+        XCTAssertFalse(BillSponsorSection.sponsorLeftCongress(bill, manifest: try Self.wholeRoster(plus: [ellis]), canTellWhoLeft: true))
+        XCTAssertEqual(BillCompanionMemberRow.sponsor(for: bill), row, "In Congress names the listed member too")
+        XCTAssertEqual(BillSlipContent.Sponsor(sponsorOf: bill), BillSlipContent.Sponsor(member: member), "and so does the slip")
+
+        let host = AccessibilityTreeText.Host(NavigationStack { self.onDocument(BillSponsorSection(bill: bill)) })
+        defer { host.close() }
+        XCTAssertEqual(host.traits(of: row.accessibilityLabel)?.contains(.button), true, host.text())
+        XCTAssertFalse(host.text().contains("No longer in Congress"), host.text())
+    }
+
+    /// App 1.2 does not read the sponsor's details, so a bill it loaded after the server began storing them was cached
+    /// without them, with current details: no manifest row has it fetched again, and a bill that has ended rarely
+    /// changes (D71). When the members list looks whole and does not name the sponsor, the bill is fetched once more
+    /// for them (REL-46 A3), once a launch: a bill the server has none for is not fetched each time it opens, a failed
+    /// look says nothing and is tried again at the next open, and a sponsor the list names, a part of a Congress or no
+    /// list fetches nothing.
+    func testACachedBillWithoutItsSponsorsDetailsIsFetchedOnceMoreWhenTheListDoesNotNameTheSponsor() async throws {
+        func cachedBill(_ number: Int) -> Bill {
+            Bill(
+                id: UUID(),
+                title: "Clean Energy Reporting Act",
+                category: "Energy",
+                soWhat: "",
+                billStatus: .new,
+                guid: "BILLS-119hr\(number)",
+                sponsorMemberID: UUID.deterministic(from: Self.departedSponsor.bioguideId),
+                userVoted: false,
+                isProcessedDetailHydrated: true
+            )
+        }
+        let cached = cachedBill(4101)
+        let quinn = try Self.manifestMember("X000201", "Avery Quinn", chamber: "House of Representatives", state: "TX", district: 7, party: "R")
+        XCTAssertTrue(BillSponsorSection.sponsorIsUnlisted(cached, manifest: try Self.wholeRoster()))
+        XCTAssertFalse(BillSponsorSection.sponsorIsUnlisted(cached, manifest: try Self.wholeRoster(plus: [quinn])), "a list that names them")
+        XCTAssertFalse(BillSponsorSection.sponsorIsUnlisted(cached, manifest: try Self.wholeRoster(houseShort: 36)), "399 House members")
+        XCTAssertFalse(BillSponsorSection.sponsorIsUnlisted(cached, manifest: []), "no list")
+
+        let noDetails = cachedBill(4102)
+        let offline = cachedBill(4103)
+        let scope = "sponsor-detail-recheck-tests-\(UUID().uuidString)"
+        addTeardownBlock { BillsStore.clearCachedBills(scope: scope) }
+        let service = FakeBillsService()
+        service.cachedManifest = []
+        let store = BillsStore(bills: [cached, noDetails, offline], cacheScope: scope, service: service, preferencesService: FakePreferencesService())
+        XCTAssertTrue(store.isBillDetailHydrated(cached), "precondition: its details are current")
+
+        var processed = cached
+        processed.sponsorDetail = Self.departedSponsor
+        service.processedBillResult = .success(processed)
+        await store.ensureHydrated(billID: cached.id)
+        XCTAssertTrue(service.processedBillRequests.isEmpty, "a sponsor the list names, or a list that cannot tell")
+
+        let message = await store.ensureHydrated(billID: cached.id, sponsorIsUnlisted: true)
+        XCTAssertNil(message)
+        XCTAssertEqual(service.processedBillRequests.map { $0.guid }, ["BILLS-119hr4101"])
+        XCTAssertEqual(store.bill(for: cached.id)?.sponsorDetail, Self.departedSponsor)
+        await store.ensureHydrated(billID: cached.id, sponsorIsUnlisted: true)
+        XCTAssertEqual(service.processedBillRequests.count, 1, "it has them now")
+
+        // The server has none for this one: one look a launch.
+        service.processedBillResult = .success(noDetails)
+        await store.ensureHydrated(billID: noDetails.id, sponsorIsUnlisted: true)
+        await store.ensureHydrated(billID: noDetails.id, sponsorIsUnlisted: true)
+        XCTAssertEqual(service.processedBillRequests.map { $0.guid }, ["BILLS-119hr4101", "BILLS-119hr4102"])
+        XCTAssertFalse(store.needsSponsorDetailRecheck(try XCTUnwrap(store.bill(for: noDetails.id)), sponsorIsUnlisted: true))
+
+        // A failed look keeps the current details and says nothing; the next open looks again.
+        service.processedBillResult = .failure(URLError(.notConnectedToInternet))
+        let failure = await store.ensureHydrated(billID: offline.id, sponsorIsUnlisted: true)
+        XCTAssertNil(failure)
+        XCTAssertNil(store.errorMessage)
+        let kept = try XCTUnwrap(store.bill(for: offline.id))
+        XCTAssertTrue(store.isBillDetailHydrated(kept))
+        XCTAssertTrue(store.needsSponsorDetailRecheck(kept, sponsorIsUnlisted: true))
+        await store.ensureHydrated(billID: offline.id, sponsorIsUnlisted: true)
+        XCTAssertEqual(service.processedBillRequests.count, 4)
+
+        await BillsStore.latestBillsCacheWrite(scope: scope)?.value
+    }
+
     /// Why it matters in the `lead` role and the Breakdown ledger, at every size up to AX5: the ledger's
     /// labels go above their answers at accessibility sizes, so the AX5 ledger is far taller.
     func testWhyItMattersAndTheBreakdownLedgerRenderUpToAX5() throws {
@@ -2969,7 +3234,7 @@ final class BillDetailRenderTests: XCTestCase {
             XCTAssertFalse(text.contains(gone), "\(gone) is not read: \(text)")
         }
         XCTAssertEqual(Self.sponsor.affiliation, "R · House · TX-7", "the line the row sets under the name")
-        XCTAssertNil(BillCompanionMemberRow.sponsor(for: bill), "a sponsor the members manifest does not have is left out")
+        XCTAssertNil(BillCompanionMemberRow.sponsor(for: bill), "a sponsor neither the members manifest nor the bill's own details name is left out")
 
         for size in [DynamicTypeSize.xSmall, .large, .xxxLarge] {
             for label in [BillCompanionMemberRow.sponsorLabel, BillCompanionMemberRow.latestActionLabel] {

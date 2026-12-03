@@ -157,6 +157,24 @@ struct Bill: Identifiable, Codable, Sendable {
         let completeness: String?
     }
 
+    /// The sponsor's name and seat as the processed bill lists them (its `sponsorDetails`, REL-46 A3), so the bill can
+    /// still name a sponsor the members manifest no longer lists.
+    struct SponsorDetail: Codable, Hashable, Sendable {
+        /// A Congress.gov bioguide ID, such as D000001.
+        let bioguideId: String
+        /// First and last name, such as Jane Doe.
+        let name: String
+        /// The title Congress.gov gives the sponsor on the bill: Rep, Sen, Del or ResComm. Nil when it gives none.
+        let title: String?
+        /// The party letter: D, R or I. Nil for any other party.
+        let party: String?
+        /// The two-letter code of the state or territory.
+        let state: String?
+        /// A House seat in two digits, "00" for an at-large seat or a delegate's. Nil for a senator, and for a House
+        /// sponsor whose seat Congress.gov does not give: an unknown seat, not the Senate.
+        let district: String?
+    }
+
     let id: UUID
     /// Generated plain-language headline.
     let title: String
@@ -193,6 +211,10 @@ struct Bill: Identifiable, Codable, Sendable {
     var billID: String?
     // Optional attribution for Congress stats (used in Congress info views)
     var sponsorMemberID: UUID?
+    /// The sponsor's name and seat from the processed bill (project decision D70: the processed bill only, not the
+    /// manifest), for a sponsor the members manifest does not list. Nil for a bill from a manifest row, for a bill the
+    /// server has not rewritten since it began storing them, and for a bill cached without the key.
+    var sponsorDetail: SponsorDetail?
     // Sponsor and cosponsor attribution used for followed-member subscriptions.
     var relatedMemberIDs: [UUID]?
     // Chamber outcomes (used in Congress info views)
@@ -275,6 +297,7 @@ struct Bill: Identifiable, Codable, Sendable {
         billType: String? = nil,
         billID: String? = nil,
         sponsorMemberID: UUID? = nil,
+        sponsorDetail: SponsorDetail? = nil,
         relatedMemberIDs: [UUID]? = nil,
         passedHouse: Bool = false,
         passedSenate: Bool = false,
@@ -318,6 +341,7 @@ struct Bill: Identifiable, Codable, Sendable {
         self.billType = billType
         self.billID = billID
         self.sponsorMemberID = sponsorMemberID
+        self.sponsorDetail = sponsorDetail
         self.relatedMemberIDs = relatedMemberIDs
         self.passedHouse = passedHouse
         self.passedSenate = passedSenate
@@ -453,6 +477,7 @@ extension Bill {
             billType: billType,
             billID: billID,
             sponsorMemberID: sponsorMemberID,
+            sponsorDetail: sponsorDetail,
             relatedMemberIDs: relatedMemberIDs,
             passedHouse: passedHouse,
             passedSenate: passedSenate,
@@ -530,6 +555,35 @@ extension Bill.BillCommittee {
             url: nil,
             activities: dto.activities?.map { Activity(date: $0.date, name: $0.name) }
         )
+    }
+}
+
+extension Bill.SponsorDetail {
+    nonisolated init(dto: UserAPIContractsV1.BillSponsorDetail) {
+        self.init(
+            bioguideId: dto.bioguideId,
+            name: dto.name,
+            title: dto.title,
+            party: dto.party,
+            state: dto.state,
+            district: dto.district
+        )
+    }
+
+    /// The details of the sponsor `sponsorID` (the processed bill's first sponsor) among its `sponsorDetails`, matched
+    /// by bioguide ID: the server leaves out a sponsor Congress.gov gives no name, so the lists need not line up. Both
+    /// IDs are trimmed: the server reads them from the same Congress.gov field but trims only the details' one, so
+    /// only whitespace can tell them apart. Nil when the bill carries no details for them.
+    nonisolated static func sponsor(_ sponsorID: String?, in details: [UserAPIContractsV1.BillSponsorDetail]?) -> Bill.SponsorDetail? {
+        guard let sponsorID = sponsorID.trimmedNonEmpty,
+              let detail = details?.first(where: { $0.bioguideId.trimmedNonEmpty == sponsorID }) else { return nil }
+        return Bill.SponsorDetail(dto: detail)
+    }
+
+    /// The member ID of the sponsor these details are for, in the form `Bill.sponsorMemberID` takes (the trimmed
+    /// bioguide ID), so a bill names a sponsor from its details only when they are its sponsor's.
+    nonisolated var memberID: UUID? {
+        bioguideId.trimmedNonEmpty.map { UUID.deterministic(from: $0) }
     }
 }
 

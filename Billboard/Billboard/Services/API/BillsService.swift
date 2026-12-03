@@ -209,6 +209,9 @@ extension BillsService {
         let subCategories = SubscriptionsConfig.canonicalTopics(dto.subCategories)
         let subCategory = subCategories.first
         let status = processedBillStatus(dto.billStatus)
+        // Trimmed, as a manifest row's sponsor and the bill's member IDs are, so the sponsor's ID matches the members
+        // list's and the sponsor's details (REL-46 A3).
+        let sponsorID = dto.sponsors.first.trimmedNonEmpty
 
         return Bill(
             id: UUID.deterministic(from: dto.guid),
@@ -227,7 +230,8 @@ extension BillsService {
             billStatus: status ?? .new,
             vetoed: dto.vetoed == true ? true : nil,
             statusIsUnknown: status == nil ? true : nil,
-            sponsorMemberID: dto.sponsors.first.map { UUID.deterministic(from: $0) },
+            sponsorMemberID: sponsorID.map { UUID.deterministic(from: $0) },
+            sponsorDetail: Bill.SponsorDetail.sponsor(sponsorID, in: dto.sponsorDetails),
             relatedMemberIDs: processedBillMemberIDs(sponsors: dto.sponsors, cosponsors: dto.cosponsors),
             userVoted: false,
             userWatched: false,
