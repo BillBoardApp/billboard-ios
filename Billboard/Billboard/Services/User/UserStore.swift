@@ -1173,6 +1173,7 @@ enum UserLocalDataPurge {
         BillAlertsStore.clearCache(scope: userId, defaults: defaults)
         CivicScoreStore.clearCache(scope: userId, userDefaults: defaults)
         WeeklyDigestStore.clearCache(scope: userId, defaults: defaults)
+        RecentActionsStore.clearCache(scope: userId, defaults: defaults)
         FollowedMembersArchive.remove(userId: userId)
         VoteExportFolder.standard.removeAll()
         clearLegacyUserData(defaults: defaults)
@@ -1188,6 +1189,7 @@ enum UserLocalDataPurge {
     private static func clearAllKnownUserData(defaults: UserDefaults) {
         UserStore.clearAllCachedProfiles(defaults: defaults)
         WeeklyDigestStore.clearAllCaches(defaults: defaults)
+        RecentActionsStore.clearAllCaches(defaults: defaults)
         for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(AccountComplianceStorage.cachedAdultStatusKeyPrefix) {
             defaults.removeObject(forKey: key)
         }

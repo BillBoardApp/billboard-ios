@@ -629,10 +629,10 @@ final class BillsStoreTests: XCTestCase {
         await settleBillsCache(scope: scope)
     }
 
-    // MARK: - Updates feed
+    // MARK: - Reading the bills after a write
 
     @MainActor
-    func testUpdatesFeedListsABillThatPassedInARefreshThatChangesNoVotes() async throws {
+    func testARefreshThatChangesNoVotesWritesTheNewBillLast() async throws {
         let service = FakeBillsService()
         let steady = manifestItem(guid: "BILLS-119hr101ih", title: "Steady bill", updatedDaysAgo: 1, isPriority: true)
         let passed = manifestItem(guid: "BILLS-119hr202ih", title: "Passed bill", updatedDaysAgo: 1, billStatus: "Passed", isPriority: true)
@@ -644,32 +644,31 @@ final class BillsStoreTests: XCTestCase {
         addTeardownBlock { withExtendedLifetime(voteStore) {} }
         await store.load(historyWindow: .oneWeek)
         await waitForBillsCacheWrite(scope: scope)
-        let refreshes = UpdatesFeedRefreshes(store, voteStore: voteStore)
+        let reads = BillsPublishReads(store) { $0.bill(forGUID: "BILLS-119hr202ih")?.billStatus.rawValue }
 
-        // The refresh brings the bill, and nothing in it is a vote to reconcile: the merge is the last
-        // write to `bills`, so the one publish after it is the only one the Updates screen hears.
+        // The refresh brings the bill, and nothing in it is a vote to reconcile: the merge is the last write to
+        // `bills`, so the one publish after it is the only one a screen or the tab badge hears.
         await store.load(forceRefresh: true, historyWindow: .oneWeek)
-        await refreshes.settle()
+        await reads.settle()
 
-        XCTAssertEqual(refreshes.afterWrite.last?.passedBills.map(\.guid), ["BILLS-119hr202ih"])
-        XCTAssertEqual(refreshes.inPublisher.last?.passedBills.map(\.guid), [], "the publisher fires before the write")
+        XCTAssertEqual(reads.afterWrite.last, "Passed")
+        XCTAssertEqual(reads.inPublisher.last, .some(nil), "the publisher fires before the write")
         await waitForBillsCacheWrite(scope: scope)
     }
 
     @MainActor
-    func testUpdatesFeedDropsABillOnceVotedFromTheBillsAfterTheVoteWrite() async throws {
+    func testAVoteWritesTheBillOnceAndAReadAfterTheWriteSeesIt() async throws {
         var passed = companionTestBill("BILLS-119hr7ih", status: .passed)
         passed.isPriority = true
-        let (store, voteStore, scope) = await makeCompanionStore(bills: [passed], groups: [])
-        let refreshes = UpdatesFeedRefreshes(store, voteStore: voteStore)
+        let (store, _, scope) = await makeCompanionStore(bills: [passed], groups: [])
+        let reads = BillsPublishReads(store) { $0.bill(forGUID: "BILLS-119hr7ih")?.userVoted.description }
 
-        // The vote writes the bill once, so that one publish is the only one the Updates screen hears
-        // from `bills`.
+        // The vote writes the bill once, so that one publish is the only one a reader hears from `bills`.
         _ = await store.vote(billID: passed.id, vote: .yea, watch: false)?.value
-        await refreshes.settle()
+        await reads.settle()
 
-        XCTAssertEqual(refreshes.afterWrite.last?.passedBills.map(\.guid), [])
-        XCTAssertEqual(refreshes.inPublisher.last?.passedBills.map(\.guid), ["BILLS-119hr7ih"], "the publisher fires before the write")
+        XCTAssertEqual(reads.afterWrite.last, "true")
+        XCTAssertEqual(reads.inPublisher.last, "false", "the publisher fires before the write")
         await settleBillsCache(scope: scope)
     }
 
@@ -727,30 +726,20 @@ private final class BillsWriteCounter {
     }
 }
 
-/// Rebuilds the Updates feed for each publish of a store's `bills`, the two ways the Updates screen could:
-/// from inside the publisher, which fires before `bills` and the lookups built from it change, and in a
-/// task started by it, which runs after the write. The screen does the second.
+/// Reads a store's bills for each publish of its `bills`, the two ways a reader could: from inside the publisher,
+/// which fires before `bills` and the lookups built from it change, and in a task started by it, which runs after the
+/// write. Readers do the second (the tab badge's debounce, `NotificationsView.didChange`).
 @MainActor
-private final class UpdatesFeedRefreshes {
-    private(set) var inPublisher: [UpdatesFeedSnapshot] = []
-    private(set) var afterWrite: [UpdatesFeedSnapshot] = []
+private final class BillsPublishReads {
+    private(set) var inPublisher: [String?] = []
+    private(set) var afterWrite: [String?] = []
     private var subscription: AnyCancellable?
 
-    init(_ store: BillsStore, voteStore: BillVoteStore) {
-        let readState = AppReadState(scope: .user("bills-store-tests"), store: InMemoryReadStateStore())
-        func feed() -> UpdatesFeedSnapshot {
-            NotificationsView.updatesFeed(
-                billsStore: store,
-                alerts: [],
-                readState: readState,
-                userProfile: .placeholder(),
-                voteStore: voteStore,
-                historyWindow: .oneWeek
-            )
-        }
-        subscription = store.$bills.dropFirst().sink { [weak self] _ in
-            self?.inPublisher.append(feed())
-            Task { @MainActor in self?.afterWrite.append(feed()) }
+    init(_ store: BillsStore, read: @escaping (BillsStore) -> String?) {
+        subscription = store.$bills.dropFirst().sink { [weak self, weak store] _ in
+            guard let store else { return }
+            self?.inPublisher.append(read(store))
+            Task { @MainActor in self?.afterWrite.append(read(store)) }
         }
     }
 

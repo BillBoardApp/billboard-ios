@@ -106,9 +106,12 @@ final class QuietStatesRenderTests: XCTestCase {
                     message: unreachable,
                     action: .init(title: "Try again") {}
                 )),
-                AnyView(RecordNotice(.nothingYet, title: "No recent actions")),
-                AnyView(RecordNotice(.nothingYet, title: "No passed bills")),
-                AnyView(RecordNotice(.nothingYet, title: "No failed bills")),
+                AnyView(RecordNotice(.nothingYet, title: NotificationsView.emptyTitle)),
+                AnyView(RecordNotice(
+                    .couldNotLoad,
+                    title: "We couldn't load recent actions right now. Try again in a moment.",
+                    action: .init(title: NotificationsView.tryAgainTitle) {}
+                )),
                 AnyView(WeeklyDigestErrorCard(message: unreachable, isShowingPreviousBrief: false, retry: {})),
                 AnyView(RecordNotice(
                     .couldNotLoad,
@@ -267,9 +270,10 @@ final class QuietStatesRenderTests: XCTestCase {
     // MARK: - The empty Updates tab (N2, N10)
 
     /// Updates for someone who follows nothing, once this week's check found no brief: one quiet line on how to
-    /// get a Weekly Brief (no "Building your Weekly Brief" slip), then the three sections' NOTHING YET notices
-    /// with quieter titles. Before the check finishes, no line: the server may still send them a brief from bills
-    /// they voted on. The real `NotificationsView`, hosted in a window, not active, so it loads nothing itself.
+    /// get a Weekly Brief (no "Building your Weekly Brief" slip), then Recent actions' NOTHING YET notice with its
+    /// quieter title, and no Passed or Failed bills (UX-35). Before the check finishes, no line: the server may
+    /// still send them a brief from bills they voted on. The real `NotificationsView`, hosted in a window, not
+    /// active, so it loads nothing itself.
     func testTheEmptyUpdatesTabSaysHowToGetABrief() throws {
         let followsNothing = UserProfile.placeholder().updating(id: "quiet-\(UUID().uuidString)")
 
@@ -294,8 +298,9 @@ final class QuietStatesRenderTests: XCTestCase {
         XCTAssertTrue(text.contains(NotificationsView.weeklyBriefHowToGetOne), text)
         XCTAssertFalse(text.contains("Building your Weekly Brief"), text)
         XCTAssertTrue(host.identifiers().contains("updates.weeklyBrief.howToGetOne"))
-        for title in ["No recent actions", "No passed bills", "No failed bills"] {
-            XCTAssertTrue(text.contains("Nothing yet. \(title)."), "\(title): \(text)")
+        XCTAssertTrue(text.contains("Nothing yet. No recent actions."), text)
+        for gone in ["Passed bills", "Failed bills", "No passed bills", "No failed bills"] {
+            XCTAssertFalse(text.contains(gone), "\(gone) is gone (D63): \(text)")
         }
     }
 
@@ -438,16 +443,22 @@ final class QuietStatesRenderTests: XCTestCase {
         let billsStore = BillsStore(bills: [], cacheScope: scope, service: FakeBillsService(), preferencesService: FakePreferencesService())
         let voteStore = BillVoteStore(cache: BillVoteCache(config: BillVoteCache.Config(persistenceKey: nil)), service: FakeBillVotesService())
         billsStore.connect(voteStore: voteStore)
+        // Recent actions (UX-35) has loaded an empty list: NOTHING YET.
+        let recentActions = RecentActionsStore(scope: scope, defaults: defaults, service: FakeRecentActionsService(rows: []))
+        let loaded = expectation(description: "Recent actions loaded")
+        Task { @MainActor in
+            await recentActions.refresh()
+            loaded.fulfill()
+        }
+        wait(for: [loaded], timeout: 5)
         let view = AnyView(
             NavigationStack { NotificationsView(isActive: false) }
-                .environmentObject(BillAlertsStore(alerts: []))
                 .environmentObject(billsStore)
-                .environmentObject(AppReadState(scope: .user(scope), store: InMemoryReadStateStore()))
-                .environmentObject(AppState())
                 .environmentObject(userStore)
                 .environmentObject(civicScoreStore)
                 .environmentObject(voteStore)
                 .environmentObject(digestStore)
+                .environmentObject(recentActions)
         )
         return (view, digestStore)
     }

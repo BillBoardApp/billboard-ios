@@ -85,24 +85,20 @@ final class OlderCongressTagTests: XCTestCase {
     }
 
     func testUpdatesAndTheWeeklyBriefSayTheCongress() {
-        let old = bill("BILLS-119hr77", .passed)
-        XCTAssertTrue(UpdatesOutcomeRow(bill: old, now: Self.noon).accessibilityText.contains("House bill 77, 119th Congress. Passed."))
-        XCTAssertTrue(UpdatesOutcomeRow(bill: old, now: Self.beforeNoon).accessibilityText.contains("House bill 77. Passed."))
-
-        let alert = BillAlert(
-            id: UUID(), sponsorMemberID: nil, billID: old.id, title: "Rural Broadband Access Act", category: "Bills",
-            summary: "Reported by the Committee on Energy and Commerce.", soWhat: "", lifeAreas: [], subCategory: "Technology",
-            alertText: nil, actionDate: "2027-01-05", actionCode: nil, actionType: nil, date: Self.noon
+        // An Updates row (UX-35) takes the Congress from the server's row, loaded bill or not.
+        let passed = RecentActionsStoreTests.row("r1", guid: "BILLS-119hr77", number: "H.R. 77", status: .passed)
+        XCTAssertTrue(UpdatesBillRow(item: passed, now: Self.noon).accessibilityText.contains("House bill 77, 119th Congress. Passed."))
+        XCTAssertTrue(UpdatesBillRow(item: passed, now: Self.beforeNoon).accessibilityText.contains("House bill 77. Passed."))
+        XCTAssertEqual(passed.olderCongressTag(at: Self.noon), "119th")
+        XCTAssertNil(passed.olderCongressTag(at: Self.beforeNoon))
+        let current = RecentAction(
+            id: "r2", billGuid: "BILLS-120hr77", officialNumber: "H.R. 77", congress: 120, billType: "hr", title: "A bill",
+            billStatus: .new, vetoed: false,
+            action: .init(date: "2027-01-05", text: "Introduced in House", billGuid: "BILLS-120hr77", officialNumber: "H.R. 77"),
+            yourVote: nil, votedOn: nil, voteTiming: nil, watched: true
         )
-        let row = UpdatesActionRow(alert: alert, billNumber: "H.R. 77", congressTag: old.olderCongressTag(at: Self.noon), now: Self.noon)
-        XCTAssertTrue(row.accessibilityText.contains("House bill 77, 119th Congress."), row.accessibilityText)
-        // Updates builds the row from the loaded bill (`NotificationsView.actionRow`).
-        let fromBill = UpdatesActionRow(alert: alert, bill: old, now: Self.noon)
-        XCTAssertEqual(fromBill.billNumber, "H.R. 77")
-        XCTAssertEqual(fromBill.congressTag, "119th")
-        XCTAssertTrue(fromBill.accessibilityText.contains("House bill 77, 119th Congress."), fromBill.accessibilityText)
-        XCTAssertNil(UpdatesActionRow(alert: alert, bill: old, now: Self.beforeNoon).congressTag)
-        XCTAssertNil(UpdatesActionRow(alert: alert, bill: nil, now: Self.noon).billNumber, "not loaded: the date alone")
+        XCTAssertNil(current.olderCongressTag(at: Self.noon), "a bill of the Congress in office")
+        XCTAssertTrue(UpdatesBillRow(item: current, now: Self.noon).accessibilityText.hasPrefix("A bill. House bill 77. Introduced in House"))
 
         let item = WeeklyDigestItem(
             id: "bill|BILLS-119hr77", kind: .bill, title: "A bill", eyebrow: "Passed Jan 8", summary: "A summary.",

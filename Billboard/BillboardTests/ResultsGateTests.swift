@@ -100,7 +100,7 @@ final class ResultsGateTests: XCTestCase {
         let readState = AppReadState(scope: .user("results-gate-tests"), store: InMemoryReadStateStore())
 
         store.skip(.openBill(bill.id), readState: readState)
-        store.clearFromUpdates(billID: passed.id, readState: readState)
+        store.skip(.closedBill(passed.id), readState: readState)
         _ = store.dismiss(billID: bill.id, readState: readState)
         await Task.yield()
 

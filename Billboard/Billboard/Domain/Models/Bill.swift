@@ -59,7 +59,7 @@ enum BillStatus: String, Codable, Sendable {
 
 extension BillStatus {
     /// Congress has decided the bill: Passed, Became law (`Finalized`, REL-44) or Failed. A decided
-    /// bill is not on the Bills list; Updates lists it under Passed or Failed bills.
+    /// bill is not on the Bills list; an Updates row stamps it (UX-35).
     nonisolated var isDecided: Bool {
         switch self {
         case .passed, .finalized, .failed:
@@ -69,8 +69,8 @@ extension BillStatus {
         }
     }
 
-    /// Passed, or became law (`Finalized`): the outcomes listed with passed bills (Updates' "Passed
-    /// bills", the Passed tile in Search bills and its count, the Updates badge).
+    /// Passed, or became law (`Finalized`): the outcomes listed with passed bills (the Passed tile in
+    /// Search bills and its count, the Updates badge until it counts Recent actions).
     nonisolated var isPassedOutcome: Bool {
         self == .passed || self == .finalized
     }

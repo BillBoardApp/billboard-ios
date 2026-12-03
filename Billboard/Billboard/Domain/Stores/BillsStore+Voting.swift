@@ -666,23 +666,22 @@ extension BillsStore {
     }
 }
 
-// MARK: - Skip and Clear (spec D 2.1.1-2.1.3)
+// MARK: - Skip (spec D 2.1.1-2.1.2)
 
-/// What one skip on Bills, or one Clear on Updates, hides. A skip is never a vote, and never ends a
-/// watch: only the Watch control does (UX-47).
+/// What one skip on Bills hides. A skip is never a vote, and never ends a watch: only the Watch control
+/// does (UX-47). Updates' Clear is `RecentActionsStore.clear` (UX-35).
 enum SkipTarget: Equatable {
     /// A new or updated bill's card: every bill the card stands for is dismissed.
     case openBill(UUID)
-    /// A Passed or Failed bill (a Bills card or an Updates row): dismissed as an open bill's card is. Its
-    /// watch stays (UX-47): Passed is often one chamber, and a watch is what brings the next action and
-    /// Became law.
+    /// A Passed or Failed bill's Bills card: dismissed as an open bill's card is. Its watch stays (UX-47):
+    /// Passed is often one chamber, and a watch is what brings the next action and Became law.
     case closedBill(UUID)
     /// An Action in Congress alert: marked read and removed from `BillAlertsStore`.
     case alert(UUID)
 }
 
-/// What a skip or Clear changed on this device, so `restoreSkip(_:readState:alertsStore:)` can put
-/// back exactly that. Holds no vote and no watch: neither is changed.
+/// What a skip changed on this device, so `restoreSkip(_:readState:alertsStore:)` can put back exactly
+/// that. Holds no vote and no watch: neither is changed.
 struct SkipReceipt: Equatable {
     /// Bills this action dismissed that were not dismissed before (every companion member).
     var dismissedBillIDs: [UUID] = []
@@ -691,7 +690,7 @@ struct SkipReceipt: Equatable {
     /// Alerts this action removed, with their positions in `BillAlertsStore`.
     var removedAlerts: [RemovedBillAlert] = []
 
-    /// One receipt for a batch (Clear all registers one undo record).
+    /// One receipt for a batch (a batch registers one undo record).
     mutating func append(_ other: SkipReceipt) {
         dismissedBillIDs += other.dismissedBillIDs.filter { !dismissedBillIDs.contains($0) }
         readAlertIDs += other.readAlertIDs.filter { !readAlertIDs.contains($0) }
@@ -700,8 +699,8 @@ struct SkipReceipt: Equatable {
 }
 
 extension BillsStore {
-    /// Skips (Bills) or clears (Updates) `target` on this device and returns what changed. It never
-    /// calls `vote(...)`, the vote store or the preferences service, and never ends a watch (UX-47).
+    /// Skips `target` on this device and returns what changed. It never calls `vote(...)`, the vote
+    /// store or the preferences service, and never ends a watch (UX-47).
     @discardableResult
     func skip(_ target: SkipTarget, readState: AppReadState, alertsStore: BillAlertsStore? = nil) -> SkipReceipt {
         switch target {
@@ -719,23 +718,6 @@ extension BillsStore {
         }
     }
 
-    /// Updates' Clear on a Passed or Failed row (spec D 2.1.3): every companion member is dismissed on
-    /// this device, no vote is written (R1 wrote Abstain here), and the watch stays (UX-47).
-    @discardableResult
-    func clearFromUpdates(billID: UUID, readState: AppReadState) -> SkipReceipt {
-        skip(.closedBill(billID), readState: readState)
-    }
-
-    /// Updates' "Clear" on the Congress-action section: marks `readAlertIDs` read and removes every
-    /// alert from the store (as before), returning what changed.
-    @discardableResult
-    func clearAllAlerts(markingRead readAlertIDs: [UUID], readState: AppReadState, alertsStore: BillAlertsStore) -> SkipReceipt {
-        var receipt = SkipReceipt()
-        receipt.readAlertIDs = readAlertIDs.filter { readState.markBillAlertRead($0) }
-        receipt.removedAlerts = alertsStore.clearAll()
-        return receipt
-    }
-
     /// Undo: puts back exactly what `receipt` changed (dismissals, read flags, removed alerts). The
     /// lists are derived from that state, so each card or row returns to its place.
     func restoreSkip(_ receipt: SkipReceipt, readState: AppReadState, alertsStore: BillAlertsStore? = nil) {
@@ -744,7 +726,7 @@ extension BillsStore {
         alertsStore?.restore(receipt.removedAlerts)
     }
 
-    /// Skips or clears `targets` as one action and registers it with the undo center (4 s toast; only
+    /// Skips `targets` as one action and registers it with the undo center (4 s toast; only
     /// the latest action is undoable, and a new one commits the previous). `undoCenter` nil means
     /// `UndoCenter.shared`.
     @discardableResult
@@ -768,7 +750,7 @@ extension BillsStore {
 
     /// Registers `receipt` as the undoable action: Undo calls `restoreSkip`. Nothing waits for the
     /// window to close: the change is made, and a watch is never ended (UX-47).
-    func registerUndo(
+    private func registerUndo(
         for receipt: SkipReceipt,
         message: SkipUndoMessage,
         readState: AppReadState,

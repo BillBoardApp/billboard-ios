@@ -14,6 +14,8 @@ struct TabsBar: View {
     private let isInteractive: Bool
     @StateObject private var readState: AppReadState
     @StateObject private var weeklyDigestStore: WeeklyDigestStore
+    /// Updates' Recent actions (UX-35), the server's list for this account.
+    @StateObject private var recentActionsStore: RecentActionsStore
     @EnvironmentObject private var userStore: UserStore
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage(BillboardDisplayStorage.historyWindowDaysKey) private var billboardHistoryWindowDays = BillboardHistoryWindow.default.rawValue
@@ -31,6 +33,7 @@ struct TabsBar: View {
             )
         )
         _weeklyDigestStore = StateObject(wrappedValue: WeeklyDigestStore(scope: userScope))
+        _recentActionsStore = StateObject(wrappedValue: RecentActionsStore(scope: userScope))
         _billsStore = StateObject(wrappedValue: BillsStore(cacheScope: userScope))
         _billVoteStore = StateObject(wrappedValue: BillVoteStore(scope: userScope))
         _billAlertsStore = StateObject(wrappedValue: BillAlertsStore(scope: userScope))
@@ -555,6 +558,7 @@ struct TabsBar: View {
             .environmentObject(billVoteStore)
             .environmentObject(billAlertsStore)
             .environmentObject(weeklyDigestStore)
+            .environmentObject(recentActionsStore)
             .environmentObject(appState)
             .environmentObject(userStore)
             .environmentObject(civicScoreStore)
@@ -583,6 +587,11 @@ struct TabsBar: View {
                     HomePerfTimeline.mark("weekly_digest_bootstrap_completed")
                 }
                 scheduleTabBadgeRefresh()
+            }
+            .task {
+                // UX-35: Recent actions load at launch; Updates reads them again once they are over 2 minutes old.
+                guard !AppLaunchOptions.shouldStreamlineStartupForUITests else { return }
+                await recentActionsStore.refresh()
             }
             .task {
                 // INT-11: read the Abstains an update from 1.1 left to the server again (once, quiet).
@@ -653,6 +662,8 @@ struct TabsBar: View {
                 guard phase == .active else { return }
                 scheduleTabBadgeRefresh()
                 readWeeklyDigestAgain()
+                // UX-35: Recent actions are read again on a return when they are over 15 minutes old.
+                Task { await recentActionsStore.refreshIfOlder(than: RecentActionsStore.returnRefreshAge) }
             }
             .onChange(of: userStore.profile.watchedBillGUIDs) { _, watched in
                 billsStore.reconcileWatchesFromProfile(watched)

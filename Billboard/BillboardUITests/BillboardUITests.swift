@@ -38,6 +38,7 @@ final class BillboardUITests: XCTestCase {
 
         openTab(.updates, in: app)
         XCTAssertTrue(app.staticTexts["Recent actions"].waitForExistence(timeout: 20))
+        assertRecentActionsLoaded(in: app)
         openWeeklyBriefIfAvailable(in: app)
 
         openTab(.congress, in: app)
@@ -812,6 +813,20 @@ final class BillboardUITests: XCTestCase {
     }
 
     // MARK: - Updates
+
+    /// Recent actions (UX-35) shows the server's list or NOTHING YET "No recent actions", whichever the smoke account
+    /// has this month: its rows depend on its votes, its watches and Congress, so neither is assumed.
+    private func assertRecentActionsLoaded(in app: XCUIApplication) {
+        let row = app.buttons.matching(identifier: "updates.recentActions.row").firstMatch
+        let empty = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "No recent actions")).firstMatch
+        let deadline = Date().addingTimeInterval(30)
+        while Date() < deadline, !row.exists, !empty.exists {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        }
+        XCTAssertTrue(row.exists || empty.exists, "Recent actions shows its rows or No recent actions")
+        XCTAssertFalse(app.staticTexts["Passed bills"].exists, "no Passed bills section (D63)")
+        XCTAssertFalse(app.staticTexts["Failed bills"].exists, "no Failed bills section (D63)")
+    }
 
     /// Opens the Weekly Brief when Updates has one. The brief is the server's only (UX-28), and the smoke account
     /// may have none in a given week, so Updates passes with or without it.

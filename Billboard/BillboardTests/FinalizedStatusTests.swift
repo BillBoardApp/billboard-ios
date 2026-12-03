@@ -2,9 +2,9 @@ import XCTest
 @testable import Billboard
 
 /// REL-44: the server marks a bill that became law `Finalized`. The app treats it as a decided outcome,
-/// like Passed: off the Bills list, listed (and cleared) with Updates' passed bills, counted in the
-/// Updates badge and the Passed list, a `.passed` item on Bills that opens with the vote bar (Civic Record
-/// project decision 1), and shown as "Became law", in the Weekly Brief too.
+/// like Passed: off the Bills list, stamped BECAME LAW on an Updates row (UX-35), counted in the Updates
+/// badge and the Passed list, a `.passed` item on Bills that opens with the vote bar (Civic Record project
+/// decision 1), and shown as "Became law", in the Weekly Brief too.
 @MainActor
 final class FinalizedStatusTests: XCTestCase {
     private static let house = "BILLS-119hjres131"
@@ -39,19 +39,6 @@ final class FinalizedStatusTests: XCTestCase {
             voteIndex: UpdatesDerivation.voteIdentityIndex(for: bills, voteLookup: noVotes, companions: companions),
             voteLookup: noVotes,
             starterFeedEnabled: false
-        )
-    }
-
-    private func feed(_ bills: [Bill], dismissed: Set<UUID> = [], companions: CompanionGroupIndex = .empty) -> UpdatesFeedSnapshot {
-        UpdatesDerivation.feedSnapshot(
-            bills: bills,
-            alerts: [],
-            dismissedBillIDs: dismissed,
-            readBillAlertIDs: [],
-            userProfile: .placeholder(),
-            voteLookup: noVotes,
-            billLookup: { _ in nil },
-            companions: companions
         )
     }
 
@@ -105,36 +92,23 @@ final class FinalizedStatusTests: XCTestCase {
         XCTAssertEqual(lawAndOpen.pendingBills.map(\.guid), [Self.senate], "the card is the open member's")
     }
 
-    // MARK: 2. Updates' "Passed bills" and Clear all
+    // MARK: 2. An Updates row (UX-35)
 
-    func testUpdatesListsALawWithThePassedBills() {
-        let law = bill("BILLS-119hr1", .finalized)
-        let passed = bill("BILLS-119hr2", .passed)
-        let failed = bill("BILLS-119hr3", .failed)
-        let open = bill("BILLS-119hr4", .new)
+    func testAnUpdatesRowStampsALawBecameLaw() throws {
+        let law = RecentActionsStoreTests.row("r1", guid: "BILLS-119hr1", number: "H.R. 1", status: .finalized, actionText: "Became Public Law No: 119-58")
+        XCTAssertEqual(UpdatesBillRow(item: law).docketLine.accessibilityText, "House bill 1. Became law.")
 
-        let snapshot = feed([law, passed, failed, open])
-
-        XCTAssertEqual(snapshot.passedBills.map(\.guid), ["BILLS-119hr1", "BILLS-119hr2"])
-        XCTAssertEqual(snapshot.failedBills.map(\.guid), ["BILLS-119hr3"])
-    }
-
-    func testClearAllOnPassedBillsReachesALaw() async {
-        let law = bill("BILLS-119hr1", .finalized)
-        let passed = bill("BILLS-119hr2", .passed)
-        let (store, _, scope) = await makeCompanionStore(bills: [law, passed], groups: [])
-        let readState = AppReadState(scope: .user("finalized-tests"), store: InMemoryReadStateStore())
-
-        // What Updates' Clear all does with the listed passed bills (one undoable action).
-        let listed = feed(store.bills).passedBills
-        var receipt = SkipReceipt()
-        for target in listed.map({ SkipTarget.closedBill($0.id) }) {
-            receipt.append(store.skip(target, readState: readState))
-        }
-
-        XCTAssertEqual(Set(receipt.dismissedBillIDs), [law.id, passed.id])
-        XCTAssertEqual(feed(store.bills, dismissed: readState.dismissedBillIDs).passedBills.map(\.guid), [])
-        await settleBillsCache(scope: scope)
+        // The server never sends a veto with a law; were it to, the law stands (`Bill.isVetoed`).
+        let json = #"""
+        {"generatedAt":"2026-11-25T15:04:05.000Z","windowDays":30,"items":[{"id":"BILLS-119hr1#2026-11-20#aaaa",
+        "billGuid":"BILLS-119hr1","congress":"119","billType":"hr","billNumber":"1","officialNumber":"H.R. 1",
+        "title":"A bill","billStatus":"Finalized","vetoed":true,"action":{"date":"2026-11-20","text":"Became law",
+        "billGuid":"BILLS-119hr1","officialNumber":"H.R. 1"},"watched":true}]}
+        """#
+        let decoded = try XCTUnwrap(RecentActionsService.decode(Data(json.utf8)).first)
+        XCTAssertEqual(decoded.billStatus, .finalized)
+        XCTAssertFalse(decoded.vetoed)
+        XCTAssertEqual(UpdatesBillRow(item: decoded).docketLine.accessibilityText, "House bill 1. Became law.")
     }
 
     // MARK: 3. The Updates badge

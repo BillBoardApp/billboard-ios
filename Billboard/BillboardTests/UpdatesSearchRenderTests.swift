@@ -6,10 +6,11 @@ import XCTest
 
 /// Renders the Updates rows, the push primer, the Weekly Brief detail and Search's lists, results and
 /// list screens (Civic Record spec 4.24 to 4.26, 4.49 to 4.53, 10.1) with fixture data, in light and dark,
-/// at the default text size and AX3, an Updates row and a Weekly Brief item also at AX5 on a 375 pt phone,
-/// and attaches each image for review. No network, no credentials, no baselines. Checked: rows wrap in
-/// full at accessibility sizes, VoiceOver reads each row's full text, the contents rows go to their
-/// sections, the ids stay, and nothing here shows other people's votes or a vote count (INT-11).
+/// at the default text size and AX3, the Updates rows and a Weekly Brief item also at AX5 on a 375 pt phone,
+/// and attaches each image for review. No network, no credentials, no baselines. Checked: a brief item wraps
+/// in full at accessibility sizes, the contents rows go to their sections, the links run to the gutter, the
+/// ids stay, and nothing here shows other people's votes or a vote count (INT-11). The Recent actions row's
+/// own checks (wrapping, VoiceOver, stamps) are in `RecentActionsRenderTests`.
 ///
 /// `ImageRenderer` draws SwiftUI only: a `NavigationLink` renders its label outside a navigation stack, so
 /// screens are rendered as their content views, without the search field or the scroll view.
@@ -52,28 +53,31 @@ final class UpdatesSearchRenderTests: XCTestCase {
     /// Sunday, October 18, 2026, noon in New York: "today" for the rows' dates.
     private var today: Date { eastern(2026, 10, 18, hour: 12) }
 
-    private func alert(
+    /// A Recent actions row (UX-35) on H.R. 77, as the server sends it.
+    private func recentAction(
+        _ id: String = "BILLS-119hr77#2026-10-14#aaaa",
+        guid: String = "BILLS-119hr77",
+        number: String = "H.R. 77",
+        type: String = "hr",
         title: String = "Rural Broadband Access Act of 2026",
-        text: String = "Reported by the Committee on Energy and Commerce.",
-        actionDate: String? = "2026-10-14",
-        topic: String? = "Technology",
-        billID: UUID? = UUID.deterministic(from: "BILLS-119hr77ih")
-    ) -> BillAlert {
-        BillAlert(
-            id: UUID.deterministic(from: "alert|\(title)"),
-            sponsorMemberID: nil,
-            billID: billID,
+        status: BillStatus? = .updated,
+        text: String = "Reported by the Committee on Energy and Commerce",
+        date: String = "2026-10-14"
+    ) -> RecentAction {
+        RecentAction(
+            id: id,
+            billGuid: guid,
+            officialNumber: number,
+            congress: 119,
+            billType: type,
             title: title,
-            category: "Science, Technology, Communications",
-            summary: text,
-            soWhat: text,
-            lifeAreas: [],
-            subCategory: topic,
-            alertText: text,
-            actionDate: actionDate,
-            actionCode: nil,
-            actionType: nil,
-            date: eastern(2026, 10, 14, hour: 9)
+            billStatus: status,
+            vetoed: false,
+            action: .init(date: date, text: text, billGuid: guid, officialNumber: number),
+            yourVote: nil,
+            votedOn: nil,
+            voteTiming: nil,
+            watched: true
         )
     }
 
@@ -193,29 +197,26 @@ final class UpdatesSearchRenderTests: XCTestCase {
 
     // MARK: - Updates rows (spec 4.49, 4.53)
 
-    /// The Updates sections as they stack, in every variant and at AX5 on a 375 pt phone: the heads, the
-    /// hint, action rows with and without a loaded bill, the Passed, Became law and Failed rows and the
-    /// empty notices.
+    /// The Recent actions section as it stacks (UX-35), in every variant and at AX5 on a 375 pt phone: the head with
+    /// Clear all, the hint, rows with a vote, a watch, an outcome stamp and a long title and action, and the empty
+    /// notice. `RecentActionsRenderTests` checks the row itself.
     func testUpdatesRowsRenderInEveryVariant() throws {
-        let passed = bill("BILLS-119hr405eh", number: "405", status: .passed, title: "Grid Modernization Act")
-        let law = bill("BILLS-119hr406enr", number: "406", status: .finalized, title: "Water Infrastructure Act")
-        let failed = bill("BILLS-119s12is", number: "12", type: "s", status: .failed, title: "Senate Rules Reform Act", summary: "Failed in the Senate, 48 to 52.")
+        let passed = recentAction("BILLS-119hr405#2026-10-13#bbbb", guid: "BILLS-119hr405", number: "H.R. 405", title: "Grid Modernization Act", status: .passed, text: "Passed the House")
+        let law = recentAction("BILLS-119hr406#2026-10-12#cccc", guid: "BILLS-119hr406", number: "H.R. 406", title: "Water Infrastructure Act", status: .finalized, text: "Became law")
+        let failed = recentAction("BILLS-119s12#2026-10-11#dddd", guid: "BILLS-119s12", number: "S. 12", type: "s", title: "Senate Rules Reform Act", status: .failed, text: "Failed of passage in the Senate")
+        let long = recentAction("BILLS-119s88#2026-10-10#eeee", guid: "BILLS-119s88", number: "S. 88", type: "s", title: longTitle, text: longText)
         for variant in Self.variants + [Self.ax5] {
             let width = variant.size == .accessibility5 ? Self.narrowWidth : 390
             let view = VStack(alignment: .leading, spacing: 0) {
-                SectionHeader("Recent actions", trailing: .button("Clear") {})
+                SectionHeader(NotificationsView.recentActionsTitle, trailing: .button(NotificationsView.clearAllTitle) {})
                 UpdatesSectionHint(text: NotificationsView.recentActionsHint)
                     .padding(.top, BillboardStyle.Space.s)
-                UpdatesActionRow(alert: alert(), billNumber: "H.R. 77", now: today)
-                UpdatesActionRow(alert: alert(title: longTitle, text: longText, actionDate: nil, topic: nil), billNumber: nil, now: today)
-                SectionHeader("Passed bills", trailing: .button("Clear all") {})
-                    .padding(.top, UpdatesLayout.sectionSpacing)
-                UpdatesOutcomeRow(bill: passed)
-                UpdatesOutcomeRow(bill: law)
-                SectionHeader("Failed bills", trailing: .button("Clear all") {})
-                    .padding(.top, UpdatesLayout.sectionSpacing)
-                UpdatesOutcomeRow(bill: failed)
-                RecordNotice(.nothingYet, title: "No failed bills")
+                UpdatesBillRow(item: recentAction(), vote: nil, isWatched: true, now: today)
+                UpdatesBillRow(item: passed, vote: .yea, isWatched: true, now: today)
+                UpdatesBillRow(item: law, vote: .nay, isWatched: false, now: today)
+                UpdatesBillRow(item: failed, vote: .abstain, isWatched: false, now: today)
+                UpdatesBillRow(item: long, vote: nil, isWatched: true, now: today)
+                RecordNotice(.nothingYet, title: NotificationsView.emptyTitle)
                     .padding(.top, UpdatesLayout.headToContent)
             }
             let image = try render(listPage(view), variant: variant, width: width)
@@ -224,57 +225,21 @@ final class UpdatesSearchRenderTests: XCTestCase {
         }
     }
 
-    /// At accessibility sizes an Updates row has no line limit (spec 2.5, 4.53): at AX5 the row is at least
-    /// as tall as its title and text set in full at the row's width, while at the default size the 2-line
-    /// title and 3-line text limits cut the same long words short.
-    func testAnUpdatesRowWrapsInFullAtAX5() throws {
-        let width = Self.narrowWidth - 2 * UpdatesLayout.gutter
-        let long = alert(title: longTitle, text: longText, actionDate: "2026-10-14")
-        let outcome = bill("BILLS-119s88is", number: "88", type: "s", status: .passed, title: longTitle, summary: longText)
-        for size in [DynamicTypeSize.large, .accessibility5] {
-            let full = try height(of: Text(longTitle).textRole(.name), width: width, size: size)
-                + height(of: Text(longText).textRole(.body), width: width, size: size)
-            let rows: [(String, AnyView)] = [
-                ("action", AnyView(UpdatesActionRow(alert: long, billNumber: "S. 88", now: today))),
-                ("outcome", AnyView(UpdatesOutcomeRow(bill: outcome)))
-            ]
-            for (name, row) in rows {
-                let rowHeight = try height(of: row, width: width, size: size)
-                if size == .accessibility5 {
-                    XCTAssertGreaterThanOrEqual(rowHeight, full, "\(name) at AX5: the title and text wrap in full")
-                    attach(try render(listPage(row), variant: Self.ax5, width: Self.narrowWidth), name: "updates-\(name)-row-long-AX5")
-                } else {
-                    XCTAssertLessThan(rowHeight, full, "\(name) at the default size: the line limits apply")
-                }
-            }
-        }
-    }
-
-    /// VoiceOver reads each row's full text at every size, the bill number in its spoken form and the date
-    /// with what it is, even where the row cuts the text short on screen.
-    func testUpdatesRowsReadTheirFullText() {
-        let row = UpdatesActionRow(alert: alert(title: longTitle, text: longText), billNumber: "S. 88", now: today)
-        XCTAssertEqual(row.accessibilityText, "\(longTitle). Senate bill 88. Action on October 14. \(longText) Technology.")
-        let text = AccessibilityTreeText.text(of: row.environment(\.dynamicTypeSize, .large))
-        XCTAssertTrue(text.contains(longText), text)
-
-        let outcome = UpdatesOutcomeRow(bill: bill("BILLS-119hr406enr", number: "406", status: .finalized, title: "Water Infrastructure Act"))
-        XCTAssertEqual(outcome.accessibilityText, "Water Infrastructure Act. House bill 406. Became law. Passed the House by voice vote. Energy.")
-    }
-
-    /// The action date: a calendar day the push carried stays that day in any time zone; without one, the
-    /// day the alert arrived in the phone's zone; the year only when it is not this year.
+    /// The action date: Congress's calendar day stays that day in any time zone; a date with a time is read in the
+    /// phone's zone; the year only when it is not this year.
     func testTheActionDate() throws {
         let losAngeles = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
         let english = Locale(identifier: "en_US")
-        let sameDay = try XCTUnwrap(UpdatesActionDate(alert: alert(actionDate: "2026-10-14"), now: today, locale: english, timeZone: losAngeles))
+        let sameDay = try XCTUnwrap(UpdatesActionDate(day: "2026-10-14", now: today, locale: english, timeZone: losAngeles))
         XCTAssertEqual(sameDay.printed, "Oct 14")
         XCTAssertEqual(sameDay.spoken, "October 14")
-        let arrived = try XCTUnwrap(UpdatesActionDate(alert: alert(actionDate: nil), now: today, locale: english, timeZone: losAngeles))
-        XCTAssertEqual(arrived.printed, "Oct 14", "9 AM in New York is 6 AM in Los Angeles, the same day")
-        let lastYear = try XCTUnwrap(UpdatesActionDate(alert: alert(actionDate: "2025-12-30"), now: today, locale: english, timeZone: losAngeles))
+        let withTime = try XCTUnwrap(UpdatesActionDate(day: "2026-10-14T13:00:00Z", now: today, locale: english, timeZone: losAngeles))
+        XCTAssertEqual(withTime.printed, "Oct 14", "1 PM UTC is 6 AM in Los Angeles, the same day")
+        let lastYear = try XCTUnwrap(UpdatesActionDate(day: "2025-12-30", now: today, locale: english, timeZone: losAngeles))
         XCTAssertEqual(lastYear.printed, "Dec 30, 2025")
         XCTAssertEqual(lastYear.spoken, "December 30, 2025")
+        XCTAssertNil(UpdatesActionDate(day: "", now: today))
+        XCTAssertNil(UpdatesActionDate(day: "not a date", now: today))
     }
 
     /// Docket dates follow the reader's region everywhere (`DocketDate`): with English (UK) a Recent actions
@@ -283,10 +248,10 @@ final class UpdatesSearchRenderTests: XCTestCase {
     func testDocketDatesFollowTheRegionOnEveryScreen() throws {
         let british = Locale(identifier: "en_GB")
         let utc = try XCTUnwrap(TimeZone(identifier: "UTC"))
-        let row = try XCTUnwrap(UpdatesActionDate(alert: alert(actionDate: "2026-10-14"), now: today, locale: british, timeZone: utc))
+        let row = try XCTUnwrap(UpdatesActionDate(day: "2026-10-14", now: today, locale: british, timeZone: utc))
         XCTAssertEqual(row.printed, "14 Oct")
         XCTAssertEqual(row.spoken, "14 October")
-        let lastYear = try XCTUnwrap(UpdatesActionDate(alert: alert(actionDate: "2025-12-30"), now: today, locale: british, timeZone: utc))
+        let lastYear = try XCTUnwrap(UpdatesActionDate(day: "2025-12-30", now: today, locale: british, timeZone: utc))
         XCTAssertEqual(lastYear.printed, "30 Dec 2025")
 
         let actionDay = try XCTUnwrap(FlexibleISO8601.parse("2026-10-14"))
@@ -299,17 +264,17 @@ final class UpdatesSearchRenderTests: XCTestCase {
 
     /// In the Updates list no link draws the system's disclosure chevron (spec 3.26, 4.53, frame 9). In a
     /// plain List the chevron takes a trailing column, so a link row stopped about 22 pt short of the 16 pt
-    /// gutter and the read Weekly Brief showed two chevrons. Every row here, the front-page slip and the
-    /// read row run to the gutter as the row that is a button does: each one's widest band of ink (the
-    /// slip's sheet, a row's hairline) spans the page between the gutters. Hosted in a window on the screen
+    /// gutter and the read Weekly Brief showed two chevrons. Every link here, the front-page slip, the read
+    /// row and the Recent actions rows, runs to the gutter: each one's widest band of ink (the slip's sheet,
+    /// a row's hairline) spans the page between the gutters. Hosted in a window on the screen
     /// with the real `NotificationsView`, since `ImageRenderer` draws a link's label without the List.
-    func testUpdatesLinksRunToTheGutterWithoutTheSystemChevron() throws {
+    func testUpdatesLinksRunToTheGutterWithoutTheSystemChevron() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let size = CGSize(width: scene.screen.bounds.width, height: 2400)
         let scale: CGFloat = 3
         let measure = size.width - 2 * UpdatesLayout.gutter
         for isRead in [false, true] {
-            let host = try updatesHost(briefIsRead: isRead, size: size, scene: scene)
+            let host = try await updatesHost(briefIsRead: isRead, size: size, scene: scene)
             defer { host.close() }
             let image = try XCTUnwrap(drawnWindow(host.window, scale: scale))
             let bytes = try UpdatesRenderPixels.bytes(of: image)
@@ -318,9 +283,7 @@ final class UpdatesSearchRenderTests: XCTestCase {
             let rows = [
                 ("Weekly Brief, October 11 to 17. \(isRead ? "Published" : "Unread")", "the \(isRead ? "read row" : "front page")"),
                 ("Rural Broadband Access Act of 2026. House bill 77.", "a Recent actions link"),
-                ("Grid Modernization Act. House bill 405. Passed.", "a Passed link"),
-                ("Senate Rules Reform Act. Senate bill 12. Failed.", "a Failed link"),
-                ("Coast Guard Authorization Act.", "the Recent actions row that is a button")
+                ("Grid Modernization Act. House bill 405. Passed.", "a stamped Recent actions link")
             ]
             for (prefix, name) in rows {
                 let element = try XCTUnwrap(elements.first { $0.label.hasPrefix(prefix) }, "\(name) is listed: \(elements.map(\.label))")
@@ -572,7 +535,7 @@ final class UpdatesSearchRenderTests: XCTestCase {
             AccessibilityTreeText.text(of: NavigationStack { WeeklyBriefDocument(digest: digest, members: members) }, size: CGSize(width: 390, height: 3000)),
             AccessibilityTreeText.text(of: WeeklyBriefFrontPage(digest: digest)),
             AccessibilityTreeText.text(of: NavigationStack { BillsSearchListsSheet(counts: searchCounts) { _ in EmptyView() } }),
-            AccessibilityTreeText.text(of: VStack { UpdatesActionRow(alert: alert(), billNumber: "H.R. 77", now: today) })
+            AccessibilityTreeText.text(of: VStack { UpdatesBillRow(item: recentAction(), vote: .yea, isWatched: true, now: today) })
         ]
         let voteCount = try NSRegularExpression(pattern: #"\b\d[\d,]*\s+(votes?|yeas?|nays?|abstain\w*)\b|\d+\s*%"#, options: [.caseInsensitive])
         for text in texts {
@@ -584,9 +547,9 @@ final class UpdatesSearchRenderTests: XCTestCase {
     // MARK: - Helpers
 
     /// The real Updates tab in a navigation stack, hosted in a window on the screen with fake stores: the
-    /// Weekly Brief (unread or read), Recent actions with a link and a button row, and a Passed and a
-    /// Failed bill. `isActive` is false, so nothing loads or asks for push permission.
-    private func updatesHost(briefIsRead: Bool, size: CGSize, scene: UIWindowScene) throws -> AccessibilityTreeText.Host {
+    /// Weekly Brief (unread or read) and Recent actions with two rows, one stamped. `isActive` is false, so nothing
+    /// loads or asks for push permission.
+    private func updatesHost(briefIsRead: Bool, size: CGSize, scene: UIWindowScene) async throws -> AccessibilityTreeText.Host {
         let scope = "updates-hosted-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: scope))
         addTeardownBlock { UserDefaults().removePersistentDomain(forName: scope) }
@@ -602,24 +565,22 @@ final class UpdatesSearchRenderTests: XCTestCase {
         )
         XCTAssertNotNil(digestStore.digest, "the brief is on Updates")
 
-        let bills = [
-            bill("BILLS-119hr77ih", number: "77", status: .updated, title: "Rural Broadband Access Act of 2026", priority: true),
-            bill("BILLS-119hr405eh", number: "405", status: .passed, title: "Grid Modernization Act", priority: true),
-            bill("BILLS-119s12is", number: "12", type: "s", status: .failed, title: "Senate Rules Reform Act", priority: true)
-        ]
-        let buttonRow = alert(title: "Coast Guard Authorization Act", text: "Placed on the Union Calendar.", actionDate: nil, topic: nil, billID: nil)
-        let billsStore = BillsStore(bills: bills, cacheScope: scope, service: FakeBillsService(), preferencesService: FakePreferencesService())
+        let recentActions = RecentActionsStore(scope: scope, defaults: defaults, service: FakeRecentActionsService(rows: [
+            recentAction(),
+            recentAction("BILLS-119hr405#2026-10-13#bbbb", guid: "BILLS-119hr405", number: "H.R. 405", title: "Grid Modernization Act", status: .passed, text: "Passed the House")
+        ]))
+        await recentActions.refresh()
+        let billsStore = BillsStore(bills: [], cacheScope: scope, service: FakeBillsService(), preferencesService: FakePreferencesService())
         let voteStore = BillVoteStore(cache: BillVoteCache(config: BillVoteCache.Config(persistenceKey: nil)), service: FakeBillVotesService())
         billsStore.connect(voteStore: voteStore)
+        addTeardownBlock { withExtendedLifetime(voteStore) {} }
         let view = NavigationStack { NotificationsView(isActive: false) }
-            .environmentObject(BillAlertsStore(alerts: [alert(), buttonRow]))
             .environmentObject(billsStore)
-            .environmentObject(AppReadState(scope: .user(scope), store: InMemoryReadStateStore()))
-            .environmentObject(AppState())
             .environmentObject(userStore)
             .environmentObject(CivicScoreStore(scope: scope, userDefaults: defaults, service: FakeCivicService()))
             .environmentObject(voteStore)
             .environmentObject(digestStore)
+            .environmentObject(recentActions)
         return AccessibilityTreeText.Host(view, size: size, settle: 1.0, scene: scene)
     }
 

@@ -2,8 +2,8 @@ import SwiftUI
 
 // The rows of the Updates tab (Civic Record spec 4.53): ruled rows on paper, not cards. Each is one
 // VoiceOver element whose label carries the full text at every size; at accessibility sizes the line
-// limits go, so titles, summaries and action text wrap in full (spec 2.5, 7.2). No vote data in any of
-// them (INT-11).
+// limits go, so titles and action text wrap in full (spec 2.5, 7.2). No other users' votes in any of
+// them (INT-11): a Recent actions row shows only the reader's own vote.
 
 /// The Updates list's measures (spec 2.8, 3.5): the 16 pt list gutter, 28 pt above each section head,
 /// 12 pt from a head to what follows, 12 pt above and below a row's text.
@@ -17,22 +17,21 @@ enum UpdatesLayout {
     static let textLines = 3
 }
 
-/// The date at the trailing edge of a Recent actions row: the action's date when the push carried one
-/// ("2026-10-14", a calendar day, read in UTC so it never moves to the day before), else when the alert
-/// arrived (the phone's time zone). "Oct 14"; "Dec 30, 2025" when it is not this year; in the reader's
-/// region, as the slips and the masthead above the rows write dates (`DocketDate`: "14 Oct" in the UK).
+/// The date at the trailing edge of a Recent actions row: the action's day as Congress dates it ("2026-10-14", a
+/// calendar day, read in UTC so it never moves to the day before). "Oct 14"; "Dec 30, 2025" when it is not this year;
+/// in the reader's region, as the slips and the masthead above the rows write dates (`DocketDate`: "14 Oct" in the
+/// UK).
 struct UpdatesActionDate: Equatable {
     /// "Oct 14" (the `docket` role sets it in capitals).
     let printed: String
     /// "October 14".
     let spoken: String
 
-    init?(alert: BillAlert, now: Date = Date(), locale: Locale = .current, timeZone: TimeZone = .current) {
-        let raw = alert.actionDate?.trimmedNonEmpty
-        let parsed = raw.flatMap(FlexibleISO8601.parse)
-        let isCalendarDay = raw.map { $0.count == 10 && !$0.contains("T") } ?? false
-        let date = parsed ?? alert.date
-        let zone = parsed != nil && isCalendarDay ? TimeZone(secondsFromGMT: 0)! : timeZone
+    /// The date of `day`, or nil when it is not a date. A day with a time is read in `timeZone`.
+    init?(day: String, now: Date = Date(), locale: Locale = .current, timeZone: TimeZone = .current) {
+        guard let raw = day.trimmedNonEmpty, let date = FlexibleISO8601.parse(raw) else { return nil }
+        let isCalendarDay = raw.count == 10 && !raw.contains("T")
+        let zone = isCalendarDay ? (TimeZone(secondsFromGMT: 0) ?? .gmt) : timeZone
         self.init(date: date, timeZone: zone, now: now, nowTimeZone: timeZone, locale: locale)
     }
 
@@ -41,42 +40,82 @@ struct UpdatesActionDate: Equatable {
     }
 }
 
-/// A Recent actions row (spec 4.53, frame 9): the docket line (the bill's number and chamber, the action's
-/// date at the trailing edge), the title (`name`), the action text (`body`, `ink2`) and the topic
-/// (`caption`, `ink3`), over a hairline. No building-columns icon. It opens the bill as before, with the
-/// vote panel.
-struct UpdatesActionRow: View {
-    let alert: BillAlert
-    /// "H.R. 77" when the bill is loaded; the docket line then shows only the date.
-    let billNumber: String?
-    /// An older bill's Congress, "119th" (REL-46, `Bill.olderCongressTag(at:)`): "H.R. 77 · HOUSE · 119TH", read
-    /// "House bill 77, 119th Congress".
-    var congressTag: String?
-    var now: Date = Date()
+/// A Recent actions row (UX-35, spec 4.53): one bill the reader voted on or watches, as the server lists it. The
+/// docket line (the number, an older bill's Congress, the outcome or ended stamp, and the action's date at the
+/// trailing edge), the title (`name`, 2 lines), what happened (`body`, `ink2`, 3 lines) and the caption with the
+/// reader's vote and Watching (`caption`, `ink2`: no vote colour), over a hairline. No line limits at accessibility
+/// sizes. One VoiceOver element: "Rural Broadband Access Act. House bill 77. Passed. Passed the House, November 19. You
+/// voted Yea." It opens the bill with the vote panel (`NotificationsView`).
+struct UpdatesBillRow: View {
+    let item: RecentAction
+    /// The vote the row shows (`RecentActionsStore.shown`): this device's, else the server's.
+    var vote: VoteType?
+    /// Whether the row says Watching (`RecentActionsStore.shown`).
+    var isWatched = false
+    /// Decides the older-Congress tag, the ended stamp (REL-46) and whether the date needs its year. The past-Congress
+    /// rules' clock by default (`CongressCalendar.now()`), which the tests pin.
+    var now: Date = CongressCalendar.now()
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
+    /// The caption's word for a watched bill.
+    static let watchingWord = "Watching"
+
+    /// What happened when the action is on the companion the row does not show (UX-35; approved by the maintainers,
+    /// decisions.md, wave 6 answer 8): "S. 50: Failed in the Senate", read "Senate bill 50: Failed in the Senate".
+    static func otherMemberAction(number: String, text: String) -> (printed: String, spoken: String) {
+        ("\(number): \(text)", "\(SpokenForm.billNumber(number)): \(text)")
+    }
+
+    /// The caption: "You voted Yea", "You voted Nay" or "You abstained" (the ballot stamp's words), "Watching", or
+    /// "You voted Yea · Watching"; read "You voted Yea. Watching." Nil with neither.
+    static func caption(vote: VoteType?, isWatched: Bool) -> (printed: String, spoken: String)? {
+        var parts: [String] = []
+        if let vote { parts.append(VoteChoice(vote).confirmationMessage) }
+        if isWatched { parts.append(watchingWord) }
+        guard !parts.isEmpty else { return nil }
+        return (parts.joined(separator: " · "), SpokenSentences.join(parts))
+    }
+
+    /// The docket line: the number, an older bill's Congress and only an outcome's stamp (Passed, Failed, Became law,
+    /// Vetoed) or the ended stamp. New and Updated are not stamped: the row is news about the bill, not its state on
+    /// the Bills list.
+    var docketLine: DocketLine {
+        let ended = item.endedCongress(at: now)
+        let stamped = item.billStatus.flatMap { status in
+            status.isDecided || item.vetoed || ended != nil ? status : nil
+        }
+        return DocketLine(
+            number: item.officialNumber,
+            status: stamped,
+            vetoed: item.vetoed,
+            endedCongress: ended,
+            congressTag: item.olderCongressTag(at: now)
+        )
+    }
+
     private var date: UpdatesActionDate? {
-        UpdatesActionDate(alert: alert, now: now)
+        UpdatesActionDate(day: item.action.date, now: now)
     }
 
-    private var actionText: String? {
-        alert.summary.trimmedNonEmpty
+    /// What happened, naming the other member when the action is on it.
+    var actionText: (printed: String, spoken: String) {
+        guard item.isOnOtherMember else { return (item.action.text, item.action.text) }
+        return Self.otherMemberAction(number: item.action.officialNumber, text: item.action.text)
     }
 
-    private var topic: String? {
-        alert.subCategory?.trimmedNonEmpty ?? alert.category.trimmedNonEmpty
+    private var caption: (printed: String, spoken: String)? {
+        Self.caption(vote: vote, isWatched: isWatched)
     }
 
-    /// "Rural Broadband Access Act of 2026. House bill 77. Action on October 14. Reported by the Committee
-    /// on Energy and Commerce. Technology."
+    /// "Rural Broadband Access Act. House bill 77. Passed. Passed the House, November 19. You voted Yea."
     var accessibilityText: String {
-        SpokenSentences.join([
-            alert.title,
-            billNumber.map { SpokenForm.billNumber($0, congressTag: congressTag) },
-            date.map { "Action on \($0.spoken)" },
-            actionText,
-            topic
+        let action = actionText.spoken
+        return SpokenSentences.join([
+            item.title,
+            docketLine.accessibilityText,
+            date.map { "\(action), \($0.spoken)" } ?? action,
+            caption?.spoken
         ])
     }
 
@@ -84,17 +123,17 @@ struct UpdatesActionRow: View {
         let isAX = dynamicTypeSize.isAccessibilitySize
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
-                docketLine(isAX: isAX)
+                docketRow(isAX: isAX)
 
-                UpdatesRowTitle(text: alert.title, lineLimit: isAX ? nil : UpdatesLayout.titleLines)
+                UpdatesRowTitle(text: item.title, lineLimit: isAX ? nil : UpdatesLayout.titleLines)
                     .padding(.top, BillboardStyle.Space.s)
 
-                if let actionText {
-                    UpdatesRowText(text: actionText, lineLimit: isAX ? nil : UpdatesLayout.textLines)
+                if let action = actionText.printed.trimmedNonEmpty {
+                    UpdatesRowText(text: action, lineLimit: isAX ? nil : UpdatesLayout.textLines)
                         .padding(.top, 5)
                 }
-                if let topic {
-                    UpdatesRowTopic(text: topic)
+                if let caption {
+                    UpdatesRowCaption(text: caption.printed)
                         .padding(.top, 6)
                 }
             }
@@ -107,105 +146,25 @@ struct UpdatesActionRow: View {
         .accessibilityLabel(accessibilityText)
     }
 
+    /// The docket line with the date at its trailing edge; at accessibility sizes the date goes under it.
     @ViewBuilder
-    private func docketLine(isAX: Bool) -> some View {
+    private func docketRow(isAX: Bool) -> some View {
         let dateText = date.map {
             Text($0.printed)
                 .textRole(.docket)
                 .foregroundStyle(BillboardColors.dimText)
-                .fixedSize(horizontal: false, vertical: true)
         }
         if isAX {
             VStack(alignment: .leading, spacing: 6) {
-                if let billNumber {
-                    DocketLine(number: billNumber, status: nil, congressTag: congressTag)
-                }
-                dateText
+                docketLine
+                dateText?.fixedSize(horizontal: false, vertical: true)
             }
         } else {
             HStack(alignment: .firstTextBaseline, spacing: BillboardStyle.Space.s) {
-                if let billNumber {
-                    DocketLine(number: billNumber, status: nil, congressTag: congressTag)
-                } else {
-                    Spacer(minLength: 0)
-                }
-                dateText
-            }
-        }
-    }
-}
-
-extension UpdatesActionRow {
-    /// The row for `alert` with its bill's number, and an older bill's Congress, when the bill is loaded.
-    /// `now` defaults to the past-Congress rules' clock (`CongressCalendar.now()`), which the tests pin, so the tag and
-    /// the rest of the app agree on which Congress is current.
-    init(alert: BillAlert, bill: Bill?, now: Date = CongressCalendar.now()) {
-        self.init(alert: alert, billNumber: bill?.officialBillNumber, congressTag: bill?.olderCongressTag(at: now), now: now)
-    }
-}
-
-/// A Passed or Failed bills row (spec 4.53): the docket line with the PASSED, FAILED, VETOED or BECAME LAW
-/// stamp (no seal icon; the stamp replaces R2's "Became law" caption), the title (2 lines), the summary (3
-/// lines) and the topic, over a hairline. It opens the bill with the vote panel (project decision 1).
-struct UpdatesOutcomeRow: View {
-    let bill: Bill
-    /// Decides whether the bill's Congress has ended (REL-46).
-    var now: Date = CongressCalendar.now()
-
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
-    private var docketLine: DocketLine {
-        let ended = bill.endedCongress(at: now)
-        if let number = bill.officialBillNumber {
-            return DocketLine(
-                number: number,
-                status: bill.billStatus,
-                vetoed: bill.isVetoed,
-                endedCongress: ended,
-                congressTag: bill.olderCongressTag(at: now)
-            )
-        }
-        return DocketLine(numbers: [], chamber: nil, status: bill.billStatus, vetoed: bill.isVetoed, endedCongress: ended)
-    }
-
-    private var summary: String? {
-        bill.summary.trimmedNonEmpty ?? bill.billBreakdown?.what?.trimmedNonEmpty
-    }
-
-    private var topic: String? {
-        (bill.subCategory ?? bill.category).trimmedNonEmpty
-    }
-
-    /// "Grid Modernization Act. House bill 405. Passed. Passed the House by voice vote. Energy."
-    var accessibilityText: String {
-        SpokenSentences.join([bill.title, docketLine.accessibilityText, summary, topic])
-    }
-
-    var body: some View {
-        let isAX = dynamicTypeSize.isAccessibilitySize
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 0) {
                 docketLine
-
-                UpdatesRowTitle(text: bill.title, lineLimit: isAX ? nil : UpdatesLayout.titleLines)
-                    .padding(.top, BillboardStyle.Space.s)
-
-                if let summary {
-                    UpdatesRowText(text: summary, lineLimit: isAX ? nil : UpdatesLayout.textLines)
-                        .padding(.top, 5)
-                }
-                if let topic {
-                    UpdatesRowTopic(text: topic)
-                        .padding(.top, 6)
-                }
+                dateText?.fixedSize()
             }
-            .padding(.vertical, UpdatesLayout.rowVertical)
-            HairlineRule()
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilityText)
     }
 }
 
@@ -224,7 +183,7 @@ private struct UpdatesRowTitle: View {
     }
 }
 
-/// A row's action text or summary: `body`, `ink2`.
+/// A row's action text: `body`, `ink2`.
 private struct UpdatesRowText: View {
     let text: String
     let lineLimit: Int?
@@ -239,14 +198,14 @@ private struct UpdatesRowText: View {
     }
 }
 
-/// A row's topic: `caption`, `ink3`.
-private struct UpdatesRowTopic: View {
+/// A row's caption, the reader's vote and Watching: `caption`, `ink2`, never a vote colour.
+private struct UpdatesRowCaption: View {
     let text: String
 
     var body: some View {
         Text(text)
             .textRole(.caption)
-            .foregroundStyle(BillboardColors.dimText)
+            .foregroundStyle(BillboardColors.secondaryText)
             .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
     }

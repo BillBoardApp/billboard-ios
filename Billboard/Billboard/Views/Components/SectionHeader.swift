@@ -17,7 +17,7 @@ struct SectionHeader: View {
         /// A district code ("VA-11"), read in its spoken form.
         case district(String)
         /// An ink text button (spec 3.16), with Button Shapes support. `accessibilityLabel` says what it
-        /// acts on when the word alone does not ("Clear all passed bills"); the visible word stays an
+        /// acts on when the word alone does not ("Clear all recent actions"); the visible word stays an
         /// input label for Voice Control.
         case button(String, accessibilityLabel: String? = nil, accessibilityIdentifier: String? = nil, action: () -> Void)
     }

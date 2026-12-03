@@ -1,7 +1,8 @@
 import Foundation
 
-/// The rows the Updates list shows (`UpdatesDerivation.feedSnapshot`). The Updates tab badge counts these
-/// same rows, so it never counts one the list leaves out (feature review N5).
+/// What the Updates tab badge counts for now (`UpdatesDerivation.feedSnapshot`): the decided bills and the
+/// actions in Congress that Updates listed before UX-35. Updates now lists the server's Recent actions
+/// (`RecentActionsStore`); the badge moves to them next (D64), and no build ships in between.
 nonisolated struct UpdatesFeedSnapshot: Sendable {
     /// Passed bills and bills that became law (Finalized, REL-44).
     let passedBills: [Bill]
@@ -10,7 +11,7 @@ nonisolated struct UpdatesFeedSnapshot: Sendable {
 
     static let empty = UpdatesFeedSnapshot(passedBills: [], failedBills: [], activeAlerts: [])
 
-    /// Every row in Recent actions, Passed bills and Failed bills.
+    /// Every bill and alert counted.
     var rowCount: Int { passedBills.count + failedBills.count + activeAlerts.count }
 }
 
@@ -341,20 +342,18 @@ enum UpdatesDerivation {
 
     /// True for a companion bill (APPF-23) that is outside the history window and not watched. The
     /// store loads such a bill only as the partner of an in-window member, so Home can build the
-    /// group's card; without groups it would not be loaded, so the Updates feed and badge skip it
-    /// instead of listing a months-old Passed or Failed partner. Always false when `cutoff` is nil.
+    /// group's card; without groups it would not be loaded, so the Updates badge skips it instead of
+    /// counting a months-old Passed or Failed partner. Always false when `cutoff` is nil.
     nonisolated private static func isOutOfWindowPartner(_ bill: Bill, companions: CompanionGroupIndex, cutoff: Date?) -> Bool {
         guard let cutoff, !bill.userWatched, companions.group(for: bill) != nil else { return false }
         guard let storedAt = FlexibleISO8601.parse(bill.storedAt) else { return true }
         return storedAt < cutoff
     }
 
-    /// The Updates tab badge: the rows the Updates list shows (`feedSnapshot`, with the same filters: the
-    /// bill-type setting, the topics, life areas and members followed, votes, Clear and the history window),
-    /// plus `unreadDigestCount` for an unread Weekly Brief, which the list shows as its UNREAD front page
-    /// (feature review N5). It used to filter on its own: it ignored the bill-type setting for Passed and
-    /// Failed bills and counted alerts on bills outside the user's topics, so it could say 5 over a list
-    /// that showed less.
+    /// The Updates tab badge for now (`UpdatesFeedSnapshot`): the bills and alerts `feedSnapshot` gives (the
+    /// bill-type setting, the topics, life areas and members followed, votes, skips and read alerts, and the
+    /// history window), plus `unreadDigestCount` for an unread Weekly Brief, which Updates shows as its UNREAD
+    /// front page (feature review N5). It moves to Recent actions' unseen rows next (D64).
     nonisolated static func badgeCount(
         bills: [Bill],
         alerts: [BillAlert],
@@ -403,8 +402,7 @@ enum UpdatesDerivation {
             guard !isOutOfWindowPartner(bill, companions: companions, cutoff: partnerCutoff) else { continue }
             guard bill.matchesPriorityAwareFeedEligibility(userProfile) else { continue }
 
-            // A bill that became law (Finalized, REL-44) is listed with the passed bills, so their Clear
-            // all reaches it too.
+            // A bill that became law (Finalized, REL-44) is counted with the passed bills.
             switch bill.billStatus {
             case .passed, .finalized:
                 passedBills.append(bill)
