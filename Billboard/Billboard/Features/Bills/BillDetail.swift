@@ -1409,6 +1409,7 @@ private struct BillDetailContent: View {
                     billStatsError: billStatsError,
                     userStateCode: userStateCode,
                     userDistrictValue: userDistrictValue,
+                    congress: bill.congressNumber,
                     didVoteHere: didJustVote,
                     yourVote: retryChoice,
                     onTryAgain: resultsTryAgain,
