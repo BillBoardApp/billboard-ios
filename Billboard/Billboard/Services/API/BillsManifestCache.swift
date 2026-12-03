@@ -29,19 +29,19 @@ import os
 /// full load after the update (`BillsStore.loadFullManifestOnceForVetoedFlagIfNeeded`) is one. The launch
 /// notes first whether an earlier copy was there (`holdsEarlierCache`), so a fresh install never makes it.
 ///
-/// The same bump is APPF-33's. The REL-56 backfill dates the bills it adds by congress.gov's update time, often
-/// before a copy's window, so a full copy made before its clean-up (planned by 2026-12-27) misses the bills the
-/// clean-up adds, and no windowed fetch brings them. The bill facts (`BillsManifestItem.Facts`, server PR S1) are the
-/// same: rows get them from S1's rows-only replay, and a full copy made before it keeps the rows outside the window
-/// without them, since a windowed fetch brings only the rows inside it and Search and topic pages trust a full copy.
-/// The first App Store build that reads `data.v6` therefore ships only after both: the REL-56 clean-up, and S1's
-/// replay finished with its canary checked. Every 1.2 device then drops its copy and makes one full fetch, which
-/// brings every bill with its facts (from the snapshot, which always carries them; the windowed fetches that keep the
-/// copy current ask for them with `facts=1`, since the server adds them only to a request that asks, and ask inline for
-/// at most 8 weeks: `BillsService.ManifestWindow`), and the copy keeps them. Bump again (v7, with the v6 keys in the legacy lists,
-/// and decide whether `BillsStore.vetoedFlagFullLoadKeyBase` moves too) if a build reading v6 reaches the App Store
-/// before either. A copy written without the facts still decodes, with none; TestFlight devices that already hold a
-/// v6 full copy keep it so until a full fetch replaces it.
+/// The same bump is APPF-33's. The REL-56 backfill dated the bills it added by congress.gov's update time, often
+/// before a copy's window, so a full copy made before its clean-up misses the bills the clean-up added, and no
+/// windowed fetch brings them; that clean-up ran on 2026-11-23, when REL-56 closed. The bill facts
+/// (`BillsManifestItem.Facts`, server PR S1) are the same: rows get them from S1's rows-only replay, and a full copy
+/// made before it keeps the rows outside the window without them, since a windowed fetch brings only the rows inside
+/// it and Search and topic pages trust a full copy. The first App Store build that reads `data.v6` therefore ships
+/// only after S1's replay has finished and its canary was checked. Every 1.2 device then drops its copy and makes one
+/// full fetch, which brings every bill with its facts (from the snapshot, which always carries them; the windowed
+/// fetches that keep the copy current ask for them with `facts=1`, since the server adds them only to a request that
+/// asks, and ask inline for at most 8 weeks: `BillsService.ManifestWindow`), and the copy keeps them. Bump again (v7,
+/// with the v6 keys in the legacy lists, and decide whether `BillsStore.vetoedFlagFullLoadKeyBase` moves too) if a
+/// build reading v6 reaches the App Store before the replay. A copy written without the facts still decodes, with
+/// none; TestFlight devices that already hold a v6 full copy keep it so until a full fetch replaces it.
 ///
 /// Writes are serialized (`writeLock`) and the coverage is only reported for the file it was
 /// recorded with, so the coverage and the file always match.
