@@ -315,6 +315,42 @@ final class ManifestInlineWindowTests: XCTestCase {
         XCTAssertNil(store.loadErrorMessage)
         await waitForCacheWrite(scope: scope)
     }
+
+    /// A store that holds every bill, as the Bills tab reads it: the window shows a bill once the store's visible bills
+    /// hold one. Each load returns with its window's bills, also when the manifest did not change (the loads past 8
+    /// weeks reuse the manifest in memory), so the widening stops at 12 weeks, the first window with a bill, rather
+    /// than running on to a year while the debounced recalculation waits. The 8-week window is still asked inline.
+    @MainActor
+    func testWideningOverEveryBillInMemoryStopsAtTheFirstWindowWithABill() async throws {
+        let now = Date()
+        let generatedAt = now.addingTimeInterval(-60 * 60)
+        let transport = RecordingTransport()
+        transport.responses = [pointer(generatedAt: generatedAt), Data(), manifest([], now: now)]
+        snapshot(manifest([(2, 80), (3, 150)], now: now, generatedAt: generatedAt))
+        let (store, scope) = makeStore(SnapshotBackedBillsService(cache: cache, transport: transport))
+        await store.load(loadFullManifest: true, historyWindow: BillboardHistoryWindow(rawValue: 49))
+        await waitForCacheWrite(scope: scope)
+        XCTAssertTrue(store.hasFullManifestCoverage)
+        XCTAssertTrue(store.activeManifestBills.isEmpty)
+        var widened: [Int] = []
+
+        await store.widenHistoryWindow(
+            from: BillboardHistoryWindow(rawValue: 49),
+            widenFirst: false,
+            didWiden: { widened.append($0.rawValue) },
+            hasPendingBills: { _ in !store.activeManifestBills.isEmpty }
+        )
+
+        XCTAssertEqual(widened, [56, 63, 70, 77, 84])
+        XCTAssertEqual(store.activeManifestBills.compactMap(\.guid), ["BILLS-119hr2"])
+        // The full load (pointer, then delta), then the 8-week window inline; nothing past 8 weeks.
+        XCTAssertEqual(transport.requests.map { $0.queryParameters?["delivery"] }, ["snapshot", nil, nil])
+        XCTAssertEqual(transport.requests.last?.queryParameters?["facts"], "1")
+        XCTAssertEqual(StubURLProtocol.requests.count, 1)
+        assertFactsOnlyWithinEightWeeks(transport.requests, now: Date())
+        XCTAssertNil(store.loadErrorMessage)
+        await waitForCacheWrite(scope: scope)
+    }
 }
 
 /// The live `BillsService` over a test's own manifest cache, a recording transport and `StubURLProtocol`'s snapshot
