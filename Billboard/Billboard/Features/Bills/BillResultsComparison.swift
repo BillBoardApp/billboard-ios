@@ -23,8 +23,9 @@ struct BillResultsSection: View {
     let userDistrictValue: String
     /// The shown bill's Congress (`Bill.congressNumber`), which picks the map's district lines
     /// (`BillStatsHeatMapSection.congress`). For a companion group the shown bill is the primary's once it is
-    /// loaded, else the opened member; the members of a group share a Congress (APPF-23). Nil draws the base maps.
-    var congress: Int? = nil
+    /// loaded, else the opened member; the members of a group share a Congress (APPF-23). Nil draws the base maps. No
+    /// default, so a caller cannot leave it out.
+    let congress: Int?
     /// The user's vote, for the "You" marker (Yea or Nay) and "You abstained." (Abstain).
     var yourVote: VoteChoice? = nil
     /// The bars grow once when the first stats arrive after a vote on the page (spec 5.1).

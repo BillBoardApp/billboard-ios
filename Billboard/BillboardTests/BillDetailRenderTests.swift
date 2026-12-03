@@ -828,6 +828,7 @@ final class BillDetailRenderTests: XCTestCase {
             billStatsError: error,
             userStateCode: state,
             userDistrictValue: district,
+            congress: 119,
             yourVote: yourVote,
             onRetry: onRetry
         )
@@ -1112,6 +1113,7 @@ final class BillDetailRenderTests: XCTestCase {
             billStatsError: error,
             userStateCode: "VA",
             userDistrictValue: "11",
+            congress: 119,
             didVoteHere: didVoteHere,
             yourVote: didVoteHere ? .yea : nil,
             onTryAgain: {},
