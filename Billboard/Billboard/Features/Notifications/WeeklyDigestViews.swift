@@ -5,12 +5,14 @@ import SwiftUI
 /// The unread Weekly Brief on Updates: its front page (`WeeklyBriefFrontPage`), which opens the brief.
 struct WeeklyDigestPreviewCard: View {
     let digest: WeeklyDigest
+    /// The companion groups (`BillsStore.companionGroupIndex`), so the front page names a pair once.
+    var companions: CompanionGroupIndex = .empty
 
     var body: some View {
         NavigationLink {
             WeeklyDigestDetailView(digest: digest)
         } label: {
-            WeeklyBriefFrontPage(digest: digest)
+            WeeklyBriefFrontPage(digest: digest, companions: companions)
         }
         .buttonStyle(RowButtonStyle())
         // No system chevron in the Updates list: the slip and the row run to the gutter, and the read
@@ -22,14 +24,18 @@ struct WeeklyDigestPreviewCard: View {
 
 /// The unread Weekly Brief as a front page (spec 3.26), replacing R2's navy card with its KPI tiles: a
 /// slip with the docket line "WEEKLY BRIEF · OCT 11–17" (the week from the digest's `weekStart` and
-/// `weekEnd`) and the UNREAD stamp, the digest's summary as the headline in New York (`leadStrong`), the
-/// server's figures as one plain mono line ("2 NEED ATTENTION · 1 MEMBER ACTIVE · 3 WORTH A LOOK"), then
+/// `weekEnd`) and the UNREAD stamp, the digest's summary as the headline in New York (`leadStrong`), up to
+/// three of the brief's bill titles (UX-28 C, `WeeklyBriefPage.frontPageTitles`: Your bills first), then
 /// under a rule the dateline and the "Open Weekly Brief" capsule. No navy, no gradient, no teal, no
-/// tiles, no shadow. Nothing in it is a vote count (INT-11): the figures count the brief's own items.
+/// tiles, no shadow. Nothing in it is a vote count (INT-11). The titles replace app 1.2's figures line
+/// ("2 NEED ATTENTION · 1 MEMBER ACTIVE · 3 WORTH A LOOK"); a brief with no bill item has no titles.
 ///
-/// One VoiceOver element; the link around it opens the brief.
+/// One VoiceOver element; the link around it opens the brief. The titles are read in one sentence, "Includes
+/// {title 1}, {title 2}, and {title 3}.", and have no label of their own.
 struct WeeklyBriefFrontPage: View {
     let digest: WeeklyDigest
+    /// The companion groups, so a pair listed in Your bills and in a section is named once.
+    var companions: CompanionGroupIndex = .empty
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -38,15 +44,20 @@ struct WeeklyBriefFrontPage: View {
         "Weekly Brief\u{00A0}· \(WeeklyDigestDateFormatter.shortRangeString(start: digest.weekStart, end: digest.weekEnd))"
     }
 
-    /// "Weekly Brief, October 11 to 17. Unread. Two bills need your attention… 2 need attention, 1
-    /// member active, 3 worth a look. Published Saturday, October 17 at 1:12 PM ET."
+    /// Up to three bill titles, in page order: Your bills first, then the sections' bills.
+    var titles: [String] {
+        WeeklyBriefPage(digest: digest, companions: companions).frontPageTitles
+    }
+
+    /// "Weekly Brief, October 11 to 17. Unread. Two bills need your attention… Includes Rural Broadband
+    /// Access Act, Clean Water Act, and Grid Modernization Act. Published Saturday, October 17 at 1:12 PM ET."
     var accessibilityText: String {
         let week = WeeklyDigestDateFormatter.spokenRangeString(start: digest.weekStart, end: digest.weekEnd, includesYear: false)
         return SpokenSentences.join([
             "Weekly Brief, \(week)",
             StatusStamp.Kind.unread.spokenWord,
             digest.summary,
-            WeeklyBriefFigures.spokenText(digest.stats),
+            WeeklyBriefPage.spokenTitles(titles),
             digest.publishedLabel
         ])
     }
@@ -63,14 +74,21 @@ struct WeeklyBriefFrontPage: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, BillboardStyle.Space.m)
 
-            if let figures = WeeklyBriefFigures.text(digest.stats) {
-                // Plain text, never tappable; it wraps and never scales down.
-                Text(figures)
-                    .textRole(.docket)
-                    .foregroundStyle(BillboardColors.secondaryText)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 10)
+            let titles = titles
+            if !titles.isEmpty {
+                // Plain text, never tappable. Each title takes at most 2 lines at the default sizes and
+                // wraps in full at accessibility sizes; it never scales down.
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(titles.enumerated()), id: \.offset) { _, title in
+                        Text(title)
+                            .textRole(.body)
+                            .foregroundStyle(BillboardColors.secondaryText)
+                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.top, 10)
             }
 
             HairlineRule()
@@ -157,45 +175,6 @@ private struct WeeklyBriefDocketWords: View {
             .foregroundStyle(BillboardColors.secondaryText)
             .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
-    }
-}
-
-/// The figures line under the front page's headline: the server's stats (counts of the brief's own
-/// items, never votes), at most three as R2 showed. The three figures the app knows are set in its own
-/// words, singular or plural by their count, as frame 9 shows them: the server labels the members' figure
-/// "Reps active" and the local brief "Members active", and neither reads right ("1 reps active", "1 members
-/// active"; the glossary never says "reps"). A figure the app does not know keeps the server's label.
-enum WeeklyBriefFigures {
-    /// "2 need attention · 1 member active · 3 worth a look" (the `docket` role sets it in capitals), a
-    /// no-break space before each dot so a dot ends its line rather than starting the next. Nil without stats.
-    static func text(_ stats: [WeeklyDigestStat]) -> String? {
-        let parts = figures(stats)
-        return parts.isEmpty ? nil : parts.joined(separator: "\u{00A0}· ")
-    }
-
-    /// "2 need attention, 1 member active, 3 worth a look", for VoiceOver.
-    static func spokenText(_ stats: [WeeklyDigestStat]) -> String? {
-        let parts = figures(stats)
-        return parts.isEmpty ? nil : parts.joined(separator: ", ")
-    }
-
-    /// One figure: its count and words, "1 member active", "2 members active", "1 needs attention".
-    static func words(for stat: WeeklyDigestStat) -> String? {
-        let value = stat.value.trimmed
-        let isOne = Int(value) == 1
-        let label: String
-        switch stat.id.trimmed.lowercased() {
-        case "attention": label = isOne ? "needs attention" : "need attention"
-        case "representatives": label = isOne ? "member active" : "members active"
-        case "quicklook": label = "worth a look"
-        default: label = stat.label.trimmed
-        }
-        let words = [value, label].filter { !$0.isEmpty }
-        return words.isEmpty ? nil : words.joined(separator: " ")
-    }
-
-    private static func figures(_ stats: [WeeklyDigestStat]) -> [String] {
-        stats.prefix(3).compactMap { words(for: $0) }
     }
 }
 
@@ -382,6 +361,7 @@ struct WeeklyDigestDetailView: View {
 
     @EnvironmentObject private var weeklyDigestStore: WeeklyDigestStore
     @EnvironmentObject private var congressManifestStore: CongressMembersManifestStore
+    @EnvironmentObject private var billsStore: BillsStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -390,12 +370,14 @@ struct WeeklyDigestDetailView: View {
                 WeeklyBriefDocument(
                     digest: digest,
                     members: WeeklyBriefDocument.members(for: digest, in: congressManifestStore.items),
-                    scrollToSection: { kind in
+                    companions: billsStore.companionGroupIndex,
+                    heldVote: { [billsStore] guid in billsStore.heldVote(forBillGUID: guid) },
+                    scrollToSection: { section in
                         if reduceMotion {
-                            proxy.scrollTo(kind, anchor: .top)
+                            proxy.scrollTo(section, anchor: .top)
                         } else {
                             withAnimation(.easeInOut(duration: 0.25)) {
-                                proxy.scrollTo(kind, anchor: .top)
+                                proxy.scrollTo(section, anchor: .top)
                             }
                         }
                     }
@@ -417,28 +399,46 @@ struct WeeklyDigestDetailView: View {
 /// title ("October 11–17, 2026", `title`), the summary in `leadStrong`, the contents ("In this brief": one
 /// 44 pt row per section that has items, in page order, each going to its section and moving VoiceOver
 /// focus to its title), the dateline and the double rule. Then each section with a sentence-case title
-/// and its items, separated by hairlines. No icons, no section colours, no line limits.
+/// and its items, separated by hairlines: "Your bills this week" first (UX-41 concept 4), then the server's
+/// sections without the bills it lists (`WeeklyBriefPage`). Last, under a double rule, the end line every
+/// brief has: "That's this week's Weekly Brief. The next one comes out Sunday, November 29." No icons, no
+/// section colours, no line limits.
 ///
-/// Item text is the server's copy; nothing here adds a vote count or another
-/// user's vote (INT-11).
+/// Item text is the server's copy, except a Your bills item's reason line, which says the reader's own vote
+/// ("You voted Yea"); nothing here adds a vote count or another user's vote (INT-11).
 struct WeeklyBriefDocument: View {
     let digest: WeeklyDigest
     /// The members of the brief's member items, by bioguide id, for their party disc and affiliation.
     var members: [String: CongressMemberManifestItem] = [:]
+    /// The companion groups (`BillsStore.companionGroupIndex`): a section leaves out a Your bills bill by its group.
+    var companions: CompanionGroupIndex = .empty
+    /// The vote the reader holds on a bill guid (`BillsStore.heldVote(forBillGUID:)`), for Your bills' reason lines.
+    var heldVote: (String) -> VoteType? = { _ in nil }
     /// Scrolls the page to a section (the detail's `ScrollViewReader`).
-    var scrollToSection: (WeeklyDigestSection.Kind) -> Void = { _ in }
+    var scrollToSection: (WeeklyBriefPage.SectionID) -> Void = { _ in }
 
-    @AccessibilityFocusState private var focusedSection: WeeklyDigestSection.Kind?
+    @AccessibilityFocusState private var focusedSection: WeeklyBriefPage.SectionID?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// What the page shows: Your bills, then the server's sections, each bill once.
+    var page: WeeklyBriefPage {
+        WeeklyBriefPage(digest: digest, companions: companions, heldVote: heldVote)
+    }
+
     /// The sections that have items, in page order.
-    var sections: [WeeklyDigestSection] {
-        digest.sections.filter { !$0.items.isEmpty }
+    var sections: [WeeklyBriefPage.Section] {
+        page.sections
+    }
+
+    /// The end line at the foot of the brief.
+    var endLine: String {
+        WeeklyDigestDateFormatter.endLine(weekEnd: digest.weekEnd)
     }
 
     /// The members the brief's member items name, looked up by bioguide id (case-insensitive).
     static func members(for digest: WeeklyDigest, in manifest: [CongressMemberManifestItem]) -> [String: CongressMemberManifestItem] {
-        let wanted = Set(digest.sections.flatMap(\.items).compactMap { $0.primaryMemberBioguideID?.uppercased() })
+        let items = digest.sections.flatMap(\.items) + (digest.yourBills ?? [])
+        let wanted = Set(items.compactMap { $0.primaryMemberBioguideID?.uppercased() })
         guard !wanted.isEmpty else { return [:] }
         var found: [String: CongressMemberManifestItem] = [:]
         for member in manifest where wanted.contains(member.id.uppercased()) {
@@ -448,15 +448,18 @@ struct WeeklyBriefDocument: View {
     }
 
     var body: some View {
+        let sections = sections
         VStack(alignment: .leading, spacing: 0) {
-            frontMatter
+            frontMatter(sections: sections)
             DoubleRule()
                 .padding(.horizontal, BillboardStyle.Space.xl)
 
             ForEach(Array(sections.enumerated()), id: \.element.id) { index, section in
                 sectionView(section, isFirst: index == 0)
-                    .id(section.kind)
+                    .id(section.id)
             }
+
+            endMatter
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.bottom, BillboardStyle.Space.xxl)
@@ -464,7 +467,7 @@ struct WeeklyBriefDocument: View {
 
     // MARK: Front matter
 
-    private var frontMatter: some View {
+    private func frontMatter(sections: [WeeklyBriefPage.Section]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             WeeklyBriefDocketWords(text: "Weekly Brief")
 
@@ -485,7 +488,7 @@ struct WeeklyBriefDocument: View {
                 .padding(.top, BillboardStyle.Space.m)
 
             if !sections.isEmpty {
-                contents
+                contents(sections: sections)
                     .padding(.top, 14)
             }
 
@@ -503,8 +506,8 @@ struct WeeklyBriefDocument: View {
         .padding(.bottom, BillboardStyle.Space.l)
     }
 
-    /// "In this brief" and a row per section, a dotted rule above each row.
-    private var contents: some View {
+    /// "In this brief" and a row per section, a dotted rule above each row: "Your bills this week" first.
+    private func contents(sections: [WeeklyBriefPage.Section]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("In this brief")
                 .textRole(.label)
@@ -514,20 +517,40 @@ struct WeeklyBriefDocument: View {
                 .accessibilityAddTraits(.isHeader)
             ForEach(sections) { section in
                 DottedRule()
-                WeeklyBriefContentsRow(title: section.displayTitle, count: section.items.count) {
-                    jump(to: section.kind)
+                WeeklyBriefContentsRow(title: section.title, count: section.items.count) {
+                    jump(to: section.id)
                 }
             }
         }
     }
 
     /// Scrolls to the section, then puts VoiceOver focus on its title once the scroll has settled.
-    private func jump(to kind: WeeklyDigestSection.Kind) {
-        scrollToSection(kind)
+    private func jump(to section: WeeklyBriefPage.SectionID) {
+        scrollToSection(section)
         let delay: Double = reduceMotion ? 0.05 : 0.3
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-            focusedSection = kind
+            focusedSection = section
         }
+    }
+
+    // MARK: End matter
+
+    /// The end line every brief has, under a double rule that closes the edition (UX-41 concept 4): `caption`,
+    /// `ink2`, wrapping in full at every size. It is shown to everyone, whatever the brief holds; it is not a reward.
+    private var endMatter: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            DoubleRule()
+            Text(endLine)
+                .textRole(.caption)
+                .foregroundStyle(BillboardColors.secondaryText)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, BillboardStyle.Space.m)
+                .accessibilityIdentifier("weeklyBrief.endLine")
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, BillboardStyle.Space.xl)
+        .padding(.top, BillboardStyle.Space.s)
     }
 
     // MARK: Sections
@@ -535,12 +558,12 @@ struct WeeklyBriefDocument: View {
     /// A section as a document section (spec 3.5's RecordSection): a hairline on top (none for the first,
     /// under the double rule), 16 pt, the title in `heading`, then the items, each 12 pt below the one
     /// before, separated by hairlines; 20 pt gutter.
-    private func sectionView(_ section: WeeklyDigestSection, isFirst: Bool) -> some View {
+    private func sectionView(_ section: WeeklyBriefPage.Section, isFirst: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             if !isFirst {
                 HairlineRule()
             }
-            Text(section.displayTitle)
+            Text(section.title)
                 .textRole(.heading)
                 .foregroundStyle(BillboardColors.primaryText)
                 .multilineTextAlignment(.leading)
@@ -552,9 +575,9 @@ struct WeeklyBriefDocument: View {
                     // `accessibilityFocused`, so on the title itself the render tests would lose the title.
                     Color.clear
                         .accessibilityElement()
-                        .accessibilityLabel(section.displayTitle)
+                        .accessibilityLabel(section.title)
                         .accessibilityAddTraits(.isHeader)
-                        .accessibilityFocused($focusedSection, equals: section.kind)
+                        .accessibilityFocused($focusedSection, equals: section.id)
                 }
                 .padding(.top, BillboardStyle.Space.l)
 

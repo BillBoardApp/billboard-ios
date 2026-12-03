@@ -818,14 +818,40 @@ final class HomeRenderTests: XCTestCase {
                 WeeklyDigestStat(id: "representatives", label: "Members active", value: "1", accent: .representative),
                 WeeklyDigestStat(id: "quicklook", label: "Worth a look", value: "3", accent: .discovery)
             ],
-            sections: []
+            sections: [
+                WeeklyDigestSection(kind: .needsAttention, title: "Needs Your Attention", subtitle: nil, items: [
+                    briefBill("BILLS-119hr77ih", title: "Rural Broadband Access Act of 2026"),
+                    briefBill("BILLS-119s88is", title: "Emergency Communications Modernization Act")
+                ])
+            ],
+            yourBills: [briefBill("BILLS-119hr204ih", title: "Clean Water Infrastructure Act")]
+        )
+    }
+
+    private func briefBill(_ guid: String, title: String) -> WeeklyDigestItem {
+        WeeklyDigestItem(
+            id: "bill|\(guid)",
+            kind: .bill,
+            title: title,
+            eyebrow: "Updated Oct 14",
+            summary: "Reported by the committee.",
+            detail: nil,
+            reason: "You voted on this",
+            accent: .attention,
+            billState: .updated,
+            billGuid: guid,
+            primaryMemberBioguideID: nil
         )
     }
 
     /// The Weekly Brief's front page is a slip, ink on sheet in both appearances (it replaces R2's "white
     /// text on navy" card): the plain slip with its 1 pt rule and no shadow, the darkest (light) or lightest
-    /// (dark) text in ink, and no colour anywhere in it: no navy fill, no gradient, no teal, no gold.
+    /// (dark) text in ink, and no colour anywhere in it: no navy fill, no gradient, no teal, no gold. Its
+    /// titles line names the brief's bills, Your bills first, in place of app 1.2's figures (UX-28 C).
     func testWeeklyBriefFrontPageDrawsInkOnSheet() throws {
+        XCTAssertEqual(WeeklyBriefFrontPage(digest: digest).titles, [
+            "Clean Water Infrastructure Act", "Rural Broadband Access Act of 2026", "Emergency Communications Modernization Act"
+        ])
         for scheme in [ColorScheme.light, .dark] {
             let dark = scheme == .dark
             let image = try render(WeeklyBriefFrontPage(digest: digest).padding(20), variant: Variant(scheme: scheme, size: .large))

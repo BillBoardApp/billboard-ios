@@ -31,6 +31,10 @@ struct WeeklyDigest: Identifiable, Codable, Equatable {
     var isRead: Bool
     let stats: [WeeklyDigestStat]
     let sections: [WeeklyDigestSection]
+    /// Your bills this week (UX-41 concept 4): the server's `yourBills`, the bills the reader voted on that moved in
+    /// the week, newest action first. Nil when the server sent none, and in a brief saved before app 1.3, which still
+    /// decodes. Its bills can also be in `sections`; `WeeklyBriefPage` shows each once, under Your bills.
+    var yourBills: [WeeklyDigestItem]? = nil
 
     nonisolated var publishedLabel: String {
         WeeklyDigestDateFormatter.publishedDate(publishedAt)
@@ -96,7 +100,8 @@ struct WeeklyDigestItem: Identifiable, Codable, Equatable {
     let eyebrow: String?
     let summary: String
     let detail: String?
-    let reason: String?
+    /// The server's reason line. `WeeklyBriefPage` words a Your bills item's from the reader's own vote.
+    var reason: String?
     let accent: Accent
     let billState: BillState?
     /// True when the bill's veto stands (project decision 2026-11-19): its docket line is stamped VETOED, while
@@ -214,6 +219,29 @@ enum WeeklyDigestDateFormatter {
         return "Published \(formatter.string(from: date)) ET"
     }
 
+    /// The day the next Weekly Brief comes out, for the brief whose week ends on `weekEnd`: its release Sunday (the
+    /// first Sunday after the week's last day) plus 7 days, both New York days. Days are added on the New York
+    /// calendar, so a clock change between the two Sundays moves nothing.
+    nonisolated static func nextReleaseDay(afterWeekEnding weekEnd: Date) -> Date {
+        let calendar = WeeklyDigestSchedule.calendar
+        let lastDay = calendar.startOfDay(for: weekEnd)
+        let releaseDay = calendar.nextDate(after: lastDay, matching: DateComponents(weekday: 1), matchingPolicy: .nextTime)
+            ?? calendar.date(byAdding: .day, value: 1, to: lastDay)
+            ?? lastDay
+        return calendar.date(byAdding: .day, value: 7, to: releaseDay) ?? releaseDay
+    }
+
+    /// The line at the foot of every Weekly Brief (UX-41 concept 4), the date computed from the brief's week (never
+    /// written in): "That's this week's Weekly Brief. The next one comes out Sunday, November 29."
+    nonisolated static func endLine(weekEnd: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = WeeklyDigestSchedule.timeZone
+        formatter.dateFormat = "EEEE, MMMM d"
+        let next = formatter.string(from: nextReleaseDay(afterWeekEnding: weekEnd))
+        return "That's this week's Weekly Brief. The next one comes out \(next)."
+    }
+
     /// The week as the Weekly Brief front page's docket line gives it, without the year: "Oct 11–17",
     /// "Sep 27–Oct 3", "Dec 27–Jan 2".
     nonisolated static func shortRangeString(start: Date, end: Date) -> String {
@@ -285,15 +313,12 @@ enum WeeklyDigestDateFormatter {
 
 enum WeeklyDigestContractError: LocalizedError, Equatable {
     case invalidDate(field: String, value: String)
-    case invalidSectionKind(String)
     case invalidItemKind(String)
 
     var errorDescription: String? {
         switch self {
         case let .invalidDate(field, value):
             return "Invalid weekly digest date for \(field): \(value)"
-        case let .invalidSectionKind(value):
-            return "Invalid weekly digest section kind: \(value)"
         case let .invalidItemKind(value):
             return "Invalid weekly digest item kind: \(value)"
         }
@@ -322,7 +347,11 @@ extension WeeklyDigest {
             source: .remote,
             isRead: dto.isRead,
             stats: dto.stats.map(WeeklyDigestStat.init(dto:)),
-            sections: try dto.sections.map(WeeklyDigestSection.init(dto:))
+            // A section of a kind this app does not know is left out, and the rest of the brief still shows (UX-41
+            // concept 4, D87 (a)): app 1.2 failed the whole brief on one. Anything else that does not map, in a
+            // section this app knows or in Your bills, still fails the brief.
+            sections: try dto.sections.compactMap { try WeeklyDigestSection(dto: $0) },
+            yourBills: try dto.yourBills?.map(WeeklyDigestItem.init(dto:))
         )
     }
 }
@@ -339,10 +368,10 @@ extension WeeklyDigestStat {
 }
 
 extension WeeklyDigestSection {
-    nonisolated init(dto: UserAPIContractsV1.WeeklyDigestSection) throws {
-        guard let kind = Kind(rawValue: dto.kind) else {
-            throw WeeklyDigestContractError.invalidSectionKind(dto.kind)
-        }
+    /// Nil for a section of a kind this app does not know (a later server's), so the brief leaves it out; throws when
+    /// an item of a known section does not map.
+    nonisolated init?(dto: UserAPIContractsV1.WeeklyDigestSection) throws {
+        guard let kind = Kind(rawValue: dto.kind) else { return nil }
 
         self.init(
             kind: kind,
@@ -373,5 +402,118 @@ extension WeeklyDigestItem {
             billGuid: dto.billGuid,
             primaryMemberBioguideID: dto.primaryMemberBioguideId?.uppercased()
         )
+    }
+}
+
+// MARK: - The page app 1.3 sets out (UX-41 concept 4, UX-28 C)
+
+/// A Weekly Brief as app 1.3 sets it out: "Your bills this week" first, then the server's sections, each bill once.
+///
+/// The server keeps a Your bills bill in its section too, so apps 1.1 and 1.2 still show it (a project decision of
+/// 2026-11-25). Here it shows once, under Your bills: a section's bill item is left out when its companion group
+/// (`CompanionGroupIndex.groupKey(forGUID:)`, the manifest's companionGroups) is a Your bills item's, so a pair matches
+/// when the two lists name its two bills, not by billGuid alone. A section left with no item is not shown. Member items
+/// stay where they are. Your bills is not filtered by the bill-type setting or the ceremonial rule (a project decision
+/// of 2026-11-26): every item the server lists shows, and an empty list shows no section (never "Nothing happened").
+///
+/// A Your bills item's reason line is the reader's own vote, found by companion group ("You voted Yea", "You voted
+/// Nay", "You abstained"), else the server's ("You voted on this") when this device does not know the vote.
+struct WeeklyBriefPage: Equatable {
+    /// A section's place on the page: where a contents row goes and which title VoiceOver moves to.
+    enum SectionID: Hashable {
+        case yourBills
+        case section(WeeklyDigestSection.Kind)
+    }
+
+    struct Section: Identifiable, Equatable {
+        let id: SectionID
+        /// The title on the page and in the contents, in sentence case.
+        let title: String
+        let items: [WeeklyDigestItem]
+    }
+
+    static let yourBillsTitle = "Your bills this week"
+
+    /// The most bill titles the front page names.
+    static let frontPageTitleLimit = 3
+
+    /// The sections with items, in page order: Your bills, then the server's.
+    let sections: [Section]
+
+    /// Up to three bill titles for the front page (UX-28 C), in page order: Your bills first, then the sections' bill
+    /// items, member items skipped, a bill (a companion pair) named once. Empty when the brief has no bill item.
+    let frontPageTitles: [String]
+
+    /// - Parameters:
+    ///   - companions: The companion groups (`BillsStore.companionGroupIndex`); empty matches by plain guid alone.
+    ///   - heldVote: The vote the reader holds on a bill guid, Abstain included, or nil when this device does not
+    ///     know it (`BillsStore.heldVote(forBillGUID:)`).
+    init(digest: WeeklyDigest, companions: CompanionGroupIndex = .empty, heldVote: (String) -> VoteType? = { _ in nil }) {
+        var yourKeys = Set<String>()
+        var yourBills: [WeeklyDigestItem] = []
+        for item in digest.yourBills ?? [] {
+            if let key = Self.billKey(of: item, companions: companions) {
+                guard yourKeys.insert(key).inserted else { continue }
+            }
+            var worded = item
+            worded.reason = Self.reason(for: item, heldVote: heldVote)
+            yourBills.append(worded)
+        }
+
+        var sections: [Section] = []
+        if !yourBills.isEmpty {
+            sections.append(Section(id: .yourBills, title: Self.yourBillsTitle, items: yourBills))
+        }
+        for section in digest.sections {
+            let items = section.items.filter { item in
+                guard let key = Self.billKey(of: item, companions: companions) else { return true }
+                return !yourKeys.contains(key)
+            }
+            guard !items.isEmpty else { continue }
+            sections.append(Section(id: .section(section.kind), title: section.displayTitle, items: items))
+        }
+        self.sections = sections
+
+        var namedKeys = Set<String>()
+        var titles: [String] = []
+        for item in sections.flatMap(\.items) where item.kind == .bill && titles.count < Self.frontPageTitleLimit {
+            guard let title = item.title.trimmedNonEmpty else { continue }
+            if let key = Self.billKey(of: item, companions: companions) {
+                guard namedKeys.insert(key).inserted else { continue }
+            }
+            titles.append(title)
+        }
+        self.frontPageTitles = titles
+    }
+
+    /// What VoiceOver reads for the front page's titles: "Includes {title 1}.", "Includes {title 1} and {title 2}.",
+    /// "Includes {title 1}, {title 2}, and {title 3}." (the full stop added by `SpokenSentences`). Nil without titles.
+    static func spokenTitles(_ titles: [String]) -> String? {
+        switch titles.count {
+        case 0:
+            return nil
+        case 1:
+            return "Includes \(titles[0])"
+        case 2:
+            return "Includes \(titles[0]) and \(titles[1])"
+        default:
+            return "Includes \(titles.dropLast().joined(separator: ", ")), and \(titles[titles.count - 1])"
+        }
+    }
+
+    /// A Your bills item's reason line: the reader's vote in the ballot stamp's words, else the server's line.
+    static func reason(for item: WeeklyDigestItem, heldVote: (String) -> VoteType?) -> String? {
+        if let guid = item.billGuid?.trimmedNonEmpty, let vote = heldVote(guid) {
+            return VoteChoice(vote).confirmationMessage
+        }
+        return item.reason
+    }
+
+    /// The bill a bill item names, as one key per companion group: the group's primary guid, else the item's own plain
+    /// guid. Nil for a member item and an item without a guid.
+    static func billKey(of item: WeeklyDigestItem, companions: CompanionGroupIndex) -> String? {
+        guard item.kind == .bill, let guid = item.billGuid?.trimmedNonEmpty else { return nil }
+        let key = companions.groupKey(forGUID: guid)
+        return CompanionGroupIndex.plainGuid(key) ?? key
     }
 }
