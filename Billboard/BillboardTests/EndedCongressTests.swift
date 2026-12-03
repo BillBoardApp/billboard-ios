@@ -232,7 +232,13 @@ final class EndedCongressTests: XCTestCase {
         )
         XCTAssertEqual(DocketLine(number: "H.R. 12", status: .failed, endedCongress: 119).accessibilityText, "House bill 12. Failed.")
 
-        XCTAssertTrue(UpdatesOutcomeRow(bill: bill("hr", .failed), now: Self.noon).accessibilityText.contains("House bill 12, 119th Congress. Failed."))
+        // An Updates row (UX-35): an outcome stands, and a New or Updated bill is stamped, as the server's row carries
+        // no actions.
+        let failedRow = RecentActionsStoreTests.row("r1", guid: "BILLS-119hr12", number: "H.R. 12", status: .failed)
+        XCTAssertTrue(UpdatesBillRow(item: failedRow, now: Self.noon).accessibilityText.contains("House bill 12, 119th Congress. Failed."))
+        let updatedRow = RecentActionsStoreTests.row("r2", guid: "BILLS-119hr12", number: "H.R. 12", status: .updated)
+        XCTAssertTrue(UpdatesBillRow(item: updatedRow, now: Self.noon).accessibilityText.contains("House bill 12, 119th Congress. Ended with the 119th Congress."))
+        XCTAssertTrue(UpdatesBillRow(item: updatedRow, now: Self.beforeNoon).accessibilityText.hasPrefix("Rural Broadband Access Act. House bill 12. Passed the House"))
         let page = BillFrontMatter.Content(bill: ended, now: Self.noon)
         XCTAssertEqual(page.endedCongress, 119)
         XCTAssertEqual(page.endedNote, Self.billNote)

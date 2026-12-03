@@ -4,10 +4,10 @@ import UIKit
 import XCTest
 @testable import Billboard
 
-/// Skip on Bills and Clear on Updates (spec D 2.1.1-2.1.3): a skip or Clear never writes a vote or a
-/// preference, and never ends a watch, a Passed or Failed bill's included (UX-47); Undo puts back exactly
-/// what it changed (dismissals, read flags, removed alerts); the window closes on the timer, a newer
-/// action, or the app going to the background.
+/// Skip on Bills (spec D 2.1.1-2.1.2): a skip never writes a vote or a preference, and never ends a watch, a
+/// Passed or Failed bill's included (UX-47); Undo puts back exactly what it changed (dismissals, read flags,
+/// removed alerts); the window closes on the timer, a newer action, or the app going to the background. Clear on
+/// Updates is the Recent actions list's own (UX-35): `RecentActionsStoreTests`.
 @MainActor
 final class SkipUndoTests: XCTestCase {
     private static let house = "BILLS-119hr900"
@@ -220,7 +220,7 @@ final class SkipUndoTests: XCTestCase {
         XCTAssertTrue(harness.store.isWatched(billID: passed.id), "so does a passed bill's, once the skip commits (UX-47)")
     }
 
-    func testClearOnUpdatesWritesNoVoteAndNoPreferenceAndKeepsEveryWatch() async {
+    func testSkippingDecidedCardsWritesNoVoteAndNoPreferenceAndKeepsEveryWatch() async {
         let passed = bill("BILLS-119hr3", status: .passed, watched: true)
         let failed = bill("BILLS-119s9", status: .failed, watched: true)
         let harness = await makeHarness(
@@ -228,8 +228,8 @@ final class SkipUndoTests: XCTestCase {
             groups: [Self.group]
         )
 
-        harness.skipWithUndo([.closedBill(passed.id)], message: .cleared(numbers: ["H.R. 3"]))
-        harness.skipWithUndo([.closedBill(failed.id), .closedBill(UUID.deterministic(from: Self.senate))], message: .clearedBills(count: 2))
+        harness.skipWithUndo([.closedBill(passed.id)], message: .skipped(numbers: ["H.R. 3"]))
+        harness.skipWithUndo([.closedBill(failed.id), .closedBill(UUID.deterministic(from: Self.senate))], message: .skipped(numbers: ["S. 9", "S. 456"]))
         harness.center.commitPending()
         await harness.drain()
 
@@ -237,8 +237,8 @@ final class SkipUndoTests: XCTestCase {
         XCTAssertEqual(harness.preferences.putCalls.count, 0)
         XCTAssertEqual(harness.preferences.deleteCalls.count, 0)
         XCTAssertEqual(harness.voteStore.vote(for: Self.house), .unknown, "no Abstain on the group's vote target")
-        XCTAssertTrue(harness.store.isWatched(billID: passed.id), "Clear keeps the watch (UX-47)")
-        XCTAssertTrue(harness.store.isWatched(billID: failed.id), "Clear all keeps it too")
+        XCTAssertTrue(harness.store.isWatched(billID: passed.id), "a skip keeps the watch (UX-47)")
+        XCTAssertTrue(harness.store.isWatched(billID: failed.id), "a batch keeps it too")
         XCTAssertTrue(harness.store.bill(forGUID: Self.house)?.userWatched == true, "both members of a group stay watched")
         XCTAssertTrue(harness.store.bill(forGUID: Self.senate)?.userWatched == true)
     }
@@ -288,33 +288,6 @@ final class SkipUndoTests: XCTestCase {
         }
         XCTAssertTrue(harness.readState.readBillAlertIDs.contains(older.id), "an alert read before stays read")
         XCTAssertNil(harness.center.toast)
-    }
-
-    func testClearOnTheActionsSectionUndoesEveryAlertInOrder() async {
-        let a = alert("A", minutesAgo: 3)
-        let b = alert("B", minutesAgo: 2)
-        let c = alert("C", minutesAgo: 1)
-        let harness = await makeHarness(bills: [], alerts: [a, b, c])
-        harness.readState.markBillAlertRead(b.id)
-        let before = harness.alerts.alerts
-        let readBefore = harness.readState.readBillAlertIDs
-
-        // As the Updates screen does: mark the shown actions read and empty the store, as one action.
-        let receipt = harness.store.clearAllAlerts(markingRead: [c.id, a.id], readState: harness.readState, alertsStore: harness.alerts)
-        harness.store.registerUndo(
-            for: receipt,
-            message: .clearedActions(count: 2),
-            readState: harness.readState,
-            alertsStore: harness.alerts,
-            undoCenter: harness.center
-        )
-        XCTAssertEqual(harness.alerts.alerts, [])
-        XCTAssertEqual(harness.center.toast?.message, "Cleared 2 actions")
-
-        harness.center.undo()
-
-        XCTAssertEqual(harness.alerts.alerts, before)
-        XCTAssertEqual(harness.readState.readBillAlertIDs, readBefore)
     }
 
     func testARestoredAlertThatArrivedAgainIsNotDuplicated() async {
@@ -393,15 +366,15 @@ final class SkipUndoTests: XCTestCase {
         XCTAssertTrue(harness.store.isWatched(billID: passed.id), "the watch stays (UX-47)")
     }
 
-    func testClearAllIsOneUndoableAction() async {
+    func testABatchIsOneUndoableAction() async {
         let first = bill("BILLS-119hr3", status: .passed, watched: true)
         let second = bill("BILLS-119hr4", status: .passed, watched: true)
         let harness = await makeHarness(bills: [first, second])
 
-        let receipt = harness.skipWithUndo([.closedBill(first.id), .closedBill(second.id)], message: .clearedBills(count: 2))
+        let receipt = harness.skipWithUndo([.closedBill(first.id), .closedBill(second.id)], message: .skipped(numbers: ["H.R. 3", "H.R. 4"]))
 
         XCTAssertEqual(receipt.dismissedBillIDs, [first.id, second.id])
-        XCTAssertEqual(harness.center.toast?.message, "Cleared 2 bills")
+        XCTAssertEqual(harness.center.toast?.message, "Skipped H.R. 3 · H.R. 4")
         XCTAssertEqual(harness.scheduler.entries.count, 1, "one undo record for the batch")
 
         harness.center.undo()
@@ -467,15 +440,12 @@ final class SkipUndoTests: XCTestCase {
         XCTAssertEqual(card.skipUndoMessage.accessibilityText, "Skipped H.R. 900 and S. 456. Undo available.")
 
         XCTAssertEqual(SkipUndoMessage.skipped(numbers: []).text, "Skipped a bill")
-        XCTAssertEqual(SkipUndoMessage.cleared(numbers: ["S. 456"]).text, "Cleared S. 456")
-        XCTAssertEqual(SkipUndoMessage.clearedBills(count: 3).text, "Cleared 3 bills")
-        XCTAssertEqual(SkipUndoMessage.clearedBills(count: 1).text, "Cleared 1 bill")
+        // Updates' Recent actions (UX-35): a row's Clear, and Clear all.
+        XCTAssertEqual(SkipUndoMessage.cleared(numbers: ["H.R. 77"]).text, "Cleared H.R. 77")
+        XCTAssertEqual(SkipUndoMessage.cleared(numbers: ["H.R. 77"]).accessibilityText, "Cleared H.R. 77. Undo available.")
         XCTAssertEqual(SkipUndoMessage.clearedActions(count: 1).text, "Cleared 1 action")
+        XCTAssertEqual(SkipUndoMessage.clearedActions(count: 4).text, "Cleared 4 actions")
         XCTAssertEqual(SkipUndoMessage.clearedActions(count: 4).accessibilityText, "Cleared 4 actions. Undo available.")
-        XCTAssertEqual(
-            SkipUndoMessage.billNumbers(for: bill(Self.senate), companions: CompanionGroupIndex(groups: [Self.group])),
-            ["H.R. 900", "S. 456"]
-        )
         XCTAssertEqual(BillBoardQueueList.swipeActionName, "Skip")
     }
 

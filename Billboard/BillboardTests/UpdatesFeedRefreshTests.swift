@@ -2,63 +2,11 @@ import Combine
 import XCTest
 @testable import Billboard
 
-/// When the Updates screen rebuilds its feed after `BillsStore.bills` changes. `$bills` sends before
-/// the write (willSet), so a handler that reads the store from it sees the old bills. A manifest
-/// refresh whose reconcile finds no vote to apply no longer writes `bills` a second time, so the
-/// handler's one run read the bills from before the refresh and Updates kept the old feed.
-/// `NotificationsView.billsDidChange(in:)` is the publisher the screen subscribes to.
+/// When the Updates screen reads a store after it changes. A store's `@Published` publisher sends before the write
+/// (willSet), so a handler that reads the store from it sees the old value; `NotificationsView.didChange(_:)` delivers
+/// on the next main-queue turn, once the write is done (APPF-31). Updates marks the rows seen this way when a new
+/// Recent actions list arrives while it shows (UX-35, D64), so the rows marked are the new list's.
 final class UpdatesFeedRefreshTests: XCTestCase {
-    private static let guid = "BILLS-119hr101ih"
-
-    private func manifestItem(status: String, updatedAt: Date) -> BillsManifestItem {
-        BillsManifestItem(
-            guid: Self.guid,
-            congress: "119",
-            billType: "hr",
-            billID: "101",
-            updatedAt: ISO8601DateFormatter().string(from: updatedAt),
-            subCategories: [],
-            lifeAreas: [],
-            sponsors: [],
-            cosponsors: [],
-            isPriority: true, // so the placeholder profile's topics do not decide the feed
-            priorityRank: 1,
-            title: "A bill",
-            billStatus: status
-        )
-    }
-
-    private struct Fixture {
-        let store: BillsStore
-        let voteStore: BillVoteStore
-        let voteCache: BillVoteCache
-        let service: FakeBillsService
-        let scope: String
-    }
-
-    /// A store connected to an empty vote store that has loaded a manifest holding the bill as new.
-    /// The service answers its next `getBillsManifest` call with the bill as passed.
-    @MainActor
-    private func makeLoadedStore() async -> Fixture {
-        let scope = "updates-feed-refresh-tests-\(UUID().uuidString)"
-        addTeardownBlock { BillsStore.clearCachedBills(scope: scope) }
-        let service = FakeBillsService()
-        service.manifestResults = [
-            .success([manifestItem(status: "New", updatedAt: Date().addingTimeInterval(-2 * 60 * 60))]),
-            .success([manifestItem(status: "Passed", updatedAt: Date().addingTimeInterval(-60 * 60))])
-        ]
-        let voteCache = BillVoteCache(config: BillVoteCache.Config(persistenceKey: nil))
-        let voteStore = BillVoteStore(cache: voteCache, service: FakeBillVotesService())
-        let store = BillsStore(cacheScope: scope, service: service, preferencesService: FakePreferencesService())
-        store.connect(voteStore: voteStore)
-        // The bills store holds the vote store weakly; keep it for the whole test.
-        addTeardownBlock { withExtendedLifetime(voteStore) {} }
-
-        await store.load(historyWindow: .oneWeek)
-        await settleBillsCache(scope: scope)
-        return Fixture(store: store, voteStore: voteStore, voteCache: voteCache, service: service, scope: scope)
-    }
-
     /// Runs what was already queued on the main queue, which is where the publisher delivers.
     @MainActor
     private func drainMainQueue() async {
@@ -68,97 +16,61 @@ final class UpdatesFeedRefreshTests: XCTestCase {
     }
 
     @MainActor
-    private func feed(of store: BillsStore, voteStore: BillVoteStore) -> UpdatesFeedSnapshot {
-        NotificationsView.updatesFeed(
-            billsStore: store,
-            alerts: [],
-            readState: AppReadState(scope: .user("updates-feed-refresh-tests"), store: InMemoryReadStateStore()),
-            userProfile: .placeholder(),
-            voteStore: voteStore,
-            historyWindow: .oneWeek
-        )
+    private func makeStore(_ rows: [RecentAction]) throws -> (RecentActionsStore, FakeRecentActionsService) {
+        let suite = "updates-feed-refresh-tests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
+        let service = FakeRecentActionsService(rows: rows)
+        return (RecentActionsStore(scope: suite, defaults: defaults, service: service), service)
     }
 
     @MainActor
-    func testFeedAfterARefreshWithNoVotesToReconcileListsTheBillThatPassed() async {
-        let fixture = await makeLoadedStore()
-        let (store, voteStore) = (fixture.store, fixture.voteStore)
-        XCTAssertEqual(feed(of: store, voteStore: voteStore).passedBills.map(\.guid), [], "new before the refresh")
+    func testDidChangeDeliversANewRecentActionsListOnceItIsStored() async throws {
+        let first = RecentActionsStoreTests.row("BILLS-119hr77#2026-11-19#aaaa")
+        let newer = RecentActionsStoreTests.row("BILLS-119hr77#2026-11-21#bbbb", actionText: "Received in the Senate")
+        let (store, service) = try makeStore([first])
+        await store.refresh()
 
-        // The Updates screen is up: it rebuilds its feed from the store each time the publisher fires.
-        var feeds: [UpdatesFeedSnapshot] = []
-        let subscription = NotificationsView.billsDidChange(in: store).sink { _ in
-            feeds.append(self.feed(of: store, voteStore: voteStore))
-        }
+        var direct: [[String]] = []
+        var deferred: [[String]] = []
+        let directSubscription = store.$rows.sink { _ in direct.append(store.rows.map(\.id)) }
+        let deferredSubscription = NotificationsView.didChange(store.$rows).sink { _ in deferred.append(store.rows.map(\.id)) }
         await drainMainQueue()
-        feeds.removeAll() // the subscription's first value, delivered for the current bills
+        direct.removeAll()
+        deferred.removeAll()
 
-        await store.load(forceRefresh: true, historyWindow: .oneWeek)
+        service.result = .success([newer])
+        await store.refresh()
         await drainMainQueue()
-        await settleBillsCache(scope: fixture.scope)
 
-        XCTAssertEqual(fixture.service.manifestRequests.count, 2)
-        XCTAssertEqual(store.bills.first?.billStatus, .passed)
-        XCTAssertFalse(feeds.isEmpty, "the refresh wrote the bills")
-        XCTAssertEqual(feeds.last?.passedBills.map(\.guid), [Self.guid], "the feed the screen ends on lists it")
-        subscription.cancel()
+        XCTAssertEqual(direct.last, [first.id], "a handler on $rows itself reads the list being replaced")
+        XCTAssertEqual(deferred.last, [newer.id], "didChange delivers once the new list is stored")
+        directSubscription.cancel()
+        deferredSubscription.cancel()
     }
 
+    /// As Updates does while it shows: each new list is marked seen, so the badge does not count rows on screen.
     @MainActor
-    func testFeedAfterARefreshThatReconcilesAVoteSeesTheReconciledBills() async {
-        let fixture = await makeLoadedStore()
-        let store = fixture.store
-        // The vote store learned a vote that the bill does not carry yet; the refresh's reconcile applies it.
-        fixture.voteCache.setVoted(billId: Self.guid, vote: .yea, votedAt: Date())
-
-        var observed: [Bool?] = []
-        let subscription = NotificationsView.billsDidChange(in: store).sink { _ in
-            observed.append(store.bill(forGUID: Self.guid)?.userVoted)
-        }
+    func testAListThatArrivesWhileUpdatesShowsIsSeen() async throws {
+        let (store, service) = try makeStore([RecentActionsStoreTests.row("BILLS-119hr77#2026-11-19#aaaa")])
+        let subscription = NotificationsView.didChange(store.$rows).sink { _ in store.markAllSeen() }
+        await store.refresh()
         await drainMainQueue()
-        observed.removeAll()
+        XCTAssertEqual(store.unseenRowCount, 0)
 
-        await store.load(forceRefresh: true, historyWindow: .oneWeek)
+        service.result = .success([
+            RecentActionsStoreTests.row("BILLS-119hr77#2026-11-21#bbbb", actionText: "Received in the Senate"),
+            RecentActionsStoreTests.row("BILLS-119s5#2026-11-20#cccc", guid: "BILLS-119s5", number: "S. 5")
+        ])
+        await store.refresh()
         await drainMainQueue()
-        await settleBillsCache(scope: fixture.scope)
-
-        XCTAssertEqual(store.bill(forGUID: Self.guid)?.userVoted, true, "the reconcile marked the bill voted")
-        XCTAssertFalse(observed.isEmpty)
-        XCTAssertEqual(observed.last, true, "the last run reads the bills after the reconcile, not the merged ones")
+        XCTAssertEqual(store.unseenRowCount, 0, "the new rows are on screen, so they are seen")
+        XCTAssertEqual(store.seenRowIDs.count, 3)
         subscription.cancel()
     }
 
-    @MainActor
-    func testBillsDidChangeDeliversAfterTheWriteAndTheLookupsHaveFollowed() async {
-        let scope = "updates-feed-refresh-tests-\(UUID().uuidString)"
-        addTeardownBlock { BillsStore.clearCachedBills(scope: scope) }
-        let original = companionTestBill(Self.guid)
-        let store = BillsStore(
-            bills: [original],
-            cacheScope: scope,
-            service: FakeBillsService(),
-            preferencesService: FakePreferencesService()
-        )
-        var seen: [BillStatus?] = []
-        let subscription = NotificationsView.billsDidChange(in: store).sink { _ in
-            seen.append(store.bill(for: original.id)?.billStatus)
-        }
-        await drainMainQueue()
-        XCTAssertEqual(seen, [.new], "the current bills are delivered when the screen subscribes")
-        seen.removeAll()
-
-        var passed = original
-        passed.billStatus = .passed
-        store.bills = [passed]
-        XCTAssertEqual(seen, [], "not inside the write, where the lookups still hold the old bill")
-        await drainMainQueue()
-
-        XCTAssertEqual(seen, [.passed], "one delivery, once the write and its lookups are done")
-        subscription.cancel()
-    }
-
-    /// APPF-31: Updates rebuilds its feed when the profile changes, reading `userStore.profile`. Straight from
-    /// `$profile` that read gets the profile being replaced; through `didChange` it gets the new one.
+    /// APPF-31: a handler reading `userStore.profile` straight from `$profile` gets the profile being replaced;
+    /// through `didChange` it gets the new one.
     @MainActor
     func testDidChangeDeliversTheProfileOnceItIsStored() async {
         let userStore = UserStore(preferencesService: StaticPreferencesService(items: []), congressService: FakeCongressService())

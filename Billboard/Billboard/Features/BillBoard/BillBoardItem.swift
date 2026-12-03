@@ -89,27 +89,14 @@ nonisolated struct SkipUndoMessage: Equatable, Sendable {
         named("Skipped", numbers: numbers)
     }
 
-    /// A Clear on one Updates row: "Cleared S. 456".
+    /// A Clear on one Recent actions row: "Cleared H.R. 77".
     static func cleared(numbers: [String]) -> SkipUndoMessage {
         named("Cleared", numbers: numbers)
     }
 
-    /// Clear all on Passed or Failed bills: "Cleared 3 bills".
-    static func clearedBills(count: Int) -> SkipUndoMessage {
-        SkipUndoMessage(text: "Cleared \(count) \(count == 1 ? "bill" : "bills")")
-    }
-
-    /// A Clear on actions in Congress: "Cleared 1 action", "Cleared 4 actions".
+    /// Clear all on Recent actions: "Cleared 1 action", "Cleared 4 actions".
     static func clearedActions(count: Int) -> SkipUndoMessage {
         SkipUndoMessage(text: "Cleared \(count) \(count == 1 ? "action" : "actions")")
-    }
-
-    /// The official numbers of `bill`, or of every member of its companion group in `companions`.
-    static func billNumbers(for bill: Bill, companions: CompanionGroupIndex) -> [String] {
-        if let group = companions.group(for: bill) {
-            return group.memberGuids.map(CompanionGroupIndex.billNumber(forGUID:))
-        }
-        return bill.officialBillNumber.map { [$0] } ?? []
     }
 
     private static func named(_ verb: String, numbers: [String]) -> SkipUndoMessage {

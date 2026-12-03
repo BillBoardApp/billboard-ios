@@ -816,14 +816,18 @@ final class FoundationComponentRenderTests: XCTestCase {
         XCTAssertEqual(host.traits(of: "Clear all")?.contains(.button), true, "the button is its own element")
     }
 
-    /// Updates' Clear buttons are the header's trailing button (spec 3.5), not a button beside an R2
-    /// header: the rule spans the whole width, the button sits on the title's line, and it says what it
-    /// clears, keeping the word as a Voice Control input label and its identifier.
+    /// Updates' Clear all is the Recent actions header's trailing button (spec 3.5, UX-35), not a button beside an
+    /// R2 header: the rule spans the whole width, the button sits on the title's line, and it says what it clears,
+    /// keeping the word as a Voice Control input label and its identifier.
     func testAClearButtonInAHeaderKeepsTheRuleFullWidthAndSaysWhatItClears() throws {
         func header() -> SectionHeader {
             SectionHeader(
-                "Passed bills",
-                trailing: .button("Clear all", accessibilityLabel: "Clear all passed bills", accessibilityIdentifier: "updates.passed.clearAll") {}
+                NotificationsView.recentActionsTitle,
+                trailing: .button(
+                    NotificationsView.clearAllTitle,
+                    accessibilityLabel: NotificationsView.clearAllAccessibilityLabel,
+                    accessibilityIdentifier: "updates.recentActions.clearAll"
+                ) {}
             )
         }
         for look in [Look.light, Look.dark] {
@@ -832,14 +836,16 @@ final class FoundationComponentRenderTests: XCTestCase {
             for x in [1, 170, 341] {
                 assertColor(try pixel(of: image, x: x, y: 1), ink, "the rule at x \(x) \(look.name)")
             }
-            let titleOnly = try draw(SectionHeader("Passed bills").background(BillboardColors.background), look, width: 343)
+            let titleOnly = try draw(SectionHeader("Recent actions").background(BillboardColors.background), look, width: 343)
             XCTAssertLessThanOrEqual(image.height, titleOnly.height + 14, "the button shares the title's line \(look.name)")
         }
 
         let host = AccessibilityTreeText.Host(header())
         defer { host.close() }
-        XCTAssertEqual(host.traits(of: "Clear all passed bills")?.contains(.button), true, host.text())
-        XCTAssertEqual(host.traits(of: "Passed bills")?.contains(.header), true, host.text())
+        XCTAssertEqual(NotificationsView.clearAllAccessibilityLabel, "Clear all recent actions")
+        XCTAssertEqual(host.traits(of: "Clear all recent actions")?.contains(.button), true, host.text())
+        XCTAssertEqual(host.identifier(of: "Clear all recent actions"), "updates.recentActions.clearAll")
+        XCTAssertEqual(host.traits(of: "Recent actions")?.contains(.header), true, host.text())
         XCTAssertFalse(host.strings().contains("Clear all"), "read with what it clears: \(host.text())")
     }
 

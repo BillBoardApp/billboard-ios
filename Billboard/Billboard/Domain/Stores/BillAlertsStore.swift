@@ -60,16 +60,6 @@ final class BillAlertsStore: ObservableObject {
         return removed
     }
 
-    /// Removes every alert. Returns them with their positions, for `restore(_:)`.
-    @discardableResult
-    func clearAll() -> [RemovedBillAlert] {
-        guard !alerts.isEmpty else { return [] }
-        let removed = alerts.enumerated().map { RemovedBillAlert(alert: $0.element, index: $0.offset) }
-        alerts.removeAll()
-        cacheAlerts(alerts)
-        return removed
-    }
-
     /// Puts removed alerts back where they were (Undo, spec D 2.1.2): in order of their old positions,
     /// so a list nothing else changed comes back exactly as it was. An alert that is already back (the
     /// same push arrived again) is left as it is.

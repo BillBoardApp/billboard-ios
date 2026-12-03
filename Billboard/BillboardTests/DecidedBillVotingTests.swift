@@ -67,8 +67,8 @@ final class DecidedBillVotingTests: XCTestCase {
         return [
             // Search results and its Watching, Voted and Passed lists (BillCollectionQuickScreen).
             ("Search and its Passed list", BillsSearchView.billPage(bill.id)),
-            // Updates' Recent actions, Passed bills and Failed bills rows.
-            ("Updates rows", NotificationsView.billPage(bill.id)),
+            // Updates' Recent actions rows open the companion group's page (UX-35).
+            ("Updates rows", NotificationsView.billPage(store.deepLinkTarget(forGUID: guid))),
             ("a topic's list", CongressCategoryDetailView.billPage(bill.id)),
             ("a life area's list", CongressLifeAreaDetailView.billPage(bill.id)),
             // WeeklyDigestBillDestinationView.
@@ -331,14 +331,15 @@ final class DecidedBillVotingTests: XCTestCase {
 
     // MARK: - Updates and the Bills list
 
-    /// Updates' Recent actions lists Congress actions on bills the user has not voted on, and each row opens
-    /// the bill with the vote bar, so its hint does not say that no vote is needed.
+    /// Updates' Recent actions lists what Congress did on bills the user voted on or watches (UX-35), and each row
+    /// opens the bill with the vote bar, so its hint does not say that no vote is needed.
     func testTheRecentActionsHintDoesNotSayNoVoteIsNeeded() {
-        XCTAssertEqual(NotificationsView.recentActionsHint, "Things Congress did on bills you watch.")
+        XCTAssertEqual(NotificationsView.recentActionsHint, "What Congress did on bills you voted on or watch.")
         for gone in ["No new vote needed", "No vote needed", "vote needed"] {
             XCTAssertFalse(NotificationsView.recentActionsHint.contains(gone), gone)
         }
-        XCTAssertEqual(NotificationsView.billPage(UUID()).mode, .full, "its rows open with the vote bar")
+        let target = BillLinkTarget(billID: UUID(), guid: "BILLS-119hr77")
+        XCTAssertEqual(NotificationsView.billPage(target).mode, .full, "its rows open with the vote bar")
     }
 
     /// Closing the page a Bills card opened changes nothing for any bill, a decided one included: its page has

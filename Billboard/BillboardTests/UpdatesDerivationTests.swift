@@ -1,10 +1,14 @@
 import XCTest
 @testable import Billboard
 
-/// Which bills a vote hides from the Home queue, the Updates feed and the badges. APPF-24 (R1): the
-/// vote identity is the bill's `BillsStore.BillIdentityKey` (congress, type, number), so a vote on
-/// H.R. 4500 no longer hides S. 4500, and there is no title fallback. With companion groups (APPF-23)
-/// a vote on one member hides every member.
+/// Which bills a vote hides from the Home queue and the badges. APPF-24 (R1): the vote identity is the
+/// bill's `BillsStore.BillIdentityKey` (congress, type, number), so a vote on H.R. 4500 no longer hides
+/// S. 4500, and there is no title fallback. With companion groups (APPF-23) a vote on one member hides
+/// every member.
+///
+/// The Updates badge still counts `UpdatesDerivation.feedSnapshot` (decided bills and actions in Congress) until it
+/// counts Recent actions' unseen rows (D64); Updates itself lists the server's Recent actions since UX-35
+/// (`RecentActionsStoreTests`, `RecentActionsRenderTests`). The `feedSnapshot` cases here cover that badge.
 @MainActor
 final class UpdatesDerivationTests: XCTestCase {
     private func bill(
@@ -93,7 +97,7 @@ final class UpdatesDerivationTests: XCTestCase {
         BillCompanionGroup(primaryGuid: "BILLS-119hr900", memberGuids: ["BILLS-119hr900", "BILLS-119s456"], relationship: "identical")
     ])
 
-    func testAVoteOnOneMemberHidesEveryMemberFromTheFeed() {
+    func testAVoteOnOneMemberDropsEveryMemberFromTheUpdatesBadgesCount() {
         let house = bill("BILLS-119hr900", status: .passed, type: "hr", number: "900")
         let senate = bill("BILLS-119s456", status: .passed, type: "s", number: "456", userVote: .yea)
         let other = bill("BILLS-119hr1", status: .passed, type: "hr", number: "1")
@@ -286,9 +290,9 @@ final class UpdatesDerivationTests: XCTestCase {
         )
     }
 
-    // MARK: - Out-of-window partners in Updates
+    // MARK: - Out-of-window partners in the Updates badge
 
-    func testUpdatesSkipsAnOutOfWindowPartnerUnlessWatched() {
+    func testTheUpdatesBadgeSkipsAnOutOfWindowPartnerUnlessWatched() {
         let monthAgo = 30.0 * 24
         // H.R. 900 moved this week; S. 456 passed a month ago and is loaded only as its partner.
         let house = bill("BILLS-119hr900", type: "hr", number: "900")
@@ -309,13 +313,13 @@ final class UpdatesDerivationTests: XCTestCase {
             ).passedBills.map(\.guid)
         }
 
-        XCTAssertEqual(passed(bills, groups: companions), ["BILLS-119hr1"], "the ungrouped bill is listed as before")
+        XCTAssertEqual(passed(bills, groups: companions), ["BILLS-119hr1"], "the ungrouped bill is counted as before")
         XCTAssertEqual(TabBadgeCalculator.counts(for: badgeSnapshot(bills: bills, groups: companions)).updates, 1)
         XCTAssertEqual(passed(bills, groups: .empty), ["BILLS-119s456", "BILLS-119hr1"], "without groups: unchanged")
 
         var watchedPartner = oldPartner
         watchedPartner.userWatched = true
-        XCTAssertEqual(passed([house, watchedPartner], groups: companions), ["BILLS-119s456"], "a watched partner is listed")
+        XCTAssertEqual(passed([house, watchedPartner], groups: companions), ["BILLS-119s456"], "a watched partner is counted")
     }
 
     // MARK: - Starter feed (spec D 2.5.4) is a Bills-tab rule only
@@ -353,10 +357,10 @@ final class UpdatesDerivationTests: XCTestCase {
             voteLookup: noVotes,
             billLookup: { _ in nil }
         )
-        XCTAssertEqual(feed.passedBills.map(\.guid), [], "Updates still lists only bills the profile follows or in the news")
+        XCTAssertEqual(feed.passedBills.map(\.guid), [], "the Updates badge counts only bills the profile follows or in the news")
     }
 
-    func testAClearedRowLeavesTheUpdatesFeedAndBadge() {
+    func testASkippedBillAndAReadAlertLeaveTheUpdatesBadge() {
         let passed = bill("BILLS-119hr2", status: .passed, type: "hr", number: "2")
         let alerts = [alert(on: passed)]
         func snapshot(dismissed: Set<UUID>, read: Set<UUID>) -> (feed: UpdatesFeedSnapshot, badge: Int) {
@@ -393,12 +397,11 @@ final class UpdatesDerivationTests: XCTestCase {
         XCTAssertEqual(cleared.badge, 0)
     }
 
-    // MARK: - The Updates badge counts the list's rows (feature review N5)
+    // MARK: - The Updates badge's filters (feature review N5)
 
-    /// The badge used to filter on its own: it ignored the bill-type setting for Passed and Failed bills and
-    /// counted alerts on bills outside the user's topics, which the list hides, so it could say 5 over a list
-    /// of NOTHING YET. It now counts exactly the list's rows, plus 1 for an unread Weekly Brief.
-    func testTheUpdatesBadgeCountsExactlyTheRowsTheListShows() {
+    /// The badge follows the bill-type setting and the topics followed, for Passed and Failed bills and for alerts
+    /// alike, plus 1 for an unread Weekly Brief.
+    func testTheUpdatesBadgeFollowsTheBillTypeSettingAndTheTopics() {
         // Follows Energy, with Other resolutions switched off.
         let profile = UserProfile.placeholder().updating(
             id: "user-1",
@@ -429,7 +432,7 @@ final class UpdatesDerivationTests: XCTestCase {
         let actedOnOtherTopic = make("BILLS-119hr6", .updated, type: "hr", number: "6", topic: "Health")
         let actedOnResolution = make("BILLS-119hres7", .updated, type: "hres", number: "7")
         let bills = [passedBill, passedResolution, failedBill, failedOtherTopic, actedOn, actedOnOtherTopic, actedOnResolution]
-        // An alert whose bill the app has not loaded is listed (and counted) as it is.
+        // An alert whose bill the app has not loaded is counted as it is.
         let unloaded = BillAlert(
             id: UUID(), sponsorMemberID: nil, billID: nil, title: "Update", category: "Other", summary: "", soWhat: "",
             lifeAreas: [], subCategory: nil, alertText: nil, actionDate: nil, actionCode: nil, actionType: nil, date: Date()
@@ -449,7 +452,7 @@ final class UpdatesDerivationTests: XCTestCase {
         )
         XCTAssertEqual(feed.passedBills.map(\.guid), ["BILLS-119hr1"], "the resolution is off in the bill-type setting")
         XCTAssertEqual(feed.failedBills.map(\.guid), ["BILLS-119s3"], "Health is not followed")
-        XCTAssertEqual(feed.activeAlerts.map(\.id), [alerts[0].id, unloaded.id], "alerts on hidden bills are not listed")
+        XCTAssertEqual(feed.activeAlerts.map(\.id), [alerts[0].id, unloaded.id], "alerts on bills not followed are not counted")
         XCTAssertEqual(feed.rowCount, 4)
 
         func badge(unreadDigestCount: Int) -> Int {
@@ -469,7 +472,7 @@ final class UpdatesDerivationTests: XCTestCase {
         XCTAssertEqual(badge(unreadDigestCount: 0), feed.rowCount, "was 7: the resolution, the Health bill and their alerts")
         XCTAssertEqual(badge(unreadDigestCount: 1), feed.rowCount + 1, "an unread Weekly Brief adds 1")
 
-        // With nothing listed, there is nothing to count: the badge is empty over NOTHING YET.
+        // With nothing followed or allowed, there is nothing to count.
         let caughtUp = UpdatesDerivation.badgeCount(
             bills: [passedResolution, failedOtherTopic, actedOnOtherTopic],
             alerts: [alert(on: actedOnOtherTopic)],

@@ -109,9 +109,10 @@ final class BillVoteWatchTests: XCTestCase {
 
     // MARK: - Skip and Clear (UX-47)
 
-    /// Skip on a decided card on Bills, and Clear and Clear all on Updates, hide a Passed or Failed bill on this
-    /// device and leave its watch alone, on both members of a companion group: only the Watch control ends a watch.
-    /// Before, the watch went once the Undo window closed, and with it the bill's next actions in Congress.
+    /// Skip on a decided card on Bills, one bill or several, hides a Passed or Failed bill on this device and leaves
+    /// its watch alone, on both members of a companion group: only the Watch control ends a watch. Before, the watch
+    /// went once the Undo window closed, and with it the bill's next actions in Congress. Updates' Clear touches no
+    /// bill at all (UX-35, `RecentActionsStoreTests`).
     func testSkipAndClearNeverEndAWatch() async {
         let group = BillCompanionGroup(primaryGuid: Self.house, memberGuids: [Self.house, Self.senate], relationship: "identical")
         var house = companionTestBill(Self.house)
@@ -136,10 +137,10 @@ final class BillVoteWatchTests: XCTestCase {
         // Each action commits the one before it; the last is committed by hand, as the 4 s timer would.
         let card = BillBoardItem(id: house.id, bill: house, date: Date(), type: .passed, companionGroup: group)
         stores.bills.skipWithUndo([card.skipTarget], message: card.skipUndoMessage, readState: readState, undoCenter: center)
-        stores.bills.skipWithUndo([.closedBill(failed.id)], message: .cleared(numbers: ["H.R. 901"]), readState: readState, undoCenter: center)
+        stores.bills.skipWithUndo([.closedBill(failed.id)], message: .skipped(numbers: ["H.R. 901"]), readState: readState, undoCenter: center)
         stores.bills.skipWithUndo(
             [.closedBill(house.id), .closedBill(failed.id)],
-            message: .clearedBills(count: 2),
+            message: .skipped(numbers: ["H.R. 900", "H.R. 901"]),
             readState: readState,
             undoCenter: center
         )

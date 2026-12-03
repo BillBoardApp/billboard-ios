@@ -425,10 +425,10 @@ final class CompanionGroupIndexTests: XCTestCase {
         _ = scope
     }
 
-    // MARK: - Updates: Clear (spec D 2.1.3: Clear never votes, and never ends a watch, UX-47)
+    // MARK: - Skip on a decided card (spec D 2.1.1: a skip never votes, and never ends a watch, UX-47)
 
     @MainActor
-    func testClearingAPassedMemberFromUpdatesKeepsTheVoteOnTheOtherMember() async {
+    func testSkippingAPassedMemberKeepsTheVoteOnTheOtherMember() async {
         // H.R. 900 is open and holds the group's Yea; S. 456 passed.
         let votes = FakeBillVotesService()
         let (store, voteStore, scope) = await makeStore(
@@ -438,7 +438,7 @@ final class CompanionGroupIndexTests: XCTestCase {
         _ = await store.vote(billID: UUID.deterministic(from: Self.house), vote: .yea, watch: true)?.value
         let readState = AppReadState(scope: .user("companion-tests"), store: InMemoryReadStateStore())
 
-        store.clearFromUpdates(billID: UUID.deterministic(from: Self.senate), readState: readState)
+        store.skip(.closedBill(UUID.deterministic(from: Self.senate)), readState: readState)
 
         XCTAssertEqual(votes.setFeedbackCalls, [.init(billId: Self.house, feedback: .yea, reasons: [])], "no Abstain")
         XCTAssertEqual(voteStore.vote(for: Self.house), .voted(.yea))
@@ -451,7 +451,7 @@ final class CompanionGroupIndexTests: XCTestCase {
     }
 
     @MainActor
-    func testClearingFromUpdatesKeepsAVoteHeldOnlyOnTheSenateBill() async {
+    func testSkippingKeepsAVoteHeldOnlyOnTheSenateBill() async {
         let votes = FakeBillVotesService()
         let (store, voteStore, scope) = await makeStore(
             bills: [bill(Self.house, status: .passed), bill(Self.senate)],
@@ -460,7 +460,7 @@ final class CompanionGroupIndexTests: XCTestCase {
         await voteStore.setVote(billId: Self.senate, vote: .nay)
         let readState = AppReadState(scope: .user("companion-tests"), store: InMemoryReadStateStore())
 
-        store.clearFromUpdates(billID: UUID.deterministic(from: Self.house), readState: readState)
+        store.skip(.closedBill(UUID.deterministic(from: Self.house)), readState: readState)
         await Task.yield()
 
         XCTAssertEqual(votes.setFeedbackCalls.map(\.feedback), [.nay], "no Abstain on either member")
@@ -470,7 +470,7 @@ final class CompanionGroupIndexTests: XCTestCase {
     }
 
     @MainActor
-    func testClearingAnUnvotedGroupFromUpdatesWritesNoVoteAndDismissesEveryMember() async {
+    func testSkippingAnUnvotedGroupWritesNoVoteAndDismissesEveryMember() async {
         // R1 wrote Abstain to the group's vote target here; R2 writes nothing.
         let votes = FakeBillVotesService()
         let (store, voteStore, scope) = await makeStore(
@@ -479,7 +479,7 @@ final class CompanionGroupIndexTests: XCTestCase {
         )
         let readState = AppReadState(scope: .user("companion-tests"), store: InMemoryReadStateStore())
 
-        let receipt = store.clearFromUpdates(billID: UUID.deterministic(from: Self.senate), readState: readState)
+        let receipt = store.skip(.closedBill(UUID.deterministic(from: Self.senate)), readState: readState)
         await Task.yield()
 
         XCTAssertEqual(votes.setFeedbackCalls, [])
@@ -490,14 +490,14 @@ final class CompanionGroupIndexTests: XCTestCase {
     }
 
     @MainActor
-    func testClearingAnUngroupedBillFromUpdatesWritesNoVoteAndKeepsTheWatch() async {
+    func testSkippingAnUngroupedDecidedBillWritesNoVoteAndKeepsTheWatch() async {
         let votes = FakeBillVotesService()
         var passed = bill("BILLS-119hr1", status: .passed)
         passed.userWatched = true
         let (store, _, scope) = await makeCompanionStore(bills: [passed], groups: [], votes: votes)
         let readState = AppReadState(scope: .user("companion-tests"), store: InMemoryReadStateStore())
 
-        store.clearFromUpdates(billID: passed.id, readState: readState)
+        store.skip(.closedBill(passed.id), readState: readState)
         await Task.yield()
 
         XCTAssertEqual(readState.dismissedBillIDs, [passed.id])
@@ -506,95 +506,47 @@ final class CompanionGroupIndexTests: XCTestCase {
         _ = scope
     }
 
+    // MARK: - Updates: a Recent actions row shows the group's vote (UX-35)
+
+    /// The row for S. 456 (the Passed member, as the server picks it) shows the vote cast on H.R. 900 from the
+    /// group's card: the group's vote. Without groups each bill stands alone, so the row shows the server's.
     @MainActor
-    func testUpdatesFeedHidesTheOtherMemberAfterAVote() async {
-        // The vote is only in the vote store (cast on Home's group card, which writes H.R. 900).
+    func testAnUpdatesRowShowsTheVoteCastOnTheOtherMember() async {
         let house = bill(Self.house, storedAt: recent(1), isPriority: true)
         let senate = bill(Self.senate, status: .passed, storedAt: recent(1), isPriority: true)
-        let senateAlert = BillAlert(
-            id: UUID(),
-            sponsorMemberID: nil,
-            billID: senate.id,
-            title: "S. 456 passed",
-            category: "Other",
-            summary: "",
-            soWhat: "",
-            lifeAreas: [],
-            subCategory: nil,
-            alertText: nil,
-            actionDate: nil,
-            actionCode: nil,
-            actionType: nil,
-            date: Date()
-        )
-        let readState = AppReadState(scope: .user("companion-tests"), store: InMemoryReadStateStore())
-        func feed(groups: [BillCompanionGroup]) async -> UpdatesFeedSnapshot {
+        let row = RecentActionsStoreTests.row("BILLS-119hr900#2026-11-19#aaaa", guid: Self.senate, number: "S. 456")
+        func shownVote(groups: [BillCompanionGroup]) async -> VoteType? {
             let (store, voteStore, scope) = await makeCompanionStore(bills: [house, senate], groups: groups)
-            let unvoted = NotificationsView.updatesFeed(
-                billsStore: store,
-                alerts: [senateAlert],
-                readState: readState,
-                userProfile: .placeholder(),
-                voteStore: voteStore,
-                historyWindow: .oneWeek
-            )
-            XCTAssertEqual(unvoted.passedBills.map(\.guid), [Self.senate])
+            XCTAssertNil(RecentActionsStore.shown(row, billsStore: store, watchedGUIDs: [], followsAreKnown: true).vote)
             await voteStore.setVote(billId: Self.house, vote: .yea)
-            let voted = NotificationsView.updatesFeed(
-                billsStore: store,
-                alerts: [senateAlert],
-                readState: readState,
-                userProfile: .placeholder(),
-                voteStore: voteStore,
-                historyWindow: .oneWeek
-            )
             _ = scope
-            return voted
+            return RecentActionsStore.shown(row, billsStore: store, watchedGUIDs: [], followsAreKnown: true).vote
         }
 
-        let grouped = await feed(groups: [group])
-        XCTAssertEqual(grouped.passedBills.map(\.guid), [], "the vote on H.R. 900 covers S. 456")
-        XCTAssertEqual(grouped.activeAlerts, [])
+        let grouped = await shownVote(groups: [group])
+        XCTAssertEqual(grouped, .yea, "the vote on H.R. 900 is the group's")
 
-        let perBill = await feed(groups: [])
-        XCTAssertEqual(perBill.passedBills.map(\.guid), [Self.senate], "without groups each bill stands alone")
-        XCTAssertEqual(perBill.activeAlerts.map(\.id), [senateAlert.id])
+        let perBill = await shownVote(groups: [])
+        XCTAssertNil(perBill, "without groups S. 456 holds no vote")
     }
 
+    /// S. 456 holds an Abstain from before grouping, and H.R. 900, the primary, holds none: the group's row says "You
+    /// abstained", whichever member the server shows.
     @MainActor
-    func testClearingAGroupHoldingAnAbstainRefreshesUpdatesFromThePublishedDismissals() async {
-        // S. 456 holds an Abstain from before grouping (it does not count as a vote); H.R. 900 passed.
-        // Neither is watched, so the dismissal is the only change the Updates screen hears about, and
-        // `$dismissedBillIDs` publishes before the read state changes.
+    func testAnUpdatesRowShowsAnAbstainHeldOnTheOtherMember() async {
         let house = bill(Self.house, status: .passed, storedAt: recent(1), isPriority: true)
         let senate = bill(Self.senate, storedAt: recent(1), isPriority: true)
-        let votes = FakeBillVotesService()
-        let (store, voteStore, scope) = await makeStore(bills: [house, senate], votes: votes)
+        let (store, voteStore, scope) = await makeStore(bills: [house, senate], votes: FakeBillVotesService())
         await voteStore.setVote(billId: Self.senate, vote: .abstain)
-        let readState = AppReadState(scope: .user("companion-tests"), store: InMemoryReadStateStore())
-        func feed(dismissedBillIDs: Set<UUID>? = nil) -> UpdatesFeedSnapshot {
-            NotificationsView.updatesFeed(
-                billsStore: store,
-                alerts: [],
-                readState: readState,
-                userProfile: .placeholder(),
-                voteStore: voteStore,
-                historyWindow: .oneWeek,
-                dismissedBillIDs: dismissedBillIDs
+
+        for shown in [Self.house, Self.senate] {
+            let row = RecentActionsStoreTests.row("r-\(shown)", guid: shown, number: CompanionGroupIndex.billNumber(forGUID: shown))
+            let caption = UpdatesBillRow.caption(
+                vote: RecentActionsStore.shown(row, billsStore: store, watchedGUIDs: [], followsAreKnown: true).vote,
+                isWatched: false
             )
+            XCTAssertEqual(caption?.printed, "You abstained", shown)
         }
-        XCTAssertEqual(feed().passedBills.map(\.guid), [Self.house])
-        var refreshed: [UpdatesFeedSnapshot] = []
-        let subscription = readState.$dismissedBillIDs.dropFirst().sink { ids in
-            refreshed.append(feed(dismissedBillIDs: ids))
-        }
-
-        store.clearFromUpdates(billID: house.id, readState: readState)
-
-        XCTAssertEqual(votes.setFeedbackCalls.map(\.feedback), [.abstain], "only the earlier Abstain; the Clear wrote nothing")
-        XCTAssertEqual(refreshed.count, 1, "nothing else publishes")
-        XCTAssertEqual(refreshed.last?.passedBills.map(\.guid), [], "the row leaves Updates")
-        subscription.cancel()
         _ = scope
     }
 

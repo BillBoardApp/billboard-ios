@@ -268,9 +268,13 @@ final class VetoedStatusTests: XCTestCase {
     }
 
     func testTheCompanionMemberRowAndTheUpdatesRowStampVetoed() {
-        let vetoed = bill(Self.house, .failed, vetoed: true)
-        XCTAssertTrue(UpdatesOutcomeRow(bill: vetoed).accessibilityText.contains("House bill 131. Vetoed."))
-        XCTAssertTrue(UpdatesOutcomeRow(bill: bill(Self.house, .failed)).accessibilityText.contains("House bill 131. Failed."))
+        // An Updates row (UX-35) takes the flag from the server's row.
+        let vetoed = RecentActionsStoreTests.row("r1", guid: Self.house, number: "H.R. 131", status: .failed, vetoed: true)
+        XCTAssertTrue(UpdatesBillRow(item: vetoed).accessibilityText.contains("House bill 131. Vetoed."))
+        let failed = RecentActionsStoreTests.row("r2", guid: Self.house, number: "H.R. 131", status: .failed)
+        XCTAssertTrue(UpdatesBillRow(item: failed).accessibilityText.contains("House bill 131. Failed."))
+        let passedVeto = RecentActionsStoreTests.row("r3", guid: Self.house, number: "H.R. 131", status: .passed, vetoed: true)
+        XCTAssertTrue(UpdatesBillRow(item: passedVeto).accessibilityText.contains("House bill 131. Vetoed."), "VETOED whatever the status")
         let item = WeeklyDigestItem(
             id: "bill|\(Self.house)", kind: .bill, title: "A bill", eyebrow: "Failed Jan 8", summary: "Jan 8: Failed of passage.",
             detail: nil, reason: nil, accent: .attention, billState: .failed, vetoed: true, billGuid: Self.house,
@@ -327,7 +331,7 @@ final class VetoedStatusTests: XCTestCase {
         let bills = [passedVeto, failedVeto, open]
 
         let snapshot = feed(bills)
-        XCTAssertEqual(snapshot.passedBills.map(\.guid), ["BILLS-119hr1"], "Updates' Passed bills, stamped VETOED")
+        XCTAssertEqual(snapshot.passedBills.map(\.guid), ["BILLS-119hr1"], "the Updates badge counts it by its status")
         XCTAssertEqual(snapshot.failedBills.map(\.guid), ["BILLS-119hr2"])
 
         let passedTile = BillBoardDerivedCollections.passedSubscribed(bills: bills, profile: .placeholder(), companions: .empty)
