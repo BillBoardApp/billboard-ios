@@ -3,8 +3,10 @@ import SwiftUI
 /// The ink tab that replaces every coloured chip (Civic Record spec 3.3): an optional glyph and the
 /// word in the `tagLabel` role (11 pt SF Pro Text semibold, capitals), both `ink2`, in a 1 pt `rule2`
 /// box with `Radius.mark` corners and no fill. The glyph tells two kinds of the same word apart for
-/// sighted readers (the topic "Housing" and the life area "Housing"); VoiceOver hears a spoken prefix
-/// instead ("Topic: Housing", "Life area: Housing"). No hue: gold, purple and blue leave the chips.
+/// sighted readers (the topic "Housing" and the life area "Housing" on Profile); VoiceOver hears a spoken
+/// prefix instead ("Topic: Housing", "Life area: Housing"). A bill card shows such a pair as one tag,
+/// `topicAndLifeArea` ("Topic and life area: Housing"; UX-39f, approved 2026-11-23). No hue: gold, purple
+/// and blue leave the chips.
 ///
 /// At accessibility text sizes the word is set in sentence case without the tracking, and the glyph
 /// goes above it when the two do not fit on one line, so a long word ("Healthcare", "Infrastructure")
@@ -16,6 +18,9 @@ struct IndexTag: View {
         case memberYouFollow
         case topic(String)
         case lifeArea(String)
+        /// A bill card's topic tag when a followed life area has the same name or is a whole word of it
+        /// (`BillSlipContent.interestTags`): the topic's word and glyph, and VoiceOver hears both kinds.
+        case topicAndLifeArea(String)
         case identicalBills
         /// Any other tag: the word, an optional symbol (drawn in its outline form) and what VoiceOver
         /// reads (the word when nil).
@@ -27,18 +32,21 @@ struct IndexTag: View {
             case .memberYouFollow: return "Member you follow"
             case let .topic(name): return name
             case let .lifeArea(name): return name
+            case let .topicAndLifeArea(name): return name
             case .identicalBills: return "Identical bills"
             case let .custom(title, _, _): return title
             }
         }
 
-        /// One glyph per kind (spec 2.10): `newspaper`, `person`, `tag`, `house`, `doc.on.doc`.
+        /// One glyph per kind (spec 2.10): `newspaper`, `person`, `tag` (a topic, and a topic that is also a
+        /// followed life area), `square.grid.2x2` (a life area), `doc.on.doc`. Life areas had `house`, which also
+        /// reads as the House of Representatives (UX-39f, approved 2026-11-23).
         var systemImage: String? {
             switch self {
             case .inTheNews: return "newspaper"
             case .memberYouFollow: return "person"
-            case .topic: return "tag"
-            case .lifeArea: return "house"
+            case .topic, .topicAndLifeArea: return "tag"
+            case .lifeArea: return "square.grid.2x2"
             case .identicalBills: return "doc.on.doc"
             case let .custom(_, systemImage, _): return systemImage.map(IndexTag.outlineSymbol)
             }
@@ -48,6 +56,7 @@ struct IndexTag: View {
             switch self {
             case let .topic(name): return "Topic: \(name)"
             case let .lifeArea(name): return "Life area: \(name)"
+            case let .topicAndLifeArea(name): return "Topic and life area: \(name)"
             case let .custom(title, _, spoken): return spoken ?? title
             default: return title
             }
@@ -239,6 +248,7 @@ struct SelectableTag: View {
             IndexTag(.memberYouFollow)
             IndexTag(.topic("Healthcare"))
             IndexTag(.lifeArea("Housing"))
+            IndexTag(.topicAndLifeArea("Transportation"))
             IndexTag(.identicalBills)
         }
         HStack {
