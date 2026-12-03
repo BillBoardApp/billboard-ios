@@ -88,7 +88,8 @@ final class RecentActionsStore: ObservableObject {
 
     /// What the Recent actions section shows.
     enum ListState: Equatable {
-        /// The first load, with nothing kept on the device yet.
+        /// The first load, with nothing kept on the device yet, or a load tried again after one failed, with no row
+        /// to show.
         case loading
         /// NOTHING YET "No recent actions".
         case empty
@@ -102,10 +103,12 @@ final class RecentActionsStore: ObservableObject {
     }
 
     /// Rows show whenever there are any, a kept copy after a failed load too (offline). With none: COULDN'T LOAD after
-    /// a failed load, NOTHING YET once a list has loaded, and loading before the first list.
+    /// a failed load, and the spinner while it is tried again (Try again, pull to refresh, or Updates showing), so the
+    /// section never says NOTHING YET before a read has worked; NOTHING YET once a list has loaded; and loading before
+    /// the first list.
     static func listState(visibleRows: [RecentAction], hasList: Bool, isLoading: Bool, errorMessage: String?) -> ListState {
         if !visibleRows.isEmpty { return .rows(visibleRows) }
-        if let errorMessage, !isLoading { return .failed(message: errorMessage) }
+        if let errorMessage { return isLoading ? .loading : .failed(message: errorMessage) }
         return hasList ? .empty : .loading
     }
 

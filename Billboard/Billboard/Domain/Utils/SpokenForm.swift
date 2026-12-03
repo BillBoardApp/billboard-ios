@@ -87,12 +87,6 @@ nonisolated enum SpokenForm {
         return "\(words) \(digits)"
     }
 
-    /// "House bill 1, 119th Congress": the spoken number with the Congress of an older bill (`congressTag`,
-    /// "119th"; `BillDisplayFormatting.olderCongressTag`, REL-46), else the number alone.
-    static func billNumber(_ number: String, congressTag: String?) -> String {
-        withCongress(billNumber(number), congressTag: congressTag)
-    }
-
     /// `spoken` followed by ", 119th Congress" when `congressTag` is set: "House bill 10 and Senate bill 10, 119th
     /// Congress".
     static func withCongress(_ spoken: String, congressTag: String?) -> String {

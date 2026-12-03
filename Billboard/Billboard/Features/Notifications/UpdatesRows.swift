@@ -61,8 +61,8 @@ struct UpdatesBillRow: View {
     /// The caption's word for a watched bill.
     static let watchingWord = "Watching"
 
-    /// What happened when the action is on the companion the row does not show (UX-35; approved by the maintainers,
-    /// decisions.md, wave 6 answer 8): "S. 50: Failed in the Senate", read "Senate bill 50: Failed in the Senate".
+    /// What happened when the action is on the companion the row does not show (UX-35, approved 2026-11-26): "S. 50:
+    /// Failed in the Senate", read "Senate bill 50: Failed in the Senate".
     static func otherMemberAction(number: String, text: String) -> (printed: String, spoken: String) {
         ("\(number): \(text)", "\(SpokenForm.billNumber(number)): \(text)")
     }

@@ -381,9 +381,10 @@ final class RecentActionsStoreTests: XCTestCase {
 
     // MARK: - Clear and Undo (D65 a)
 
-    /// Clear is this device's alone: the store holds no vote or preferences service, so it can write neither, and the
-    /// row's watch is the server's and the profile's, untouched.
-    func testClearHidesARowWithUndoAndKeepsEveryWatch() async throws {
+    /// Clear is this device's alone: the store holds no vote or preferences service, so it can write neither. That
+    /// Updates' Clear and Clear all write no vote and no preference and keep every watch is checked through the real
+    /// tab (`RecentActionsRenderTests.testClearAndClearAllOnUpdatesWriteNoVoteAndNoPreferenceAndKeepEveryWatch`).
+    func testClearHidesARowWithUndo() async throws {
         let rows = try Self.decodedFixture()
         let harness = try makeStore(rows: rows)
         await harness.store.refresh()
@@ -396,8 +397,6 @@ final class RecentActionsStoreTests: XCTestCase {
         XCTAssertEqual(center.toast?.message, "Cleared H.R. 77")
         XCTAssertEqual(center.toast?.accessibilityMessage, "Cleared H.R. 77. Undo available.")
         XCTAssertEqual(harness.store.rows, rows, "the list itself is unchanged: Clear is this device's")
-        XCTAssertTrue(harness.store.rows[0].watched, "the watch stays")
-        XCTAssertEqual(harness.service.fetchCount, 1, "nothing is sent")
         let relaunched = RecentActionsStore(scope: harness.scope, defaults: harness.defaults, service: FakeRecentActionsService(rows: rows))
         XCTAssertEqual(relaunched.visibleRows.map(\.id), [rows[1].id, rows[2].id], "kept on the device")
 
@@ -615,7 +614,40 @@ final class RecentActionsStoreTests: XCTestCase {
         XCTAssertEqual(RecentActionsStore.listState(visibleRows: [], hasList: false, isLoading: true, errorMessage: nil), .loading)
         XCTAssertEqual(RecentActionsStore.listState(visibleRows: [], hasList: true, isLoading: true, errorMessage: nil), .empty, "no flash of the spinner over a kept empty list")
         XCTAssertEqual(RecentActionsStore.listState(visibleRows: [], hasList: false, isLoading: true, errorMessage: "x"), .loading, "Try again shows the spinner")
+        XCTAssertEqual(
+            RecentActionsStore.listState(visibleRows: [], hasList: true, isLoading: true, errorMessage: "x"),
+            .loading,
+            "Try again over a kept empty or cleared list shows the spinner, never NOTHING YET before a read has worked"
+        )
         XCTAssertEqual(RecentActionsStore.listState(visibleRows: [], hasList: true, isLoading: false, errorMessage: "x"), .failed(message: "x"))
+    }
+
+    /// A failed read with no row to show, tried again: COULDN'T LOAD, the spinner while the read is out (never NOTHING
+    /// YET), then COULDN'T LOAD again or the list.
+    func testTryingAgainAfterAFailedReadShowsTheSpinnerWhileItRuns() async throws {
+        let rows = try Self.decodedFixture()
+        let harness = try makeStore(rows: rows)
+        await harness.store.refresh()
+        harness.store.clear(rows.map(\.id), message: .clearedActions(count: rows.count), undoCenter: makeUndoCenter(ManualUndoScheduler()))
+        harness.service.result = .failure(URLError(.notConnectedToInternet))
+        await harness.store.refresh()
+        let offline = RecentActionsStore.ListState.failed(message: "Can't reach Billboard right now. Check your connection and try again.")
+        XCTAssertEqual(harness.store.listState, offline, "every row cleared, then a failed read")
+
+        let gate = CancellableGate()
+        harness.service.hold = gate
+        let retry = Task { await harness.store.refresh() }
+        while harness.service.fetchCount < 3 { await Task.yield() }
+        XCTAssertEqual(harness.store.listState, .loading, "the spinner, not NOTHING YET")
+        gate.open()
+        await retry.value
+        XCTAssertEqual(harness.store.listState, offline, "it failed again")
+
+        let newer = Self.row("BILLS-119hr77#2026-11-21#bbbb", actionText: "Received in the Senate")
+        harness.service.result = .success([newer])
+        harness.service.hold = nil
+        await harness.store.refresh()
+        XCTAssertEqual(harness.store.listState, .rows([newer]))
     }
 }
 

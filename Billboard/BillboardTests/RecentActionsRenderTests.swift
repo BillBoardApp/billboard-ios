@@ -6,8 +6,9 @@ import XCTest
 /// Updates' Recent actions (UX-35) as drawn: `UpdatesBillRow` at the default size, in dark and at AX5 on a 375 pt
 /// phone; its docket line (an older bill's Congress, the outcome stamps and the ended stamp, never NEW or UPDATED);
 /// the action on the other member of a companion pair; the caption with the reader's vote and Watching; one VoiceOver
-/// element with the full text; and the section's loading, NOTHING YET and COULDN'T LOAD states in the real
-/// `NotificationsView`. Each image is attached for review. No network, no credentials, no baselines.
+/// element with the full text; the section's loading, NOTHING YET and COULDN'T LOAD states in the real
+/// `NotificationsView`; and Clear, Clear all and the seen rows run through it. Each image is attached for review. No
+/// network, no credentials, no baselines.
 @MainActor
 final class RecentActionsRenderTests: XCTestCase {
     private struct Variant {
@@ -183,6 +184,15 @@ final class RecentActionsRenderTests: XCTestCase {
         let elements = host.elements()
         XCTAssertEqual(elements.count, 1, "one element: \(elements.map(\.label))")
         XCTAssertEqual(elements.first?.label, "Rural Broadband Access Act. House bill 77. Passed. Passed the House, November 19. You voted Nay. Watching.")
+
+        // A long title and action, cut short on screen at the default size (`testTheRowWrapsInFullAtAX5`), are read
+        // in full.
+        let long = row("long", guid: "BILLS-119s88", number: "S. 88", type: "s", title: Self.longTitle, status: .new, text: Self.longText)
+        let spoken = AccessibilityTreeText.text(of: VStack {
+            UpdatesBillRow(item: long, vote: .yea, now: Self.november)
+        }.environment(\.dynamicTypeSize, .large))
+        XCTAssertTrue(spoken.contains(Self.longTitle), spoken)
+        XCTAssertTrue(spoken.contains(Self.longText), spoken)
     }
 
     /// The caption: the ballot stamp's words, "Watching", or both with a middle dot; nothing with neither.
@@ -262,6 +272,126 @@ final class RecentActionsRenderTests: XCTestCase {
         header.close()
     }
 
+    // MARK: - Clear, Clear all and seen in Updates
+
+    /// A row's swipe Clear (from VoiceOver's Actions rotor) and Clear all (a double tap on the header's button), run
+    /// through the real Updates tab: each is one action with one Undo, Clear all takes only the rows shown, and neither
+    /// writes a vote or a preference or ends a watch (UX-47). The bills store holds the fixture's two watched bills, and
+    /// the profile and the bills store write preferences to one recording service, the vote store to a recording votes
+    /// service.
+    func testClearAndClearAllOnUpdatesWriteNoVoteAndNoPreferenceAndKeepEveryWatch() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let size = CGSize(width: scene.screen.bounds.width, height: 1200)
+        let store = try await recentActions(.rows).store
+        let rows = store.rows
+        XCTAssertEqual(rows.count, 3, "the backend fixture's rows")
+
+        let preferences = FakePreferencesService()
+        let votes = FakeBillVotesService()
+        var passed = companionTestBill("BILLS-119hr77", status: .passed)
+        passed.userWatched = true
+        var watchedOnly = companionTestBill("BILLS-119s570")
+        watchedOnly.userWatched = true
+        let (billsStore, voteStore, billsScope) = await makeCompanionStore(
+            bills: [passed, watchedOnly],
+            groups: [],
+            votes: votes,
+            preferences: preferences
+        )
+
+        // Updates' Clear registers with the app's undo center.
+        let undo = UndoCenter.shared
+        undo.commitPending()
+        defer { undo.commitPending() }
+        let host = AccessibilityTreeText.Host(
+            updatesTab(store, bills: (billsStore, voteStore), preferences: preferences),
+            size: size,
+            settle: 0.5,
+            scene: scene
+        )
+        defer { host.close() }
+
+        // A row's Clear.
+        XCTAssertEqual(host.actionNames(ofIdentifier: "updates.recentActions.row"), ["Clear"], host.text())
+        XCTAssertTrue(host.performAction(named: "Clear", ofIdentifier: "updates.recentActions.row"))
+        XCTAssertEqual(store.clearedRowIDs.count, 1, "one row cleared")
+        let cleared = try XCTUnwrap(rows.first { $0.id == store.clearedRowIDs.first })
+        XCTAssertEqual(undo.toast?.message, "Cleared \(cleared.officialNumber)")
+        XCTAssertEqual(store.visibleRows, rows.filter { $0.id != cleared.id })
+        undo.undo()
+        XCTAssertEqual(store.visibleRows, rows, "Undo puts the row back")
+        XCTAssertEqual(store.clearedRowIDs, [])
+
+        // Cleared again, and its Undo window closes.
+        XCTAssertTrue(host.performAction(named: "Clear", ofIdentifier: "updates.recentActions.row"))
+        let earlier = try XCTUnwrap(store.clearedRowIDs.first)
+        undo.commitPending()
+        XCTAssertEqual(store.visibleRows.count, 2)
+        host.run(0.2)
+
+        // Clear all: the two rows still shown, as one action, which leaves the earlier Clear alone.
+        XCTAssertTrue(host.activate(NotificationsView.clearAllAccessibilityLabel, settle: 0.3), host.text())
+        XCTAssertEqual(store.visibleRows, [])
+        XCTAssertEqual(undo.toast?.message, "Cleared 2 actions", "the rows shown, not every row of the list")
+        XCTAssertEqual(undo.toast?.accessibilityMessage, "Cleared 2 actions. Undo available.")
+        XCTAssertTrue(host.run(until: { host.text().contains("No recent actions") }), "NOTHING YET: \(host.text())")
+        undo.undo()
+        XCTAssertEqual(store.visibleRows, rows.filter { $0.id != earlier }, "Undo brings back the two")
+        XCTAssertEqual(store.clearedRowIDs, [earlier])
+
+        // Any write a Clear or an Undo started would have gone out by now.
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(preferences.putCalls.count, 0, "no preference written")
+        XCTAssertEqual(preferences.deleteCalls.count, 0, "no watch ended")
+        XCTAssertEqual(votes.setFeedbackCalls, [], "no vote written")
+        XCTAssertTrue(billsStore.isWatched(billID: passed.id), "Clear keeps the watch (UX-47)")
+        XCTAssertTrue(billsStore.isWatched(billID: watchedOnly.id), "Clear all keeps it too")
+        XCTAssertEqual(voteStore.vote(for: "BILLS-119hr77"), .unknown, "no vote on the cleared bill")
+        await settleBillsCache(scope: billsScope)
+    }
+
+    /// Updates as it shows (`isActive`): the rows on screen are remembered as seen (D64), the list is read again only
+    /// once it is 2 minutes old, and a list that arrives while Updates shows is seen too. While another tab shows,
+    /// nothing is seen.
+    func testShowingUpdatesMarksItsRowsSeenAndReadsAnOldListAgain() throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let size = CGSize(width: scene.screen.bounds.width, height: 1200)
+        let suite = "recent-actions-render-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
+        let rows = try RecentActionsStoreTests.decodedFixture()
+        let service = FakeRecentActionsService(rows: rows)
+        var clock = Date(timeIntervalSince1970: 1_800_000_000)
+        let store = RecentActionsStore(scope: suite, defaults: defaults, service: service, now: { clock })
+
+        // Another tab shows: a list that arrives is not seen.
+        let hidden = AccessibilityTreeText.Host(updatesTab(store, isActive: false), size: size, settle: 0.3, scene: scene)
+        Task { await store.refresh() }
+        XCTAssertTrue(hidden.run(until: { store.hasList }), "the launch read")
+        hidden.run(0.3)
+        XCTAssertEqual(store.unseenRowCount, 3, "not seen while another tab shows")
+        hidden.close()
+
+        // Updates shows a list under 2 minutes old: the rows on screen are seen, and nothing is read.
+        clock += RecentActionsStore.updatesRefreshAge - 1
+        let shown = AccessibilityTreeText.Host(updatesTab(store, isActive: true), size: size, settle: 0.3, scene: scene)
+        XCTAssertTrue(shown.run(until: { store.unseenRowCount == 0 }), "the rows on screen are seen")
+        shown.run(0.3)
+        XCTAssertEqual(service.fetchCount, 1, "under 2 minutes old: not read again")
+        shown.close()
+
+        // Updates shows a list 2 minutes old: it is read again, and the newer row that arrives while it shows is seen.
+        clock += 1
+        let newer = RecentActionsStoreTests.row("BILLS-119hr77#2026-11-21#bbbb", actionText: "Received in the Senate")
+        service.result = .success([newer] + rows.dropFirst())
+        let again = AccessibilityTreeText.Host(updatesTab(store, isActive: true), size: size, settle: 0.3, scene: scene)
+        defer { again.close() }
+        XCTAssertTrue(again.run(until: { store.rows.first == newer }), "2 minutes old: read again")
+        XCTAssertEqual(service.fetchCount, 2)
+        XCTAssertTrue(again.run(until: { store.unseenRowCount == 0 }), "the list that arrived while Updates shows is seen")
+        XCTAssertTrue(store.seenRowIDs.contains(newer.id))
+    }
+
     // MARK: - Helpers
 
     private enum StoreState {
@@ -293,19 +423,32 @@ final class RecentActionsRenderTests: XCTestCase {
         return (store, service)
     }
 
-    /// The Updates tab around `store`, with empty other stores.
-    private func updatesTab(_ store: RecentActionsStore) -> some View {
+    /// The Updates tab around `store`, showing (`isActive`) or not (it then loads nothing itself). The bills store and
+    /// the vote store connected to it are `bills`, and the profile's preferences service is `preferences`; empty ones
+    /// when not given.
+    private func updatesTab(
+        _ store: RecentActionsStore,
+        isActive: Bool = false,
+        bills: (store: BillsStore, votes: BillVoteStore)? = nil,
+        preferences: FakePreferencesService? = nil
+    ) -> some View {
         let scope = "recent-actions-render-tab-\(UUID().uuidString)"
-        let billsStore = BillsStore(bills: [], cacheScope: scope, service: FakeBillsService(), preferencesService: FakePreferencesService())
-        let voteStore = BillVoteStore(cache: BillVoteCache(config: BillVoteCache.Config(persistenceKey: nil)), service: FakeBillVotesService())
-        billsStore.connect(voteStore: voteStore)
-        addTeardownBlock { withExtendedLifetime(voteStore) {} }
+        let billsStore: BillsStore
+        let voteStore: BillVoteStore
+        if let bills {
+            (billsStore, voteStore) = bills
+        } else {
+            billsStore = BillsStore(bills: [], cacheScope: scope, service: FakeBillsService(), preferencesService: FakePreferencesService())
+            voteStore = BillVoteStore(cache: BillVoteCache(config: BillVoteCache.Config(persistenceKey: nil)), service: FakeBillVotesService())
+            billsStore.connect(voteStore: voteStore)
+            addTeardownBlock { withExtendedLifetime(voteStore) {} }
+        }
         let defaults = UserDefaults(suiteName: scope) ?? .standard
         addTeardownBlock { UserDefaults().removePersistentDomain(forName: scope) }
-        return NavigationStack { NotificationsView(isActive: false) }
+        return NavigationStack { NotificationsView(isActive: isActive) }
             .environmentObject(billsStore)
             .environmentObject(voteStore)
-            .environmentObject(UserStore(preferencesService: FakePreferencesService(), congressService: FakeCongressService()))
+            .environmentObject(UserStore(preferencesService: preferences ?? FakePreferencesService(), congressService: FakeCongressService()))
             .environmentObject(CivicScoreStore(scope: scope, userDefaults: defaults, service: FakeCivicService()))
             .environmentObject(WeeklyDigestStore(scope: scope, defaults: defaults, digestService: EmptyWeeklyDigestService()))
             .environmentObject(store)

@@ -728,7 +728,8 @@ extension BillsStore {
 
     /// Skips `targets` as one action and registers it with the undo center (4 s toast; only
     /// the latest action is undoable, and a new one commits the previous). `undoCenter` nil means
-    /// `UndoCenter.shared`.
+    /// `UndoCenter.shared`. The app passes one target (a card's skip on Bills). A batch still works as
+    /// one action, which the Undo tests use, but no screen shows a batch's toast.
     @discardableResult
     func skipWithUndo(
         _ targets: [SkipTarget],
