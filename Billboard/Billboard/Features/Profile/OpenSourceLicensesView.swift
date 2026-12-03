@@ -7,7 +7,8 @@ enum OpenSourceLicensesCopy {
     static let intro = "Billboard is built with the open-source software below. Each part is used under the license shown, and its full text is here."
     static let includedSoftwareHeader = "Included software"
     static let mapDataHeader = "Map data"
-    static let mapData = "State and district outlines: U.S. Census Bureau, 2024 cartographic boundary files. Public domain. The Census Bureau does not endorse Billboard."
+    /// Approved 2026-11-26 with the 120th Congress district maps (REL-46 A7).
+    static let mapData = "State and district outlines: U.S. Census Bureau, 2024 cartographic boundary files and 2026 TIGER/Line files (120th Congress districts). Public domain. The Census Bureau does not endorse Billboard."
     static let billboardHeader = "Billboard"
     static let apacheLicense = "Apache License 2.0"
     static let fontsFooter = "Text uses Apple's system fonts and SF Symbols, which are part of iOS."

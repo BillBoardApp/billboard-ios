@@ -158,7 +158,7 @@ final class OpenSourceLicensesTests: XCTestCase {
         )
         XCTAssertEqual(
             OpenSourceLicensesCopy.mapData,
-            "State and district outlines: U.S. Census Bureau, 2024 cartographic boundary files. Public domain. The Census Bureau does not endorse Billboard."
+            "State and district outlines: U.S. Census Bureau, 2024 cartographic boundary files and 2026 TIGER/Line files (120th Congress districts). Public domain. The Census Bureau does not endorse Billboard."
         )
         XCTAssertEqual(OpenSourceLicensesCopy.fontsFooter, "Text uses Apple's system fonts and SF Symbols, which are part of iOS.")
         for text in [OpenSourceLicensesCopy.title, OpenSourceLicensesCopy.intro, OpenSourceLicensesCopy.mapData] {
@@ -311,6 +311,26 @@ final class OpenSourceLicensesTests: XCTestCase {
         XCTAssertTrue(text.contains(OpenSourceLicensesCopy.fontsFooter), text)
         XCTAssertFalse(text.contains(OpenSourceLicensesCopy.intro), text)
         XCTAssertFalse(text.contains(OpenSourceLicensesCopy.apacheLicense), text)
+    }
+
+    /// The Map data line, which names the 120th Congress districts' source too, wraps whole at AX5: inside the
+    /// screen's width, over several lines, with the fonts footer under it. The screen is drawn without the bundled
+    /// sections, so the line is on the first screen at that size.
+    func testTheMapDataLineWrapsWholeAboveTheFooterAtAX5() throws {
+        let width: CGFloat = 390
+        let host = AccessibilityTreeText.Host(
+            NavigationStack { OpenSourceLicensesView(licenses: nil) }.environment(\.dynamicTypeSize, .accessibility5),
+            size: CGSize(width: width, height: 2400),
+            settle: 0.4
+        )
+        defer { host.close() }
+        let text = host.text()
+        let mapData = try XCTUnwrap(host.frame(of: OpenSourceLicensesCopy.mapData), text)
+        let footer = try XCTUnwrap(host.frame(of: OpenSourceLicensesCopy.fontsFooter), text)
+        XCTAssertGreaterThanOrEqual(mapData.minX, 0)
+        XCTAssertLessThanOrEqual(mapData.maxX, width)
+        XCTAssertGreaterThan(mapData.height, 4 * TextRole.body.scaledSize(for: .accessibility5), "the line wraps, not truncated: \(mapData)")
+        XCTAssertGreaterThanOrEqual(footer.minY, mapData.maxY)
     }
 
     /// A package's page: each heading and part name is a heading, the source lines are read by licence name, and

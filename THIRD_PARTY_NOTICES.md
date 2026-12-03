@@ -126,29 +126,41 @@ Notes on the table:
 
 ### District map geometry
 
-`Billboard/Billboard/Resources/VoterMap` holds 52 JSON files that the vote map draws:
+`Billboard/Billboard/Resources/VoterMap` holds 61 JSON files that the vote map draws:
 
 - `VoterMapNational.json`: the outlines of the 50 states and the District of Columbia.
 - `Districts/VoterMapDistricts_<state>.json`: one file per state and for DC with its congressional-district
   outlines. There are 436 in all: the 435 House seats of the 119th Congress plus DC's delegate seat.
+- `Districts/VoterMapDistricts_<state>_120.json`: the congressional districts of the 120th Congress in the nine
+  states that drew new House maps for it (Alabama, California, Florida, Louisiana, North Carolina, Ohio,
+  Tennessee, Texas and Utah), 173 districts in all. The app draws them for bills of the 120th Congress; every
+  other state keeps its 119th Congress map.
 
-They were generated in March 2026 from the U.S. Census Bureau's 2024 cartographic boundary files, published at
-<https://www2.census.gov/geo/tiger/GENZ2024/shp/>:
+The national file and the 51 district files of the 119th Congress were generated in March 2026 from the U.S.
+Census Bureau's 2024 cartographic boundary files, published at <https://www2.census.gov/geo/tiger/GENZ2024/shp/>.
+The nine files of the 120th Congress were generated in December 2026 by
+[scripts/voter-map](scripts/voter-map/README.md), which also reproduces the 51 district files of the 119th
+Congress byte for byte. They use the 2024 cartographic boundary file of the 119th Congress districts and the
+Census Bureau's 2026 TIGER/Line files of the 120th Congress districts, published at
+<https://www2.census.gov/geo/tiger/TIGER2026/CD/>:
 
 | File | Used for |
 | --- | --- |
 | `cb_2024_us_state_500k` | state outlines |
-| `cb_2024_us_cd119_500k` | congressional districts of the 119th Congress |
+| `cb_2024_us_cd119_500k` | congressional districts of the 119th Congress, and the shoreline that the 120th Congress districts are cut to |
+| `tl_2026_<SS>_cd120`, for the state codes 01, 06, 12, 22, 37, 39, 47, 48 and 49 | congressional districts of the 120th Congress in the nine states |
 
 The conversion kept the longitude and latitude as flat x and y and scaled them to each file's drawing canvas. It
 then simplified the outlines and rounded points to 0.01. On the national map, Alaska and Hawaii are drawn in
 enlarged insets, and Alaska's islands west of the 180th meridian are joined to the rest of the state. DC's
-delegate district (Census code `98`) is written as `DC-AL`.
+delegate district (Census code `98`) is written as `DC-AL`. The 120th Congress districts, which in the TIGER/Line
+files reach over water, were first cut to the state's land as the 119th Congress file draws it, then drawn on the
+same canvas as the state's 119th Congress map, so the two line up.
 
-The Census Bureau's boundary files are works of the U.S. federal government and are not subject to copyright in
-the United States (17 U.S.C. § 105). The source is credited here as a courtesy. The Census Bureau does not endorse
-Billboard. States that adopt new House maps for the 120th Congress need their district files regenerated from a
-later Census release.
+The Census Bureau's cartographic boundary files and TIGER/Line files are works of the U.S. federal government and
+are not subject to copyright in the United States (17 U.S.C. § 105). The source is credited here as a courtesy.
+The Census Bureau does not endorse Billboard. A state that adopts a new House map for a later Congress needs its
+district file generated again from a Census release that has it.
 
 ## Not bundled
 
