@@ -20,9 +20,7 @@ struct BillCard: View {
                 profile: userStore.profile,
                 companion: companionsByBillID[bill.id],
                 numberSubtitle: numberSubtitle,
-                sponsor: bill.sponsorMemberID
-                    .flatMap { CongressService.congressMember(for: $0) }
-                    .map { BillSlipContent.Sponsor(member: $0) }
+                sponsor: BillSlipContent.Sponsor(sponsorOf: bill)
             )
         )
     }
@@ -38,7 +36,8 @@ struct BillSlipContent: Equatable {
     /// The sponsor on the slip's stub.
     struct Sponsor: Equatable {
         let name: String
-        let party: PoliticalParty
+        /// Nil for a sponsor from the bill's own details whose party is not D, R or I: no disc, no letter.
+        let party: PoliticalParty?
         /// The seat, for VoiceOver only: the slip shows name and party letter, the sentence the whole
         /// spoken form (project decision of 2026-10-21: one spoken form everywhere, slips included).
         var chamber: CongressChamber? = nil
@@ -48,7 +47,7 @@ struct BillSlipContent: Equatable {
 
         init(
             name: String,
-            party: PoliticalParty,
+            party: PoliticalParty?,
             chamber: CongressChamber? = nil,
             stateCode: String? = nil,
             district: String? = nil,
@@ -63,14 +62,26 @@ struct BillSlipContent: Equatable {
         }
 
         init(member: CongressMember) {
+            self.init(content: BillSponsorRow.Content(member: member))
+        }
+
+        /// The sponsor the bill page's Sponsor section names, without its note.
+        init(content: BillSponsorRow.Content) {
             self.init(
-                name: member.name,
-                party: member.party,
-                chamber: CongressMemberLabel.chamber(named: member.chamber),
-                stateCode: member.stateCode ?? member.state,
-                district: member.district,
-                photoURL: member.imageUrl
+                name: content.name,
+                party: content.party,
+                chamber: content.chamber,
+                stateCode: content.stateCode,
+                district: content.district,
+                photoURL: content.photoURL
             )
+        }
+
+        /// The sponsor of `bill`: the member the members manifest lists, else the sponsor the bill's own details
+        /// name (REL-46 A3), with no photo (`BillSponsorRow.Content.sponsor(of:)`). Nil when neither names one.
+        init?(sponsorOf bill: Bill) {
+            guard let content = BillSponsorRow.Content.sponsor(of: bill) else { return nil }
+            self.init(content: content)
         }
 
         /// "Sponsor: Representative Jordan Ellis, Republican, Texas's 7th district", the bill page's
@@ -438,7 +449,8 @@ struct BillSlip: View {
         let name = Text(sponsor.name)
             .font(TextRole.subheadline.font(size: nameSize))
             .foregroundStyle(BillboardColors.primaryText)
-        let letter = Text("\u{00A0}·\u{00A0}\(sponsor.party.letter)")
+        guard let party = sponsor.party else { return name }
+        let letter = Text("\u{00A0}·\u{00A0}\(party.letter)")
             .font(TextRole.docket.font(size: letterSize))
             .tracking(TextRole.docket.trackingEm * letterSize)
             .foregroundStyle(BillboardColors.dimText)

@@ -292,13 +292,29 @@ struct BillFrontMatter: View {
 // MARK: - Sponsor
 
 /// The sponsor (spec 4.30): a row with the member's monogram (or photo) and party disc, the name, the
-/// letter-led affiliation and a chevron, linking to the member's page. Shown only when the sponsor is in
-/// the members manifest.
+/// letter-led affiliation and a chevron, linking to the member's page, when the sponsor is in the members
+/// manifest. A sponsor it does not list is named from the bill's own sponsor details (REL-46 A3; project
+/// decision D70) in the same row with no link and no chevron, and, once the members list can tell
+/// (`sponsorLeftCongress`), "No longer in Congress." under the affiliation (D72).
 struct BillSponsorSection: View {
     let bill: Bill
     var showsRule = true
+    /// The members list has loaded, looks like a whole Congress and does not name the sponsor
+    /// (`sponsorLeftCongress(_:in:)`): a sponsor from the bill's own details then says "No longer in Congress."
+    var sponsorLeftCongress = false
 
     static let title = "Sponsor"
+    /// Under the affiliation of a sponsor named from the bill's own details, once the members list can tell they left
+    /// Congress (D72).
+    static let leftCongressNote = "No longer in Congress."
+
+    /// What the section shows.
+    enum Shown {
+        /// A sponsor the members manifest lists: the row opens their page.
+        case member(BillSponsorRow.Content, manifest: CongressMemberManifestItem)
+        /// A sponsor it does not list, from the bill's own sponsor details: the row opens nothing.
+        case fromBill(BillSponsorRow.Content)
+    }
 
     /// The sponsor and the manifest row the member page opens with, when both are known.
     private static func sponsor(for bill: Bill) -> (member: CongressMember, manifest: CongressMemberManifestItem)? {
@@ -308,23 +324,69 @@ struct BillSponsorSection: View {
         return (member, manifest)
     }
 
+    /// The listed member when the members manifest has them, else the sponsor from the bill's own details, with
+    /// "No longer in Congress." when `sponsorLeftCongress`. Nil when neither names a sponsor.
+    static func shown(for bill: Bill, sponsorLeftCongress: Bool = false) -> Shown? {
+        if let sponsor = sponsor(for: bill) {
+            return .member(BillSponsorRow.Content(member: sponsor.member), manifest: sponsor.manifest)
+        }
+        return BillSponsorRow.Content(sponsorDetailOf: bill, leftCongress: sponsorLeftCongress).map(Shown.fromBill)
+    }
+
     /// Whether the page shows the section (so it knows which section comes first under the double rule).
     static func isShown(for bill: Bill) -> Bool {
-        sponsor(for: bill) != nil
+        shown(for: bill) != nil
+    }
+
+    /// Whether the members list can say the bill's sponsor left Congress (D72): it can tell who left
+    /// (`CongressMembersManifestStore.canTellWhoLeft`: its last load got it, and it holds at least 400 voting House
+    /// members and 90 senators, so a list not loaded yet or a part of a new Congress says nothing) and does not name
+    /// them.
+    static func sponsorLeftCongress(_ bill: Bill, in members: CongressMembersManifestStore) -> Bool {
+        sponsorLeftCongress(bill, manifest: members.items, canTellWhoLeft: members.canTellWhoLeft)
+    }
+
+    static func sponsorLeftCongress(_ bill: Bill, manifest: [CongressMemberManifestItem], canTellWhoLeft: Bool) -> Bool {
+        guard canTellWhoLeft, bill.sponsorDetail != nil, let sponsorID = bill.sponsorMemberID else { return false }
+        return !lists(manifest, sponsorID)
+    }
+
+    /// Whether the members list on hand looks like a whole Congress (`CongressTabModel.rosterLooksComplete`) and does
+    /// not name the bill's sponsor, so only the bill's own details can name them. A list kept from the cache counts
+    /// too: this decides only whether a bill without the sponsor's details is fetched once more to look for them
+    /// (`BillsStore.needsSponsorDetailRecheck`), not what the page says (`sponsorLeftCongress`).
+    static func sponsorIsUnlisted(_ bill: Bill, in members: CongressMembersManifestStore) -> Bool {
+        sponsorIsUnlisted(bill, manifest: members.items)
+    }
+
+    static func sponsorIsUnlisted(_ bill: Bill, manifest: [CongressMemberManifestItem]) -> Bool {
+        guard let sponsorID = bill.sponsorMemberID, CongressTabModel.rosterLooksComplete(manifest) else { return false }
+        return !lists(manifest, sponsorID)
+    }
+
+    /// Whether `manifest` names the member `memberID`.
+    private static func lists(_ manifest: [CongressMemberManifestItem], _ memberID: UUID) -> Bool {
+        manifest.contains { UUID.deterministic(from: $0.id) == memberID }
     }
 
     var body: some View {
-        if let sponsor = Self.sponsor(for: bill) {
-            let row = BillSponsorRow.Content(member: sponsor.member)
+        switch Self.shown(for: bill, sponsorLeftCongress: sponsorLeftCongress) {
+        case let .member(row, manifest):
             RecordSection(Self.title, showsRule: showsRule) {
                 NavigationLink {
-                    CongressMemberProfileLoaderView(manifest: sponsor.manifest)
+                    CongressMemberProfileLoaderView(manifest: manifest)
                 } label: {
                     BillSponsorRow(content: row)
                 }
                 .buttonStyle(RowButtonStyle())
                 .accessibilityLabel(row.accessibilityLabel)
             }
+        case let .fromBill(row):
+            RecordSection(Self.title, showsRule: showsRule) {
+                BillSponsorRow(content: row, isLinked: false)
+            }
+        case nil:
+            EmptyView()
         }
     }
 }
@@ -334,23 +396,28 @@ struct BillSponsorSection: View {
 /// disc on a ring of the document, the name in the `name` role, "R · HOUSE · TX-7" in the docket face, and
 /// a chevron, with no roll-sheet insets since it sits in a ruled section. At accessibility sizes it stacks
 /// as every member row does: the monogram and the chevron on the first line, then the name and the
-/// affiliation across the whole width.
+/// affiliation across the whole width. A sponsor from the bill's own details (`isLinked` false) has no
+/// page to open, so no chevron.
 struct BillSponsorRow: View {
     struct Content: Equatable {
         let name: String
-        let party: PoliticalParty
+        /// Nil for a sponsor from the bill's own details whose party is not D, R or I: no disc, no letter.
+        let party: PoliticalParty?
         var chamber: CongressChamber? = nil
         var stateCode: String? = nil
         var district: String? = nil
         var photoURL: URL? = nil
+        /// A line under the affiliation, said after the sponsor: "No longer in Congress." (D72).
+        var note: String? = nil
 
         init(
             name: String,
-            party: PoliticalParty,
+            party: PoliticalParty?,
             chamber: CongressChamber? = nil,
             stateCode: String? = nil,
             district: String? = nil,
-            photoURL: URL? = nil
+            photoURL: URL? = nil,
+            note: String? = nil
         ) {
             self.name = name
             self.party = party
@@ -358,6 +425,7 @@ struct BillSponsorRow: View {
             self.stateCode = stateCode
             self.district = district
             self.photoURL = photoURL
+            self.note = note
         }
 
         init(member: CongressMember) {
@@ -371,34 +439,87 @@ struct BillSponsorRow: View {
             )
         }
 
+        /// The sponsor the bill's own details name (REL-46 A3), for one the members manifest does not list: the name,
+        /// the party from its letter, the chamber (`sponsorChamber(title:bill:)`) and the seat, with no photo, so the
+        /// row draws the initials. `leftCongress` adds "No longer in Congress." Nil when the bill has no details, or
+        /// has details of another member than its sponsor (`sponsorMemberID`): a bill whose first sponsor changed keeps
+        /// the details it held when a newer copy has none, and those name the earlier sponsor.
+        init?(sponsorDetailOf bill: Bill, leftCongress: Bool = false) {
+            guard let detail = bill.sponsorDetail, let sponsorID = bill.sponsorMemberID, detail.memberID == sponsorID,
+                  let name = detail.name.trimmedNonEmpty else { return nil }
+            let chamber = Self.sponsorChamber(title: detail.title, bill: bill)
+            self.init(
+                name: name,
+                party: PoliticalParty.from(raw: detail.party),
+                chamber: chamber,
+                stateCode: detail.state,
+                district: chamber == .senate ? nil : detail.district,
+                note: leftCongress ? BillSponsorSection.leftCongressNote : nil
+            )
+        }
+
+        /// The bill's sponsor: the member the members manifest lists, else the sponsor the bill's own details name
+        /// (`init(sponsorDetailOf:)`, with no note). Nil when neither names one.
+        static func sponsor(of bill: Bill) -> Content? {
+            if let member = bill.sponsorMemberID.flatMap({ CongressService.congressMember(for: $0) }) {
+                return Content(member: member)
+            }
+            return Content(sponsorDetailOf: bill)
+        }
+
+        /// The chamber of a sponsor from the bill's own details: from the title Congress.gov gives them on the bill
+        /// (Sen is the Senate; Rep, Del and ResComm the House, so a delegate and a resident commissioner are said
+        /// "Representative", as the members list's are), else from the bill's type (an H.R. or H.Res. has a House
+        /// sponsor). A House sponsor with no district stays in the House: the seat is unknown, not the Senate's.
+        static func sponsorChamber(title: String?, bill: Bill) -> CongressChamber? {
+            switch title?.trimmedNonEmpty?.lowercased() {
+            case "sen":
+                return .senate
+            case "rep", "del", "rescomm":
+                return .house
+            default:
+                let typeCode = BillDisplayFormatting.billTypeCode(billType: bill.billType, billNumber: bill.billID, guid: bill.guid)
+                switch typeCode?.first {
+                case "h": return .house
+                case "s": return .senate
+                default: return nil
+                }
+            }
+        }
+
         /// "R · House · TX-7".
         var affiliation: String? {
             CongressMemberLabel.affiliation(party: party, state: stateCode, district: district, chamber: chamber)
         }
 
         /// "Sponsor: Representative Jordan Ellis, Republican, Texas's 7th district", in the one spoken form
-        /// (`CongressMemberLabel.spokenDescription`).
+        /// (`CongressMemberLabel.spokenDescription`), then the note: "… Texas's 7th district. No longer in Congress."
         var accessibilityLabel: String {
-            "\(BillSponsorSection.title): " + CongressMemberLabel.spokenDescription(
+            let sponsor = "\(BillSponsorSection.title): " + CongressMemberLabel.spokenDescription(
                 name: name,
                 party: party,
                 state: stateCode,
                 district: district,
                 chamber: chamber
             )
+            guard let note else { return sponsor }
+            return SpokenSentences.join([sponsor, note])
         }
     }
 
     let content: Content
+    /// The row opens the member's page: the chevron shows.
+    var isLinked = true
 
     var body: some View {
         MemberRollRow(
             name: content.name,
             party: content.party,
             affiliation: content.affiliation,
+            note: content.note,
             photoURL: content.photoURL,
             monogramSize: .roll,
-            trailing: .chevron,
+            trailing: isLinked ? .chevron : .none,
             insets: EdgeInsets(),
             groundColor: BillboardColors.document,
             accessibilityLabel: content.accessibilityLabel
@@ -730,6 +851,7 @@ struct BillCompanionMembersSection: View {
     static let title = "In Congress"
 
     @EnvironmentObject private var billsStore: BillsStore
+    @EnvironmentObject private var congressManifestStore: CongressMembersManifestStore
     @State private var failedMembers: Set<String> = []
 
     var body: some View {
@@ -790,10 +912,11 @@ struct BillCompanionMembersSection: View {
     }
 
     /// Loads each member whose details are missing or stale, one at a time; a member still without
-    /// details afterwards shows "Details unavailable".
+    /// details afterwards shows "Details unavailable". A member whose details are current is fetched
+    /// once more when they hold none of a sponsor the members list no longer names (REL-46 A3).
     @MainActor
     private func loadMissingMembers() async {
-        for member in group.memberGuids where !isCurrent(member) {
+        for member in group.memberGuids where !isCurrent(member) || rechecksSponsorDetail(member) {
             guard !Task.isCancelled else { return }
             await loadMember(member)
             guard !Task.isCancelled else { return }
@@ -803,11 +926,23 @@ struct BillCompanionMembersSection: View {
         }
     }
 
+    /// Whether the members list looks whole and does not name the sponsor of `bill`
+    /// (`BillSponsorSection.sponsorIsUnlisted`).
+    private func sponsorIsUnlisted(_ bill: Bill) -> Bool {
+        BillSponsorSection.sponsorIsUnlisted(bill, in: congressManifestStore)
+    }
+
+    /// The member's loaded bill is fetched once more for its sponsor's details (`BillsStore.needsSponsorDetailRecheck`).
+    private func rechecksSponsorDetail(_ member: String) -> Bool {
+        guard let bill = memberBill(member) else { return false }
+        return billsStore.needsSponsorDetailRecheck(bill, sponsorIsUnlisted: sponsorIsUnlisted(bill))
+    }
+
     /// Hydrates the member's loaded bill, or fetches and stores its processed bill.
     @MainActor
     private func loadMember(_ member: String) async {
         if let bill = memberBill(member) {
-            _ = await billsStore.ensureHydrated(billID: bill.id, reportsError: false)
+            _ = await billsStore.ensureHydrated(billID: bill.id, reportsError: false, sponsorIsUnlisted: sponsorIsUnlisted(bill))
             return
         }
         do {
@@ -829,7 +964,7 @@ struct BillCompanionMemberRow: View {
     let isHydrated: Bool
     /// Loading the member's details failed.
     let isUnavailable: Bool
-    /// The member bill's sponsor, when the members manifest has them (`sponsor(for:)`).
+    /// The member bill's sponsor, from the members manifest or the bill's own details (`sponsor(for:)`).
     var sponsor: BillSponsorRow.Content? = nil
     /// Decides whether the member's Congress has ended and is older than the one in office (REL-46).
     var now: Date = CongressCalendar.now()
@@ -839,11 +974,10 @@ struct BillCompanionMemberRow: View {
     static let sponsorLabel = "Sponsor"
     static let latestActionLabel = "Latest action"
 
-    /// The member bill's sponsor from the members manifest, or nil.
+    /// The member bill's sponsor: from the members manifest, else from the bill's own details, as the Sponsor section
+    /// names them (REL-46 A3; `BillSponsorRow.Content.sponsor(of:)`). Nil when neither names one.
     static func sponsor(for bill: Bill) -> BillSponsorRow.Content? {
-        guard let sponsorID = bill.sponsorMemberID,
-              let member = CongressService.congressMember(for: sponsorID) else { return nil }
-        return BillSponsorRow.Content(member: member)
+        BillSponsorRow.Content.sponsor(of: bill)
     }
 
     private var number: String {

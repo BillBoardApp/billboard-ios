@@ -91,6 +91,47 @@ final class BillCardVoteCountTests: XCTestCase {
         }
     }
 
+    /// A slip names a sponsor the members list does not from the bill's own details (REL-46 A3), as the bill page
+    /// does: the name and party letter on the stub, the initials with no photo, and VoiceOver's one spoken form,
+    /// "Sponsor: Representative Avery Quinn, Republican, Texas's 7th district". A bill without the details (a manifest
+    /// row not yet loaded, D70) shows no sponsor.
+    func testASlipNamesASponsorWhoLeftCongressFromTheBillsOwnDetails() throws {
+        let detail = Bill.SponsorDetail(bioguideId: "X000401", name: "Avery Quinn", title: "Rep", party: "R", state: "TX", district: "07")
+        let bill = Bill(
+            title: "Clean Energy Reporting Act",
+            category: "Energy",
+            soWhat: "",
+            billStatus: .new,
+            guid: Self.single,
+            congress: "119",
+            billType: "hr",
+            billID: "1234",
+            sponsorMemberID: UUID.deterministic(from: detail.bioguideId),
+            sponsorDetail: detail,
+            userVoted: false,
+            isProcessedDetailHydrated: true
+        )
+        let sponsor = try XCTUnwrap(BillSlipContent.Sponsor(sponsorOf: bill))
+        XCTAssertEqual(sponsor, BillSlipContent.Sponsor(name: "Avery Quinn", party: .republican, chamber: .house, stateCode: "TX", district: "07"))
+        XCTAssertNil(sponsor.photoURL)
+        let sentence = "Sponsor: Representative Avery Quinn, Republican, Texas's 7th district"
+        XCTAssertEqual(sponsor.spokenSentence, sentence)
+
+        // A day of the 119th Congress, so the slip has no ended stamp and no Congress tag.
+        let october = try XCTUnwrap(FlexibleISO8601.parse("2026-10-15T16:00:00Z"))
+        let content = BillSlipContent(bill: bill, profile: userStore.profile, sponsor: sponsor, now: october)
+        XCTAssertEqual(content.accessibilityLabel(), "Clean Energy Reporting Act. House bill 1234. New. \(sentence).")
+
+        let card = BillCard(bill: bill).frame(width: 390).environmentObject(userStore)
+        let text = AccessibilityTreeText.text(of: card)
+        XCTAssertTrue(text.contains("\(sentence)."), text)
+        XCTAssertFalse(text.contains("No longer in Congress"), "the note is the bill page's only: \(text)")
+
+        var manifestRow = bill
+        manifestRow.sponsorDetail = nil
+        XCTAssertNil(BillSlipContent.Sponsor(sponsorOf: manifestRow))
+    }
+
     private func render<Content: View>(_ view: Content, scheme: ColorScheme) throws -> CGImage {
         let renderer = ImageRenderer(content: view.frame(width: 390).environment(\.colorScheme, scheme))
         renderer.scale = 1

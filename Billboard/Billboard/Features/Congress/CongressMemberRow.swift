@@ -103,6 +103,9 @@ struct MemberRollRow: View {
     let party: PoliticalParty?
     /// "D · Senate · VA" (`CongressMemberLabel.affiliation`).
     let affiliation: String?
+    /// A line under the affiliation in the `caption` role (`ink3`): the bill page's "No longer in Congress." for a
+    /// sponsor the members list no longer names (REL-46 A3). The row's label says it too.
+    var note: String? = nil
     let photoURL: URL?
     var monogramSize: MemberMonogram.Size = .row
     var trailing: Trailing = .chevron
@@ -146,6 +149,7 @@ struct MemberRollRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 nameText
                 affiliationText
+                noteText
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -178,6 +182,7 @@ struct MemberRollRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 nameText
                 affiliationText
+                noteText
                 if case let .figure(count) = trailing, let figureText {
                     Text(figureText)
                         .textRole(.body)
@@ -209,6 +214,17 @@ struct MemberRollRow: View {
         if let affiliation {
             Text(CongressMemberLabel.docketText(affiliation))
                 .textRole(.docket)
+                .foregroundStyle(BillboardColors.dimText)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder
+    private var noteText: some View {
+        if let note {
+            Text(note)
+                .textRole(.caption)
                 .foregroundStyle(BillboardColors.dimText)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
