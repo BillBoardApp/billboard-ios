@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import Billboard
 
@@ -375,6 +376,134 @@ final class PushNotificationPayloadTests: XCTestCase {
         XCTAssertTrue(old.notifyAlert)
         XCTAssertTrue(shows())
         XCTAssertNil(NotificationSettingsStore.savedSettings(defaults: defaults).notifyWeeklyBrief)
+    }
+
+    // MARK: - Where a tapped bill push lands (UX-35)
+
+    /// A tapped push about several bills opens Updates, at its root list, for outcomes (`passed`, `failed`), whose rows
+    /// Recent actions lists, and Bills, at its root, for new and updated bills and for `digest`, which the server sends
+    /// for several bills' actions in Congress and for several bills of different types. A push with no type or one the
+    /// app does not know opens Bills, as before. `alert` maps to Updates only as a safeguard: no bill push typed `alert`
+    /// reaches this mapping (`testTheServersSeveralBillsActionPushOpensBills`).
+    @MainActor
+    func testATappedPushAboutSeveralBillsOpensUpdatesForOutcomesAndBillsOtherwise() {
+        let expected: [(type: String?, tab: TabsBar.Tab)] = [
+            ("passed", .updates),
+            ("failed", .updates),
+            (" PASSED ", .updates),
+            ("alert", .updates),
+            ("new", .home),
+            ("updated", .home),
+            ("digest", .home),
+            (nil, .home),
+            ("", .home),
+            ("introduced", .home)
+        ]
+        for (type, tab) in expected {
+            let appState = AppState()
+            appState.selectedTab = TabsBar.Tab.profile.rawValue
+            var billBoardPath = NavigationPath()
+            billBoardPath.append("a bill page left open on Bills")
+            var updatesPath = NavigationPath()
+            updatesPath.append("a bill page left open on Updates")
+
+            PushDeepLinkRouter.openBillPush(
+                target: nil,
+                notificationType: type,
+                appState: appState,
+                billBoardPath: &billBoardPath,
+                updatesPath: &updatesPath
+            )
+
+            XCTAssertEqual(appState.selectedTab, tab.rawValue, String(describing: type))
+            XCTAssertEqual(PushDeepLinkRouter.tab(forSeveralBillsOfType: type), tab, String(describing: type))
+            if tab == .home {
+                XCTAssertTrue(billBoardPath.isEmpty, "\(String(describing: type)): Bills at its root")
+                XCTAssertEqual(updatesPath.count, 1, "\(String(describing: type)): Updates' own page is left as it was")
+            } else {
+                XCTAssertTrue(updatesPath.isEmpty, "\(String(describing: type)): Updates at its root list")
+                XCTAssertEqual(billBoardPath.count, 1, "\(String(describing: type)): Bills' own page is left as it was")
+            }
+        }
+    }
+
+    /// A push about one bill, or the members of one companion group, still opens that bill on Bills, whatever its type.
+    @MainActor
+    func testATappedPushAboutOneBillStillOpensTheBill() {
+        let target = BillLinkTarget(billID: UUID.deterministic(from: "BILLS-119hr77"), guid: "BILLS-119hr77")
+        for type in ["passed", "failed", "alert", "new", "updated", "digest", nil] as [String?] {
+            let appState = AppState()
+            appState.selectedTab = TabsBar.Tab.updates.rawValue
+            var billBoardPath = NavigationPath()
+            var updatesPath = NavigationPath()
+            updatesPath.append("a bill page left open on Updates")
+
+            PushDeepLinkRouter.openBillPush(
+                target: target,
+                notificationType: type,
+                appState: appState,
+                billBoardPath: &billBoardPath,
+                updatesPath: &updatesPath
+            )
+
+            XCTAssertEqual(appState.selectedTab, TabsBar.Tab.home.rawValue, String(describing: type))
+            XCTAssertEqual(billBoardPath.count, 1, "\(String(describing: type)): the bill page")
+            XCTAssertEqual(updatesPath.count, 1, "\(String(describing: type)): Updates' own page is left as it was")
+        }
+    }
+
+    /// The server sends a push about several bills' actions in Congress as `digest` ("Action on 2 Bills"), so its tap
+    /// opens Bills; a bill push typed `alert` takes the single-alert path, which names its first bill only.
+    @MainActor
+    func testTheServersSeveralBillsActionPushOpensBills() throws {
+        let suite = "push-payload-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { UserDefaults().removePersistentDomain(forName: suite) }
+        let payload = PushNotificationPayload(userInfo: [
+            "domain": "bill",
+            "billIds": ["BILLS-119hr77", "BILLS-119s570"],
+            "billCount": 2,
+            "notificationType": "digest"
+        ])
+        XCTAssertFalse(payload.isBillAlertRelevant)
+        PendingPushDeepLink.save(.digest(billIds: payload.allBillIds, notificationType: payload.notificationType.rawValue), defaults: defaults)
+
+        guard case .digest(let billIds, let notificationType) = try XCTUnwrap(PendingPushDeepLink.consume(defaults: defaults)) else {
+            return XCTFail("a bill push")
+        }
+        XCTAssertEqual(billIds, ["BILLS-119hr77", "BILLS-119s570"])
+        XCTAssertEqual(PushDeepLinkRouter.tab(forSeveralBillsOfType: notificationType), .home)
+
+        let alert = PushNotificationPayload(userInfo: [
+            "domain": "bill",
+            "billIds": ["BILLS-119hr77", "BILLS-119s570"],
+            "notificationType": "alert"
+        ])
+        XCTAssertTrue(alert.isBillAlertRelevant, "the single-alert path, not the mapping for several bills")
+        XCTAssertEqual(alert.normalizedBillGuid, "BILLS-119hr77")
+    }
+
+    /// A push about several bills that passed, in the server's shape (`domain`, `billIds`, `billCount`,
+    /// `notificationType`), as the tap saves it: the type survives the pending link, so the tap opens Updates.
+    @MainActor
+    func testTheServersSeveralBillsPassedPushOpensUpdates() throws {
+        let suite = "push-payload-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { UserDefaults().removePersistentDomain(forName: suite) }
+        let payload = PushNotificationPayload(userInfo: [
+            "domain": "bill",
+            "billIds": ["BILLS-119hr77", "BILLS-119s570"],
+            "billCount": 2,
+            "notificationType": "passed"
+        ])
+        XCTAssertFalse(payload.isBillAlertRelevant)
+        PendingPushDeepLink.save(.digest(billIds: payload.allBillIds, notificationType: payload.notificationType.rawValue), defaults: defaults)
+
+        guard case .digest(let billIds, let notificationType) = try XCTUnwrap(PendingPushDeepLink.consume(defaults: defaults)) else {
+            return XCTFail("a bill push")
+        }
+        XCTAssertEqual(billIds, ["BILLS-119hr77", "BILLS-119s570"])
+        XCTAssertEqual(PushDeepLinkRouter.tab(forSeveralBillsOfType: notificationType), .updates)
     }
 
     // MARK: - "Updated" pushes for companion groups (APPF-23)

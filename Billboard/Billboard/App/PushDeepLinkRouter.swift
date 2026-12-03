@@ -1,9 +1,11 @@
 import SwiftUI
 
 /// Routes pushes and deep links for `TabsBar`. It restores the cached bills at startup,
-/// reacts to bill, alert and manifest change notifications, and opens bill links on the
-/// Bills tab. Links that arrive before navigation is allowed wait in
-/// `PendingAppDeepLink` or `PendingPushDeepLink` and open once it is.
+/// reacts to bill, alert and manifest change notifications, opens bill links on the
+/// Bills tab, and opens a tapped push about several bills that passed or failed on Updates
+/// (`openBillPush`).
+/// Links that arrive before navigation is allowed wait in `PendingAppDeepLink` or
+/// `PendingPushDeepLink` and open once it is.
 struct PushDeepLinkRouter: ViewModifier {
     /// The title of a Congress action (`alert`) push that arrives without one (spec D 2.4.1).
     static let actionInCongressTitle = "Action in Congress"
@@ -15,6 +17,9 @@ struct PushDeepLinkRouter: ViewModifier {
     @ObservedObject var voteStore: BillVoteStore
 
     @Binding var billBoardPath: NavigationPath
+    /// Updates' stack: a tapped push about several bills that passed or failed opens Updates at its root list
+    /// (`openBillPush`).
+    @Binding var updatesPath: NavigationPath
     @Binding var profilePath: NavigationPath
     /// See `TabsBar.isReadyForDeepLinkNavigation`.
     let isReadyForDeepLinks: Bool
@@ -104,6 +109,54 @@ struct PushDeepLinkRouter: ViewModifier {
             return false
         }
         return true
+    }
+
+    /// Where a tapped bill push lands (UX-35, approved 2026-11-23). `target` is the bill it names
+    /// (`BillsStore.pushDeepLinkTarget(forGUIDs:)`): one bill, or the members of one companion group, opens that bill
+    /// on Bills, whatever the push's type. A push that names several bills goes by its type
+    /// (`tab(forSeveralBillsOfType:)`):
+    /// - `passed` and `failed`, outcomes that Updates lists as Recent actions, open Updates at its root list, as a
+    ///   second tap on the Updates tab does;
+    /// - `new`, `updated`, `digest`, none, or a type the app does not know open Bills at its root, as before. The
+    ///   server sends `digest` both for several bills with actions in Congress and for several bills of different
+    ///   types.
+    static func openBillPush(
+        target: BillLinkTarget?,
+        notificationType: String?,
+        appState: AppState,
+        billBoardPath: inout NavigationPath,
+        updatesPath: inout NavigationPath
+    ) {
+        if let target {
+            appState.selectedTab = TabsBar.Tab.home.rawValue
+            billBoardPath = NavigationPath()
+            billBoardPath.append(TabsBar.AppRoute.billDetail(target))
+            return
+        }
+        switch Self.tab(forSeveralBillsOfType: notificationType) {
+        case .updates:
+            appState.selectedTab = TabsBar.Tab.updates.rawValue
+            updatesPath = NavigationPath()
+        default:
+            appState.selectedTab = TabsBar.Tab.home.rawValue
+            billBoardPath = NavigationPath()
+        }
+    }
+
+    /// The tab a tapped push about several bills opens, by its `notificationType` (`openBillPush`): Updates for
+    /// `passed` and `failed`, Bills for every other type. `alert` maps to Updates only as a safeguard: the server sends
+    /// several bills' actions as `digest`, and a bill push typed `alert` takes the single-alert path
+    /// (`PushNotificationPayload.isBillAlertRelevant`), which opens its first bill. So `alert` reaches this mapping
+    /// only from a push without the `bill` domain.
+    static func tab(forSeveralBillsOfType notificationType: String?) -> TabsBar.Tab {
+        switch notificationType?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case PushNotificationPayload.NotificationType.passed.rawValue,
+             PushNotificationPayload.NotificationType.failed.rawValue,
+             PushNotificationPayload.NotificationType.alert.rawValue:
+            return .updates
+        default:
+            return .home
+        }
     }
 
     private func handleBillDidChange(_ note: Notification) {
@@ -319,13 +372,18 @@ struct PushDeepLinkRouter: ViewModifier {
             guard !trimmedIds.isEmpty else { return }
             let revoteGuids = clearVotesForUpdatedPush(guids: trimmedIds, notificationType: notificationType)
 
-            // One bill (or the members of one companion group, APPF-23): open it.
-            if let target = billsStore.pushDeepLinkTarget(forGUIDs: trimmedIds) {
+            // One bill (or the members of one companion group, APPF-23) opens on Bills. Several open Updates or Bills
+            // by the push's type (UX-35).
+            let target = billsStore.pushDeepLinkTarget(forGUIDs: trimmedIds)
+            Self.openBillPush(
+                target: target,
+                notificationType: notificationType,
+                appState: appState,
+                billBoardPath: &billBoardPath,
+                updatesPath: &updatesPath
+            )
+            if let target {
                 let id = target.billID
-                appState.selectedTab = TabsBar.Tab.home.rawValue
-                billBoardPath = NavigationPath()
-                billBoardPath.append(TabsBar.AppRoute.billDetail(target))
-
                 Task {
                     await billsStore.load(forceRefresh: true, mode: .manifestOnly, loadFullManifest: true)
                     for revoteGuid in revoteGuids {
@@ -337,10 +395,6 @@ struct PushDeepLinkRouter: ViewModifier {
                     }
                 }
             } else {
-                // Multiple bills: show the Bills tab so the user can see all of them
-                appState.selectedTab = TabsBar.Tab.home.rawValue
-                billBoardPath = NavigationPath()
-
                 Task {
                     await billsStore.load(forceRefresh: true, mode: .manifestOnly, loadFullManifest: true)
                     for revoteGuid in revoteGuids {

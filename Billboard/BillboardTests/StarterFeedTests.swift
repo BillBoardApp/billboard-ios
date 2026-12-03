@@ -65,11 +65,9 @@ final class StarterFeedTests: XCTestCase {
     ) -> Int {
         TabBadgeCalculator.counts(for: TabBadgeCalculator.Snapshot(
             activeManifestBills: bills,
-            allBills: bills,
-            alerts: [],
             dismissedBillIDs: dismissed,
-            readBillAlertIDs: [],
             userProfile: profile,
+            unseenRecentActionCount: 0,
             unreadDigestCount: 0,
             historyWindow: .oneWeek,
             voteStatesByBillID: [:],

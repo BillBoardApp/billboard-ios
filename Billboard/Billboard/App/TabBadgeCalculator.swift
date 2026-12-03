@@ -1,22 +1,23 @@
 import Foundation
 
-/// Badge counts for the tab bar: the new and updated bills on the Bills tab and unread items on
-/// Updates. `TabsBar` computes them off the main actor from a snapshot of its stores. For a profile
-/// that follows no topics or life areas the Bills badge counts the starter feed (spec D 2.5.4): at
-/// most `StarterFeed.cardLimit` cards, the same ones the list shows.
+/// Badge counts for the tab bar: the new and updated bills on the Bills tab and what is new on Updates. `TabsBar`
+/// computes them off the main actor from a snapshot of its stores. For a profile that follows no topics or life areas
+/// the Bills badge counts the starter feed (spec D 2.5.4): at most `StarterFeed.cardLimit` cards, the same ones the
+/// list shows.
 nonisolated enum TabBadgeCalculator {
     struct Snapshot: Sendable {
         let activeManifestBills: [Bill]
-        let allBills: [Bill]
-        let alerts: [BillAlert]
         let dismissedBillIDs: Set<UUID>
-        let readBillAlertIDs: Set<UUID>
         let userProfile: UserProfile
+        /// Recent actions' rows not seen on Updates and not cleared (`RecentActionsStore.unseenRowCount`).
+        let unseenRecentActionCount: Int
+        /// 1 for an unread Weekly Brief from Sunday 10 AM to Monday midnight, New York time, else 0
+        /// (`WeeklyDigestStore.unreadDigestCount(digest:now:)`).
         let unreadDigestCount: Int
         let historyWindow: BillboardHistoryWindow
         let voteStatesByBillID: [String: VoteState]
         /// `BillsStore.companionGroupIndex` (APPF-23). With groups the Home badge counts one per
-        /// group card, and a vote on one member clears the others from the Updates badge. Empty: per bill.
+        /// group card. Empty: per bill.
         var companions: CompanionGroupIndex = .empty
     }
 
@@ -39,7 +40,7 @@ nonisolated enum TabBadgeCalculator {
             HomePerfTimeline.mark(
                 "tab_badges_recalculated",
                 detail: "home=\(homeBadgeCount) updates=\(updatesBadgeCount) manifest=\(snapshot.activeManifestBills.count) " +
-                    "bills=\(snapshot.allBills.count) alerts=\(snapshot.alerts.count) elapsedMs=\(elapsedMs)"
+                    "elapsedMs=\(elapsedMs)"
             )
         }
         #endif
@@ -76,26 +77,10 @@ nonisolated enum TabBadgeCalculator {
         )
     }
 
-    /// The Updates badge, through `UpdatesDerivation.badgeCount`, which for now counts the decided bills and the
-    /// actions Updates listed before UX-35 (`UpdatesDerivation.feedSnapshot`, feature review N5), plus an unread Weekly
-    /// Brief; it moves to Recent actions' unseen rows next (D64). The bill lookup keeps the first bill for an id, as
-    /// `BillsStore.bill(for:)` does.
+    /// The Updates badge (UX-35, approved 2026-11-23): Recent actions' rows not seen since Updates was last opened and
+    /// not cleared, plus 1 for an unread Weekly Brief on Sunday from 10 AM and on Monday, New York time. Nothing else
+    /// counts: not the bills that passed or failed on the topics followed, and not the alerts kept from pushes.
     private static func computeUpdatesBadgeCount(for snapshot: Snapshot) -> Int {
-        let bills = snapshot.allBills
-        let voteLookup = voteLookup(for: snapshot.voteStatesByBillID)
-        let billsByID = Dictionary(bills.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-
-        return UpdatesDerivation.badgeCount(
-            bills: bills,
-            alerts: snapshot.alerts,
-            dismissedBillIDs: snapshot.dismissedBillIDs,
-            readBillAlertIDs: snapshot.readBillAlertIDs,
-            userProfile: snapshot.userProfile,
-            unreadDigestCount: snapshot.unreadDigestCount,
-            voteLookup: voteLookup,
-            billLookup: { billID in billsByID[billID] },
-            companions: snapshot.companions,
-            historyWindow: snapshot.historyWindow
-        )
+        max(0, snapshot.unseenRecentActionCount) + max(0, snapshot.unreadDigestCount)
     }
 }

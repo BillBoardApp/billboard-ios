@@ -403,11 +403,10 @@ struct TabsBar: View {
     private func makeTabBadgeRefreshSnapshot() -> TabBadgeCalculator.Snapshot {
         TabBadgeCalculator.Snapshot(
             activeManifestBills: billsStore.activeManifestBills,
-            allBills: billsStore.bills,
-            alerts: billAlertsStore.alerts,
             dismissedBillIDs: readState.dismissedBillIDs,
-            readBillAlertIDs: readState.readBillAlertIDs,
             userProfile: userStore.profile,
+            // Updates counts Recent actions' rows not seen and not cleared (UX-35, approved 2026-11-23).
+            unseenRecentActionCount: recentActionsStore.unseenRowCount,
             // The brief counts on Sunday and Monday only (UX-28): worked out for the time of each refresh, and
             // refreshed when the app becomes active.
             unreadDigestCount: WeeklyDigestStore.unreadDigestCount(digest: weeklyDigestStore.digest, now: Date()),
@@ -612,9 +611,6 @@ struct TabsBar: View {
             }
             // Your record, the Civic Rank sheet and the Civic Profile on a return to the app and a new day.
             .refreshesCivicStats(score: civicScoreStore, profile: civicProfileStore)
-            .onReceive(billsStore.$bills) { _ in
-                scheduleTabBadgeRefresh()
-            }
             .onReceive(billsStore.$activeManifestBills) { _ in
                 scheduleTabBadgeRefresh()
             }
@@ -622,13 +618,17 @@ struct TabsBar: View {
                 // The publisher fires before the store changes; the refresh reads the store later.
                 scheduleTabBadgeRefresh()
             }
-            .onReceive(billAlertsStore.$alerts) { _ in
-                scheduleTabBadgeRefresh()
-            }
             .onReceive(readState.$dismissedBillIDs) { _ in
                 scheduleTabBadgeRefresh()
             }
-            .onReceive(readState.$readBillAlertIDs) { _ in
+            // The Updates badge: Recent actions' rows, and the rows seen and cleared (UX-35).
+            .onReceive(recentActionsStore.$rows) { _ in
+                scheduleTabBadgeRefresh()
+            }
+            .onReceive(recentActionsStore.$seenRowIDs) { _ in
+                scheduleTabBadgeRefresh()
+            }
+            .onReceive(recentActionsStore.$clearedRowIDs) { _ in
                 scheduleTabBadgeRefresh()
             }
             .onReceive(billVoteStore.$statesByBillId) { _ in
@@ -642,6 +642,14 @@ struct TabsBar: View {
             }
             .onReceive(weeklyDigestStore.$digest) { _ in
                 scheduleTabBadgeRefresh()
+            }
+            // UX-35: a bill push that reaches the running app reads Recent actions again, once for a burst
+            // (`RecentActionsStore.refreshAfterBillPush`).
+            .onReceive(NotificationCenter.default.publisher(for: .billboardBillDidChange)) { _ in
+                recentActionsStore.refreshAfterBillPush()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .billboardBillAlertDidChange)) { _ in
+                recentActionsStore.refreshAfterBillPush()
             }
             .onReceive(NotificationCenter.default.publisher(for: .billboardWeeklyBriefPushReceived)) { note in
                 // UX-28: a Sunday push that arrives while the app runs reads the brief if it names another release. A
@@ -713,6 +721,7 @@ struct TabsBar: View {
                 appState: appState,
                 voteStore: billVoteStore,
                 billBoardPath: $billBoardPath,
+                updatesPath: $updatesPath,
                 profilePath: $profilePath,
                 isReadyForDeepLinks: isReadyForDeepLinkNavigation,
                 onCacheRestoreReady: {
@@ -760,6 +769,7 @@ struct TabsBar: View {
             deferredHomeQueueRefreshTask?.cancel()
             profileDependentReconciliationTask?.cancel()
             weeklyBriefReads.cancel()
+            recentActionsStore.cancelPushReads()
             UndoCenter.shared.commitPending()
         }
     }
