@@ -189,9 +189,9 @@ nonisolated struct BillsManifestItem: Codable, Hashable, Sendable {
         // and so does false (the server sends only true).
         vetoed = (try? container.decodeIfPresent(Bool.self, forKey: .vetoed)) == true ? true : nil
         // The facts are display-only too: in a cached copy, a value of the wrong type reads as absent, so it never fails
-        // the copy. A network or snapshot manifest is decoded through `UserAPIContractsV1.BillsManifest` instead, whose
-        // synthesized decoding fails the whole manifest on one; it relies on the server's type guards
-        // (billsManifestBuilder.ts toManifestEntry), as the veto flag does.
+        // the copy. A network or snapshot manifest is decoded
+        // through `UserAPIContractsV1.BillsManifest`, whose synthesized decoding fails on one; there
+        // `BillsService.decodeManifest` drops the malformed facts and decodes again.
         facts = Facts(
             isCommemorative: (try? container.decodeIfPresent(Bool.self, forKey: .isCommemorative)) == true ? true : nil,
             introducedDate: (try? container.decodeIfPresent(String.self, forKey: .introducedDate)) ?? nil,

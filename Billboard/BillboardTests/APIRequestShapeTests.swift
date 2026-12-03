@@ -167,9 +167,9 @@ final class APIRequestShapeTests: XCTestCase {
         XCTAssertEqual(transport.requests.map(\.authMode), [.autoFetch, .autoFetch])
         XCTAssertEqual(transport.requests.map(\.traceTimeline), [true, true])
         XCTAssertEqual(transport.requests.map(\.label), ["BillsService bills-manifest", "BillsService bills-manifest"])
-        // The full manifest asks for snapshot delivery (CAP-01); a windowed one does not.
-        XCTAssertEqual(transport.requests[0].queryParameters, ["delivery": "snapshot"])
-        XCTAssertEqual(transport.requests[1].queryParameters, ["updatedAfter": "2026-09-17T08:30:00.000Z"])
+        // The full manifest asks for snapshot delivery (CAP-01); a windowed one asks for updatedAfter; both ask for the facts (facts=1).
+        XCTAssertEqual(transport.requests[0].queryParameters, ["delivery": "snapshot", "facts": "1"])
+        XCTAssertEqual(transport.requests[1].queryParameters, ["updatedAfter": "2026-09-17T08:30:00.000Z", "facts": "1"])
     }
 
     @MainActor

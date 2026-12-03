@@ -12,6 +12,11 @@ extension BillsService {
         static let updatedAfter = "updatedAfter"
         static let delivery = "delivery"
         static let snapshotDelivery = "snapshot"
+        /// Asks for each bill's facts in an inline answer (a snapshot always carries them). The server adds
+        /// them only to a request that asks, and only this app version asks, so a row without them would
+        /// replace the cached row that has them.
+        static let facts = "facts"
+        static let factsRequested = "1"
     }
 
     nonisolated private enum ManifestLabel {
@@ -71,7 +76,7 @@ extension BillsService {
 
         let source = "windowed"
         let data = try await requestManifestPayload(
-            query: [ManifestQuery.updatedAfter: manifestQueryDate(updatedAfter)],
+            query: [ManifestQuery.updatedAfter: manifestQueryDate(updatedAfter), ManifestQuery.facts: ManifestQuery.factsRequested],
             label: ManifestLabel.request,
             source: source
         )
@@ -110,19 +115,62 @@ extension BillsService {
         return data
     }
 
+    nonisolated private static func decodeContract(_ data: Data, label: String) throws -> UserAPIContractsV1.BillsManifest {
+        try APIDecoding.decode(
+            UserAPIContractsV1.BillsManifest.self,
+            from: data,
+            decoder: .convertingFromSnakeCase(),
+            label: label
+        )
+    }
+
+    nonisolated private static func isBoolean(_ value: Any?) -> Bool {
+        guard let number = value as? NSNumber else { return false }
+        return CFGetTypeID(number) == CFBooleanGetTypeID()
+    }
+
+    /// The manifest JSON without any bill fact of the wrong type: a bad `isCommemorative`, date or
+    /// `latestAction` is removed (a `latestAction` keeps only a string `text`, and goes without a string
+    /// `actionDate`). Nil when the payload is not a manifest object.
+    nonisolated private static func droppingMalformedFacts(from data: Data) -> Data? {
+        guard var root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let bills = root["bills"] as? [[String: Any]] else { return nil }
+        let dates = ["introducedDate", "passedHouseOn", "passedSenateOn"]
+        root["bills"] = bills.map { bill -> [String: Any] in
+            var row = bill
+            if row["isCommemorative"] != nil, !Self.isBoolean(row["isCommemorative"]) {
+                row["isCommemorative"] = nil
+            }
+            for key in dates where row[key] != nil && !(row[key] is String) { row[key] = nil }
+            if var action = row["latestAction"] as? [String: Any], action["actionDate"] is String {
+                if action["text"] != nil, !(action["text"] is String) { action["text"] = nil }
+                row["latestAction"] = action
+            } else {
+                row["latestAction"] = nil
+            }
+            return row
+        }
+        return try? JSONSerialization.data(withJSONObject: root)
+    }
+
     /// Decodes a `BillsManifest`, whether the API returned it inline or it came from a snapshot.
     /// A decode failure is logged by `APIDecoding` and thrown as `invalidPayload("bills-manifest")`.
     nonisolated private static func decodeManifest(from data: Data, label: String, source: String) throws -> DecodedManifest {
         let manifest: UserAPIContractsV1.BillsManifest
         do {
-            manifest = try APIDecoding.decode(
-                UserAPIContractsV1.BillsManifest.self,
-                from: data,
-                decoder: .convertingFromSnakeCase(),
-                label: label
-            )
+            manifest = try decodeContract(data, label: label)
         } catch {
-            throw APIServiceError.invalidPayload(ManifestPath.manifest)
+            // The generated contract fails on a fact of the wrong type, which would lose the whole
+            // manifest. Drop such facts and decode once more; any other failure is thrown again.
+            guard let cleaned = droppingMalformedFacts(from: data) else {
+                throw APIServiceError.invalidPayload(ManifestPath.manifest)
+            }
+            AppLog.api.error("[\(label, privacy: .public)] manifest had a malformed fact; dropped it and decoded again")
+            do {
+                manifest = try decodeContract(cleaned, label: label)
+            } catch {
+                throw APIServiceError.invalidPayload(ManifestPath.manifest)
+            }
         }
         HomePerfTimeline.mark(
             "manifest_json_decoded",
@@ -148,7 +196,7 @@ extension BillsService {
         for attempt in 1...maxPointerRequests {
             let isRetry = attempt > 1
             let data = try await requestManifestPayload(
-                query: [ManifestQuery.delivery: ManifestQuery.snapshotDelivery],
+                query: [ManifestQuery.delivery: ManifestQuery.snapshotDelivery, ManifestQuery.facts: ManifestQuery.factsRequested],
                 label: ManifestLabel.request,
                 source: isRetry ? "full_retry" : "full"
             )
@@ -255,7 +303,10 @@ extension BillsService {
         let delta: DecodedManifest?
         do {
             let data = try await requestManifestPayload(
-                query: [ManifestQuery.updatedAfter: manifestQueryDate(generated.addingTimeInterval(-snapshotDeltaOverlap))],
+                query: [
+                    ManifestQuery.updatedAfter: manifestQueryDate(generated.addingTimeInterval(-snapshotDeltaOverlap)),
+                    ManifestQuery.facts: ManifestQuery.factsRequested
+                ],
                 label: label,
                 source: "snapshot_delta"
             )

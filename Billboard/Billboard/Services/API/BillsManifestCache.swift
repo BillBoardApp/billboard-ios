@@ -36,7 +36,8 @@ import os
 /// without them, since a windowed fetch brings only the rows inside it and Search and topic pages trust a full copy.
 /// The first App Store build that reads `data.v6` therefore ships only after both: the REL-56 clean-up, and S1's
 /// replay finished with its canary checked. Every 1.2 device then drops its copy and makes one full fetch, which
-/// brings every bill with its facts, and the copy keeps them. Bump again (v7, with the v6 keys in the legacy lists,
+/// brings every bill with its facts (the request asks for them with `facts=1`, as every manifest request does, since
+/// the server adds them only to a request that asks), and the copy keeps them. Bump again (v7, with the v6 keys in the legacy lists,
 /// and decide whether `BillsStore.vetoedFlagFullLoadKeyBase` moves too) if a build reading v6 reaches the App Store
 /// before either. A copy written without the facts still decodes, with none; TestFlight devices that already hold a
 /// v6 full copy keep it so until a full fetch replaces it.
