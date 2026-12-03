@@ -14,10 +14,12 @@ extension BillsStore {
     /// cannot answer gets one request, not one a week up to a year. The failed load's error shows with its
     /// retry, and the next refresh tries again.
     ///
-    /// A window up to 8 weeks is asked inline and a wider one is read from the snapshot
-    /// (`BillsService.ManifestWindow`). Once the store holds every bill, a wider window needs no request: the
-    /// loads that follow are not forced, so they reuse the manifest in memory while the cached copy is fresh,
-    /// and the snapshot is read once per widening, not once a week.
+    /// A window up to 8 weeks is one inline request, and its load is always forced, so a pull to refresh on an
+    /// empty list still fetches. A wider window is read from the snapshot (`BillsService.ManifestWindow`); once
+    /// the store holds every bill, its load is not forced, so it reuses the manifest in memory while the cached
+    /// copy is fresh, and the snapshot is read once per widening, not once a week. Each load returns with
+    /// `activeManifestBills` resolved for its window, also when the manifest did not change, so `hasPendingBills`
+    /// never reads the previous window's.
     func widenHistoryWindow(
         from window: BillboardHistoryWindow,
         widenFirst: Bool,
@@ -30,7 +32,7 @@ extension BillsStore {
             window = window.nextExpanded
             didWiden(window)
             let loaded = await loadReportingSuccess(
-                forceRefresh: !hasFullManifestCoverage,
+                forceRefresh: !hasFullManifestCoverage || window.timeInterval <= BillsService.ManifestWindow.maxInline,
                 mode: .manifestOnly,
                 historyWindow: window
             )
