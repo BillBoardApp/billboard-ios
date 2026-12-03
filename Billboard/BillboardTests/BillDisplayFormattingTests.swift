@@ -145,9 +145,9 @@ final class BillDisplayFormattingTests: XCTestCase {
     }
 
     func testTheSpokenNumberSaysAnOlderBillsCongress() {
-        XCTAssertEqual(SpokenForm.billNumber("H.R. 1", congressTag: "119th"), "House bill 1, 119th Congress")
-        XCTAssertEqual(SpokenForm.billNumber("H.R. 1", congressTag: nil), "House bill 1")
-        XCTAssertEqual(SpokenForm.billNumber("S.J.Res. 21", congressTag: " "), "Senate joint resolution 21")
+        XCTAssertEqual(SpokenForm.withCongress(SpokenForm.billNumber("H.R. 1"), congressTag: "119th"), "House bill 1, 119th Congress")
+        XCTAssertEqual(SpokenForm.withCongress(SpokenForm.billNumber("H.R. 1"), congressTag: nil), "House bill 1")
+        XCTAssertEqual(SpokenForm.withCongress(SpokenForm.billNumber("S.J.Res. 21"), congressTag: " "), "Senate joint resolution 21")
         XCTAssertEqual(
             SpokenForm.withCongress("House bill 10 and Senate bill 10", congressTag: "119th"),
             "House bill 10 and Senate bill 10, 119th Congress"

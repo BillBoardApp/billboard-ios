@@ -9,8 +9,6 @@ nonisolated struct UpdatesFeedSnapshot: Sendable {
     let failedBills: [Bill]
     let activeAlerts: [BillAlert]
 
-    static let empty = UpdatesFeedSnapshot(passedBills: [], failedBills: [], activeAlerts: [])
-
     /// Every bill and alert counted.
     var rowCount: Int { passedBills.count + failedBills.count + activeAlerts.count }
 }

@@ -72,7 +72,7 @@ final class UserDefaultsReadStateStore: ReadStateStore {
 }
 
 /// What the user has read and hidden on this device: read alerts, and dismissed bills (a skip on
-/// Bills or a Clear on Updates, spec D 2.1). Stored per user in `UserDefaults`; never sent to the
+/// Bills, spec D 2.1). Stored per user in `UserDefaults`; never sent to the
 /// server, so a skipped bill shows again on another device or after a reinstall.
 @MainActor
 final class AppReadState: ObservableObject {

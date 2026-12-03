@@ -76,9 +76,10 @@ nonisolated enum TabBadgeCalculator {
         )
     }
 
-    /// The Updates badge, through `UpdatesDerivation.badgeCount`, which counts the rows
-    /// `UpdatesDerivation.feedSnapshot` gives the list (feature review N5), plus an unread Weekly Brief. The bill
-    /// lookup keeps the first bill for an id, as `BillsStore.bill(for:)` does for the list.
+    /// The Updates badge, through `UpdatesDerivation.badgeCount`, which for now counts the decided bills and the
+    /// actions Updates listed before UX-35 (`UpdatesDerivation.feedSnapshot`, feature review N5), plus an unread Weekly
+    /// Brief; it moves to Recent actions' unseen rows next (D64). The bill lookup keeps the first bill for an id, as
+    /// `BillsStore.bill(for:)` does.
     private static func computeUpdatesBadgeCount(for snapshot: Snapshot) -> Int {
         let bills = snapshot.allBills
         let voteLookup = voteLookup(for: snapshot.voteStatesByBillID)
