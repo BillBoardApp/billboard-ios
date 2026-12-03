@@ -3,8 +3,10 @@ import Foundation
 
 /// What the member pages have read of members' records this session (UX-39d), so a second visit to a member sends no
 /// request: the pages of each member's record (public facts), and the signed-in user's own votes on the bills in it,
-/// kept for the account whose vote store asked. Held in memory only, and a member's record for an hour at most, so a
-/// page left open across a day still picks up new roll calls.
+/// kept for the account whose vote store asked. Held in memory only and emptied at sign-out and account deletion
+/// (`UserLocalDataPurge`). A member's record is reused for an hour: a page that shows after that (a new visit, or the
+/// page shown again on the way back from a bill) reads it again from the first page. A page that stays on screen
+/// keeps what it read.
 @MainActor
 final class CongressMemberRecordCache {
     static let shared = CongressMemberRecordCache()
@@ -68,9 +70,36 @@ final class CongressMemberRecordCache {
         yourVotes[bioguideId] = votes
     }
 
+    /// Drops every record and every account's votes (sign-out and account deletion).
     func removeAll() {
         records = [:]
         yourVotes = [:]
+    }
+}
+
+/// One read at a time, in turn. A call that finds a read out waits for it to end, then takes its turn: a page shown
+/// again before its cancelled read has ended reads on after that read, rather than stopping for the visit.
+@MainActor
+private final class ReadTurns {
+    private(set) var isTaken = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    /// Returns once the turn is this call's.
+    func take() async {
+        guard isTaken else {
+            isTaken = true
+            return
+        }
+        await withCheckedContinuation { waiting.append($0) }
+    }
+
+    /// Hands the turn to the call that has waited longest, or frees it.
+    func release() {
+        if waiting.isEmpty {
+            isTaken = false
+        } else {
+            waiting.removeFirst().resume()
+        }
     }
 }
 
@@ -81,8 +110,8 @@ final class CongressMemberRecordCache {
 /// on, up to 10 pages in all, so "voted alike" can count up to 1,000 bills. The user's own votes on those bills come
 /// from `POST /feedback-batch`, at most 500 bills a call (the server reads no more), so two calls at most. Neither the
 /// vote cache (500 rows from 90 days) nor `GET /account-data/votes` (throttled for all users together) is the source.
-/// Both reads are kept for the session (`CongressMemberRecordCache`), so a second visit sends nothing. A record longer
-/// than 10 pages hides the line rather than undercount it; Show more then reads on a page at a time.
+/// Both reads are kept for the session (`CongressMemberRecordCache`), so a second visit within the hour sends nothing.
+/// A record longer than 10 pages hides the line rather than undercount it; Show more then reads on a page at a time.
 ///
 /// INT-11: the page shows only the member's public record and the user's own votes. No other user's vote, count or
 /// result is read or shown.
@@ -122,7 +151,9 @@ final class CongressMemberRecordModel: ObservableObject {
     private let service: any CongressServicing
     private let votesService: any BillVotesServicing
     private let cache: CongressMemberRecordCache
-    private var isReadingYourVotes = false
+    /// The record's pages are read one at a time (`isReadingPages` says when one is out), and so are the user's votes.
+    private let pageTurns = ReadTurns()
+    private let yourVotesTurns = ReadTurns()
 
     init(
         bioguideId: String,
@@ -139,15 +170,29 @@ final class CongressMemberRecordModel: ObservableObject {
     // MARK: - Reading the record
 
     /// Reads the record: the first page, then on to 10 pages for "voted alike", each page shown as it comes. A record
-    /// read this session is not read again, and one cut short (the page was left) is read on from where it stopped.
+    /// read this session is not read again within the hour, and one cut short (the page was left) is read on from
+    /// where it stopped. After the hour, the page that shows again reads it again from the first page, and the user's
+    /// votes with it. A call made while a read is out (the page shown again before its cancelled read has ended)
+    /// waits for that read, then reads on.
     func load() async {
-        if let cached = cache.record(for: bioguideId), phase != .loaded || cached.pagesRead > record.pagesRead {
-            record = cached
-            phase = .loaded
-        }
-        guard !isReadingPages else { return }
+        await pageTurns.take()
         isReadingPages = true
-        defer { isReadingPages = false }
+        defer { endPageRead() }
+        guard !Task.isCancelled else { return }
+        if let cached = cache.record(for: bioguideId) {
+            if cached.readAt > record.readAt {
+                // Another visit's read, or a newer one than this page's: shown from the top.
+                startOver()
+                record = cached
+                phase = .loaded
+            } else if cached.readAt == record.readAt, cached.pagesRead > record.pagesRead {
+                // The same read, taken further by another visit.
+                record = cached
+            }
+        } else if phase == .loaded {
+            // Read an hour ago or more (the session's copy is gone): read again from the first page.
+            startOver()
+        }
         if phase != .loaded {
             phase = .loading
             guard await readPage() else { return }
@@ -155,6 +200,25 @@ final class CongressMemberRecordModel: ObservableObject {
         while record.nextCursor != nil, record.pagesRead < Self.votedAlikePageLimit {
             guard await readPage() else { return }
         }
+    }
+
+    /// Ends a read of the record's pages: the next call waiting takes its turn, or no read is out.
+    private func endPageRead() {
+        pageTurns.release()
+        if !pageTurns.isTaken {
+            isReadingPages = false
+        }
+    }
+
+    /// Forgets an older read of the record: its pages, the user's votes read with them, the rows shown and Show
+    /// more's failure.
+    private func startOver() {
+        record = CongressMemberRecordCache.Record(readAt: .distantPast)
+        yourVotes = CongressMemberRecordCache.YourVotes()
+        shownVoteCount = Self.rowsStep
+        shownBillCount = Self.rowsStep
+        pageFailed = false
+        phase = .loading
     }
 
     /// Try again after the first page failed.
@@ -243,9 +307,10 @@ final class CongressMemberRecordModel: ObservableObject {
 
     /// Reads the next page when Show more asked for rows not held and no read is out (Show more's Try again too).
     func readMoreIfNeeded() async {
-        guard phase == .loaded, isWaitingForVotes, !isReadingPages else { return }
+        guard phase == .loaded, isWaitingForVotes, !pageTurns.isTaken else { return }
+        await pageTurns.take()
         isReadingPages = true
-        defer { isReadingPages = false }
+        defer { endPageRead() }
         _ = await readPage()
     }
 
@@ -280,7 +345,7 @@ final class CongressMemberRecordModel: ObservableObject {
 
     /// What starts the read of the user's votes: once the record's pages stop coming, and again when Show more adds
     /// a page.
-    var yourVotesKey: String {
+    var yourVotesTrigger: String {
         "\(phase)|\(isReadingPages)|\(record.votes.count)"
     }
 
@@ -291,15 +356,17 @@ final class CongressMemberRecordModel: ObservableObject {
 
     /// Reads the user's own votes on the record's bills that were not read for this account this session: at most 500
     /// bills a call, so one or two calls for the 10 pages "voted alike" reads, and one for a page Show more adds. A
-    /// failed or cancelled call leaves its bills unread (the line stays hidden) for the next visit.
+    /// failed or cancelled call leaves its bills unread (the line stays hidden) for the next read. A call made while
+    /// a read is out waits for it, then asks only about the bills still unread.
     ///
     /// The answers are kept here, not in the vote store: the store writes each answer to its vote cache, which keeps
     /// 500 rows and drops the oldest, so up to 1,000 answers (mostly "not voted") would push out the user's own cached
     /// votes and the marks of votes not saved yet (APPF-30). The store is still read first (`yourVote(on:voteStore:)`).
     func readYourVotes(voteStore: BillVoteStore) async {
-        guard phase == .loaded, !isReadingPages, !isReadingYourVotes else { return }
-        isReadingYourVotes = true
-        defer { isReadingYourVotes = false }
+        guard phase == .loaded, !isReadingPages else { return }
+        await yourVotesTurns.take()
+        defer { yourVotesTurns.release() }
+        guard !Task.isCancelled, phase == .loaded, !isReadingPages else { return }
         var entry = cache.yourVotes(for: bioguideId, voteStore: voteStore)
         var seen = Set<String>()
         let missing = record.votes.map(\.guid).filter { !entry.asked.contains($0) && seen.insert($0).inserted }

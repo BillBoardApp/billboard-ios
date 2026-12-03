@@ -982,6 +982,92 @@ final class CongressRenderTests: XCTestCase {
         XCTAssertFalse(host.identifiers().contains(Copy.moreBillsIdentifier))
     }
 
+    /// `count` pages of the record, `perPage` Yea votes each (bills 1, 2, 3, ... in order), chained by plainly fake
+    /// cursors; no sponsored bills.
+    private func recordPages(_ count: Int, perPage: Int) -> [UserAPIContractsV1.CongressMemberRecord] {
+        (0..<count).map { index in
+            UserAPIContractsV1.CongressMemberRecord(
+                bioguideId: "D000001",
+                votes: (1...perPage).map { recordVote(index * perPage + $0, title: "Bill \(index * perPage + $0)", position: "Yea") },
+                nextCursor: index + 1 < count ? "sample-cursor_page-\(index + 2)" : nil,
+                sponsoredBills: index == 0 ? [] : nil,
+                sponsoredBillCount: index == 0 ? 0 : nil,
+                sponsoredBillCounts: nil
+            )
+        }
+    }
+
+    /// Show more past the 10 pages read: when its page fails, COULDN'T LOAD under the rows held, with Try again, which
+    /// reads that page.
+    func testShowMoresFailedPageSaysSoAndTryAgainReadsIt() {
+        typealias Copy = CongressMemberRecordCopy
+        let voteStore = recordVoteStore()
+        let service = FakeCongressService()
+        service.recordPages = recordPages(11, perPage: 1)
+        let record = loadedRecord(votes: [], bills: [], voteStore: voteStore, service: service)
+        XCTAssertEqual(service.recordRequests.count, 10)
+        let sections = NavigationStack {
+            CongressMemberRecordSections(record: record, memberName: "Jordan Ellis")
+        }
+        .environmentObject(voteStore)
+        let host = AccessibilityTreeText.Host(sections, size: CGSize(width: 390, height: 4000), settle: 0.3)
+        defer { host.close() }
+
+        service.recordError = URLError(.notConnectedToInternet)
+        XCTAssertTrue(host.activate(identifier: Copy.moreVotesIdentifier), host.text())
+        XCTAssertTrue(host.run(until: { host.label(ofIdentifier: Copy.moreRetryIdentifier) != nil }), host.text())
+        let text = host.text()
+        XCTAssertTrue(text.contains("Couldn't load. \(Copy.couldNotLoadTitle). \(Copy.couldNotLoadMessage)"), text)
+        XCTAssertEqual(host.label(ofIdentifier: Copy.moreRetryIdentifier), Copy.tryAgain)
+        XCTAssertNotNil(host.label(ofIdentifier: Copy.voteRowIdentifier(9)), "the rows held stay: \(text)")
+        XCTAssertNil(host.label(ofIdentifier: Copy.voteRowIdentifier(10)))
+        XCTAssertFalse(host.identifiers().contains(Copy.moreVotesIdentifier), text)
+        XCTAssertNil(host.label(ofIdentifier: Copy.retryIdentifier), "not the page's own error")
+
+        service.recordError = nil
+        XCTAssertTrue(host.activate(identifier: Copy.moreRetryIdentifier), host.text())
+        XCTAssertTrue(host.run(until: { host.label(ofIdentifier: Copy.voteRowIdentifier(10)) != nil }), host.text())
+        XCTAssertFalse(host.identifiers().contains(Copy.moreRetryIdentifier), host.text())
+        XCTAssertEqual(service.recordRequests.suffix(2).map(\.cursor), ["sample-cursor_page-11", "sample-cursor_page-11"])
+        XCTAssertEqual(service.recordRequests.count, 12)
+    }
+
+    /// The page as the loader shows it: the record read when the page shows, then the user's votes by the sections'
+    /// own task, once the pages stop coming. 3 pages: 3 record requests and exactly one `POST /feedback-batch` for
+    /// the 300 bills, none while the pages come and none after.
+    func testThePageReadsTheUsersVotesOnceWhenThePagesStopComing() {
+        typealias Copy = CongressMemberRecordCopy
+        let voteStore = recordVoteStore()
+        let service = FakeCongressService()
+        service.recordPages = recordPages(3, perPage: 100)
+        let yourVotes: [String: VoteType] = ["BILLS-119hr1": .yea, "BILLS-119hr2": .nay, "BILLS-119hr3": .yea]
+        let votesService = FakeBillVotesService()
+        votesService.batchResult = .success(yourVotes.mapValues {
+            .voted(BillVotesService.RemoteVote(vote: $0, votedAt: Date(timeIntervalSince1970: 1_780_000_000)))
+        })
+        let record = CongressMemberRecordModel(
+            bioguideId: "D000001",
+            service: service,
+            votesService: votesService,
+            cache: CongressMemberRecordCache()
+        )
+        let loaderPage = NavigationStack {
+            CongressMemberRecordSections(record: record, memberName: "Jordan Ellis")
+        }
+        .task { await record.load() }
+        .environmentObject(voteStore)
+        let host = AccessibilityTreeText.Host(loaderPage, size: CGSize(width: 390, height: 4000), settle: 0.3)
+        defer { host.close() }
+
+        XCTAssertTrue(host.run(until: { host.label(ofIdentifier: Copy.votedAlikeIdentifier) != nil }), host.text())
+        host.run(0.5)
+        XCTAssertEqual(host.label(ofIdentifier: Copy.votedAlikeIdentifier), "You and Jordan Ellis voted alike on 2 of 3 bills.")
+        XCTAssertEqual(service.recordRequests.count, 3)
+        XCTAssertEqual(votesService.batchRequests.count, 1, "one read of the user's votes")
+        XCTAssertEqual(Set(votesService.batchRequests.first ?? []).count, 300)
+        XCTAssertEqual(votesService.singleRequests, [])
+    }
+
     /// The record's sections in light and dark, at the default size, AX3 and AX5 (on the narrowest phone), with the
     /// voted-alike line, a "You voted", all four positions, an older bill and two Congresses of bills.
     func testTheRecordRendersInEveryVariant() throws {

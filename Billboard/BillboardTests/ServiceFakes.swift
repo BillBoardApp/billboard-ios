@@ -230,12 +230,13 @@ final class FakeCongressService: CongressServicing {
     var recordPages: [UserAPIContractsV1.CongressMemberRecord] = []
     /// When set, every record request fails with it.
     var recordError: Error?
-    /// When set, a record request waits until it opens (and throws `CancellationError` when its task is cancelled).
-    var holdRecord: CancellableGate?
+    /// When set, the request for `cursor` (nil: the first page) waits until `gate` opens, and throws
+    /// `CancellationError` when its task is cancelled, as a cancelled request does.
+    var holdRecord: (cursor: String?, gate: CancellableGate)?
 
     func getCongressMemberRecord(bioguideId: String, limit: Int, cursor: String?) async throws -> UserAPIContractsV1.CongressMemberRecord {
         recordRequests.append(RecordRequest(bioguideId: bioguideId, limit: limit, cursor: cursor))
-        if let holdRecord { try await holdRecord.wait() }
+        if let holdRecord, holdRecord.cursor == cursor { try await holdRecord.gate.wait() }
         if let recordError { throw recordError }
         if cursor == nil, let first = recordPages.first { return first }
         guard let index = recordPages.firstIndex(where: { $0.nextCursor == cursor }), index + 1 < recordPages.count else {

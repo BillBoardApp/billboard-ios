@@ -1161,6 +1161,8 @@ extension UserStore {
 @MainActor
 enum UserLocalDataPurge {
     static func purge(userId: String?, defaults: UserDefaults = .standard) {
+        // The member pages' records and the account's own votes read with them (UX-39d), held in memory.
+        CongressMemberRecordCache.shared.removeAll()
         guard let userId = userId.trimmedNonEmpty else {
             clearAllKnownUserData(defaults: defaults)
             return

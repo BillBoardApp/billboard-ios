@@ -37,7 +37,7 @@ struct CongressMemberRecordSections: View {
             }
         }
         // The user's own votes on the record's bills, once its pages stop coming (and for a page Show more adds).
-        .task(id: record.yourVotesKey) {
+        .task(id: record.yourVotesTrigger) {
             guard record.needsYourVotes else { return }
             await record.readYourVotes(voteStore: voteStore)
         }

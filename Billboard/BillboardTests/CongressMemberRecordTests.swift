@@ -431,6 +431,162 @@ final class CongressMemberRecordTests: XCTestCase {
         XCTAssertEqual(service.recordRequests.count, 2)
     }
 
+    /// A page that stays in the navigation stack (the member page under a bill) and shows again: within the hour it
+    /// sends nothing; after the hour it reads the record again from the first page, and the user's votes with it.
+    func testAPageShownAgainAfterAnHourReadsTheRecordAndYourVotesAgain() async {
+        var now = Date(timeIntervalSince1970: 1_780_000_000)
+        let cache = CongressMemberRecordCache(clock: { now })
+        let service = FakeCongressService()
+        service.recordPages = [page([vote(1), vote(2), vote(3)], next: nil)]
+        let votes = FakeBillVotesService()
+        votes.batchResult = answer([guid(1): .yea, guid(2): .yea, guid(3): .yea])
+        let store = makeVoteStore()
+        let model = makeModel(service, votes: votes, cache: cache)
+        await model.load()
+        await model.readYourVotes(voteStore: store)
+        XCTAssertEqual(model.votedAlike(voteStore: store), .init(alike: 3, shared: 3))
+
+        now += 59 * 60
+        await model.load()
+        XCTAssertFalse(model.needsYourVotes)
+        XCTAssertEqual(service.recordRequests.count, 1, "shown again within the hour: no request")
+        XCTAssertEqual(votes.batchRequests.count, 1)
+
+        // A new roll call since, on a fourth bill.
+        service.recordPages = [page([vote(4, "Nay"), vote(1), vote(2), vote(3)], next: nil)]
+        votes.batchResult = answer([guid(1): .yea, guid(2): .yea, guid(3): .yea, guid(4): .yea])
+        now += 2 * 60
+        await model.load()
+        XCTAssertEqual(service.recordRequests.map(\.cursor), [nil, nil], "read again from the first page")
+        XCTAssertEqual(model.phase, .loaded)
+        XCTAssertEqual(model.record.readAt, now)
+        XCTAssertEqual(model.record.votes.map(\.guid), [guid(4), guid(1), guid(2), guid(3)])
+        XCTAssertEqual(model.shownVotes.count, 4)
+        XCTAssertNil(model.votedAlike(voteStore: store), "the line waits for the user's votes on the new read")
+        XCTAssertTrue(model.needsYourVotes)
+
+        await model.readYourVotes(voteStore: store)
+        XCTAssertEqual(votes.batchRequests.count, 2)
+        XCTAssertEqual(Set(votes.batchRequests[1]), Set((1...4).map(guid)))
+        XCTAssertEqual(model.votedAlike(voteStore: store), .init(alike: 3, shared: 4))
+    }
+
+    /// Leaving the page while page 3 is out cancels the read: the 2 pages read are kept for the session. A new visit
+    /// reads on from page 3, and the page shown again takes what that visit read and sends nothing. 6 record
+    /// requests in all (10 at most), and one `POST /feedback-batch`.
+    func testLeavingThePageMidReadKeepsThePagesReadAndTheNextVisitReadsOn() async {
+        let service = FakeCongressService()
+        service.recordPages = pages(5)
+        service.holdRecord = (cursor: "sample-cursor_page-3", gate: CancellableGate())
+        let votes = FakeBillVotesService()
+        let store = makeVoteStore()
+        let cache = CongressMemberRecordCache()
+        let model = makeModel(service, votes: votes, cache: cache)
+
+        let visit = Task { await model.load() }
+        await waitUntil { service.recordRequests.count == 3 }
+        visit.cancel()
+        await visit.value
+
+        XCTAssertEqual(cache.record(for: "D000001")?.pagesRead, 2, "the 2 pages read are kept")
+        XCTAssertEqual(model.record.votes.count, 200)
+        XCTAssertEqual(model.phase, .loaded)
+        XCTAssertFalse(model.isReadingPages)
+        XCTAssertFalse(model.pageFailed, "a cancelled read is no failure")
+
+        service.holdRecord = nil
+        let next = makeModel(service, votes: votes, cache: cache)
+        await next.load()
+        await next.readYourVotes(voteStore: store)
+        XCTAssertEqual(service.recordRequests.map(\.cursor), [
+            nil, "sample-cursor_page-2", "sample-cursor_page-3",
+            "sample-cursor_page-3", "sample-cursor_page-4", "sample-cursor_page-5"
+        ])
+        XCTAssertEqual(next.record.votes.count, 500)
+        XCTAssertNil(next.record.nextCursor)
+        XCTAssertTrue(next.votedAlikeIsKnown)
+
+        await model.load()
+        await model.readYourVotes(voteStore: store)
+        XCTAssertEqual(service.recordRequests.count, 6, "the page shown again sends nothing")
+        XCTAssertEqual(model.record.pagesRead, 5)
+        XCTAssertEqual(votes.batchRequests.map(\.count), [500])
+    }
+
+    /// The page shown again before its cancelled read has ended: the new read waits for that one (sending nothing
+    /// meanwhile), then reads on from where it stopped, rather than stopping for the visit. The user's votes likewise:
+    /// a read while one is out waits for it.
+    func testAPageShownAgainBeforeItsCancelledReadEndsReadsOnAfterIt() async {
+        let service = FakeCongressService()
+        service.recordPages = pages(5)
+        service.holdRecord = (cursor: "sample-cursor_page-3", gate: CancellableGate())
+        let model = makeModel(service, votes: FakeBillVotesService(), cache: CongressMemberRecordCache())
+
+        let left = Task { await model.load() }
+        await waitUntil { service.recordRequests.count == 3 }
+        let shownAgainEnded = Flag()
+        let shownAgain = Task {
+            await model.load()
+            shownAgainEnded.isSet = true
+        }
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertFalse(shownAgainEnded.isSet, "it waits for the read out")
+        XCTAssertEqual(service.recordRequests.count, 3, "one read at a time")
+        XCTAssertTrue(model.isReadingPages)
+
+        service.holdRecord = nil
+        left.cancel()
+        await left.value
+        await shownAgain.value
+        XCTAssertEqual(service.recordRequests.map(\.cursor), [
+            nil, "sample-cursor_page-2", "sample-cursor_page-3",
+            "sample-cursor_page-3", "sample-cursor_page-4", "sample-cursor_page-5"
+        ])
+        XCTAssertEqual(model.record.pagesRead, 5)
+        XCTAssertNil(model.record.nextCursor)
+        XCTAssertFalse(model.isReadingPages)
+
+        let votes = FakeBillVotesService()
+        let hold = Gate()
+        votes.holdBatchFetch = hold
+        let store = makeVoteStore()
+        let withVotes = makeModel(service, votes: votes, cache: CongressMemberRecordCache())
+        service.recordPages = pages(1)
+        await withVotes.load()
+        let firstRead = Task { await withVotes.readYourVotes(voteStore: store) }
+        await waitUntil { votes.batchRequests.count == 1 }
+        let secondReadEnded = Flag()
+        let secondRead = Task {
+            await withVotes.readYourVotes(voteStore: store)
+            secondReadEnded.isSet = true
+        }
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertFalse(secondReadEnded.isSet, "it waits for the read out")
+        hold.open()
+        await firstRead.value
+        await secondRead.value
+        XCTAssertEqual(votes.batchRequests.count, 1, "nothing left to ask")
+        XCTAssertTrue(withVotes.votedAlikeIsKnown)
+    }
+
+    /// Sign-out and account deletion empty the session's records and the account's votes read with them.
+    func testSignOutEmptiesTheSessionsRecords() throws {
+        let cache = CongressMemberRecordCache.shared
+        let bioguideId = "T000001"
+        let store = makeVoteStore()
+        cache.store(CongressMemberRecordCache.Record(pagesRead: 1, readAt: cache.clock()), for: bioguideId)
+        cache.store(CongressMemberRecordCache.YourVotes(account: store, asked: [guid(1)], votes: [guid(1): .yea]), for: bioguideId)
+        XCTAssertNotNil(cache.record(for: bioguideId))
+
+        let suite = "CongressMemberRecordTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        UserLocalDataPurge.purge(userId: "record-cache-test", defaults: defaults)
+
+        XCTAssertNil(cache.record(for: bioguideId))
+        XCTAssertEqual(cache.yourVotes(for: bioguideId, voteStore: store).asked, [])
+    }
+
     // MARK: - Your vote
 
     /// "You voted" only for a real vote: the server's answer, or a newer vote in the vote store (Abstain included);
@@ -558,4 +714,19 @@ final class CongressMemberRecordTests: XCTestCase {
         XCTAssertEqual(groups.map(\.congress), [120, 119, nil])
         XCTAssertEqual(groups.map { $0.bills.map(\.guid) }, [["b", "e"], ["a", "d"], ["c"]])
     }
+
+    /// Lets other tasks run until `condition` holds (at most 1,000 turns).
+    private func waitUntil(_ condition: () -> Bool) async {
+        var turns = 0
+        while !condition(), turns < 1_000 {
+            turns += 1
+            await Task.yield()
+        }
+    }
+}
+
+/// Set from inside a task, read by the test.
+@MainActor
+private final class Flag {
+    var isSet = false
 }
