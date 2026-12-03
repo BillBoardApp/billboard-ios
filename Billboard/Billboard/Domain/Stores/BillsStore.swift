@@ -402,7 +402,20 @@ final class BillsStore: ObservableObject {
            service.cachedBillsManifestIsFresh(maxAge: ManifestCachePolicy.ttl),
            !manifestItems.isEmpty {
             let cachedManifestIsFull = service.cachedBillsManifestIsFull(maxAge: ManifestCachePolicy.ttl)
-            if loadFullManifest && !cachedManifestIsFull {
+            // The manifest in memory is every bill only when the store says so: `loadMore` reaching back more
+            // than 8 weeks caches the whole manifest as a full copy and keeps the store's window. The store then
+            // reads that copy, so it never claims every bill for its window (Search's "in every bill").
+            let cachedFullManifest = cachedManifestIsFull && !hasFullManifestCoverage
+                ? await Self.readCachedManifest(from: service).flatMap { $0.isEmpty ? nil : $0 }
+                : nil
+            let memoryHoldsEveryBill = cachedManifestIsFull && hasFullManifestCoverage
+            if let cachedFullManifest {
+                manifest = cachedFullManifest
+                HomePerfTimeline.mark("manifest_upgraded_to_cached_full", detail: "count=\(manifest.count)")
+                oldestFetchedDate = nil
+                canLoadMore = false
+                fullManifestCoverage = true
+            } else if loadFullManifest && !memoryHoldsEveryBill {
                 HomePerfTimeline.mark("manifest_request_started", detail: "source=full_refresh")
                 manifest = try await service.getBillsManifest(updatedAfter: nil)
                 HomePerfTimeline.mark("manifest_response_received", detail: "source=full_refresh count=\(manifest.count)")
@@ -413,12 +426,12 @@ final class BillsStore: ObservableObject {
                 manifest = manifestItems
                 HomePerfTimeline.mark(
                     "manifest_reused_in_memory",
-                    detail: "count=\(manifest.count) isFull=\(cachedManifestIsFull)"
+                    detail: "count=\(manifest.count) isFull=\(memoryHoldsEveryBill)"
                 )
-                if loadFullManifest || cachedManifestIsFull {
+                if memoryHoldsEveryBill {
                     oldestFetchedDate = nil
                     canLoadMore = false
-                    fullManifestCoverage = cachedManifestIsFull
+                    fullManifestCoverage = true
                 } else {
                     oldestFetchedDate = oldestFetchedDate ?? Date(timeIntervalSinceNow: -Self.updatedAfterInterval(for: historyWindow))
                     canLoadMore = true
@@ -789,7 +802,9 @@ final class BillsStore: ObservableObject {
 
     /// Load older bills by extending the date range further back.
     /// Each call extends by another selected Home history window. Once that reaches back more than 8 weeks,
-    /// `BillsService.getBillsManifest` reads it from the snapshot and returns only the window.
+    /// `BillsService.getBillsManifest` reads it from the snapshot and returns only the window. The store's
+    /// manifest stays its window until the next load, which reads the full copy that cached
+    /// (`fetchAndApplyManifest`).
     @Published private(set) var isLoadingMore: Bool = false
 
     func loadMore() async {

@@ -351,6 +351,38 @@ final class ManifestInlineWindowTests: XCTestCase {
         XCTAssertNil(store.loadErrorMessage)
         await waitForCacheWrite(scope: scope)
     }
+
+    /// "Load older bills" past 8 weeks caches the whole manifest (from the snapshot) and keeps the store's window. The
+    /// next load that reuses the store's manifest (a topic page's or Search's `ensureFullManifestLoaded`) reads that
+    /// copy rather than claim every bill for the window, with no request.
+    @MainActor
+    func testLoadMorePastEightWeeksThenEveryBillClaimsEveryBillOnlyWithEveryBill() async throws {
+        let now = Date()
+        let generatedAt = now.addingTimeInterval(-60 * 60)
+        let transport = RecordingTransport()
+        transport.responses = [manifest([(1, 3)], now: now), pointer(generatedAt: generatedAt), Data()]
+        snapshot(manifest([(1, 3), (2, 60), (3, 150)], now: now, generatedAt: generatedAt))
+        let (store, scope) = makeStore(SnapshotBackedBillsService(cache: cache, transport: transport))
+        await store.load(forceRefresh: true, historyWindow: BillboardHistoryWindow(rawValue: 56))
+        await waitForCacheWrite(scope: scope)
+
+        // At least a week further back than 8 weeks: read from the snapshot, which is cached as every bill.
+        await store.loadMore()
+        await waitForCacheWrite(scope: scope)
+        XCTAssertEqual(transport.requests.map { $0.queryParameters?["delivery"] }, [nil, "snapshot", nil])
+        XCTAssertEqual(cache.coverage(), .full)
+        XCTAssertFalse(store.hasFullManifestCoverage)
+        XCTAssertEqual(store.manifestItems.map(\.guid), ["BILLS-119hr1"])
+        XCTAssertTrue(store.bills.contains { $0.guid == "BILLS-119hr2" })
+
+        await store.ensureFullManifestLoaded()
+
+        XCTAssertTrue(store.hasFullManifestCoverage)
+        XCTAssertEqual(Set(store.manifestItems.map(\.guid)), ["BILLS-119hr1", "BILLS-119hr2", "BILLS-119hr3"])
+        XCTAssertEqual(transport.requests.count, 3, "the cached copy is read, not fetched again")
+        XCTAssertEqual(StubURLProtocol.requests.count, 1)
+        await waitForCacheWrite(scope: scope)
+    }
 }
 
 /// The live `BillsService` over a test's own manifest cache, a recording transport and `StubURLProtocol`'s snapshot
