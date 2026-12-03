@@ -90,6 +90,9 @@ protocol CongressServicing: Sendable {
     func getCongressMembersManifest() async throws -> [CongressMemberManifestItem]
     func cachedCongressMembersManifest() -> [CongressMemberManifestItem]?
     func cachedCongressMembersManifest(maxAge: TimeInterval) -> [CongressMemberManifestItem]?
+    /// One page of a member's public record (UX-39d, `GET /congress-member-record`); `cursor` is the page before's
+    /// `nextCursor`, nil for the first page.
+    func getCongressMemberRecord(bioguideId: String, limit: Int, cursor: String?) async throws -> UserAPIContractsV1.CongressMemberRecord
 }
 
 extension CongressService {
@@ -98,6 +101,10 @@ extension CongressService {
 
         func getCongressMembersManifest() async throws -> [CongressMemberManifestItem] {
             try await CongressService.getCongressMembersManifest()
+        }
+
+        func getCongressMemberRecord(bioguideId: String, limit: Int, cursor: String?) async throws -> UserAPIContractsV1.CongressMemberRecord {
+            try await CongressService.getCongressMemberRecord(bioguideId: bioguideId, limit: limit, cursor: cursor)
         }
 
         func cachedCongressMembersManifest() -> [CongressMemberManifestItem]? {

@@ -233,6 +233,65 @@ final class APIRequestShapeTests: XCTestCase {
         )
     }
 
+    /// UX-39d: `GET /congress-member-record` (signed in), the bioguide ID in capitals and the page size; a later page
+    /// sends the cursor as the page before gave it, and the first page sends none.
+    @MainActor
+    func testMemberRecordAsksForTheMembersPageWithItsCursor() async throws {
+        let transport = RecordingTransport()
+        let page = json(#"{"bioguideId":"D000001","votes":[]}"#)
+        transport.responses = [page, page]
+
+        _ = try await run(transport) {
+            try await CongressService.getCongressMemberRecord(bioguideId: " d000001 ", limit: 100, cursor: nil)
+        }
+        let record = try await run(transport) {
+            try await CongressService.getCongressMemberRecord(bioguideId: "D000001", limit: 100, cursor: "sample-cursor_page-2")
+        }
+
+        XCTAssertEqual(record.bioguideId, "D000001")
+        XCTAssertEqual(
+            transport.requests,
+            [
+                APIClient.Request(
+                    method: .get,
+                    path: "congress-member-record",
+                    queryParameters: ["bioguideId": "D000001", "limit": "100"],
+                    body: nil,
+                    label: "CongressService congress-member-record",
+                    authMode: .requireSignedIn,
+                    traceTimeline: false
+                ),
+                APIClient.Request(
+                    method: .get,
+                    path: "congress-member-record",
+                    queryParameters: ["bioguideId": "D000001", "limit": "100", "cursor": "sample-cursor_page-2"],
+                    body: nil,
+                    label: "CongressService congress-member-record",
+                    authMode: .requireSignedIn,
+                    traceTimeline: false
+                )
+            ]
+        )
+    }
+
+    /// An empty or unreadable record is the service's own error, not a crash or an empty page.
+    @MainActor
+    func testMemberRecordRejectsAnUnreadablePayload() async {
+        let transport = RecordingTransport()
+        transport.responses = [json(#"{"votes":"none"}"#)]
+
+        for _ in 0..<2 {
+            do {
+                _ = try await run(transport) {
+                    try await CongressService.getCongressMemberRecord(bioguideId: "D000001", limit: 100, cursor: nil)
+                }
+                XCTFail("Expected invalidPayload")
+            } catch {
+                XCTAssertEqual(error as? APIServiceError, .invalidPayload("congress-member-record"))
+            }
+        }
+    }
+
     // MARK: - Account and district
 
     @MainActor
