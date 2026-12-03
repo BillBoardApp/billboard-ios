@@ -703,6 +703,11 @@ private final class HeldCongressService: CongressServicing {
     var freshCache: [CongressMemberManifestItem]?
 
     func cachedCongressMembersManifest(maxAge: TimeInterval) -> [CongressMemberManifestItem]? { freshCache }
+
+    /// No test here reads a member's record.
+    func getCongressMemberRecord(bioguideId: String, limit: Int, cursor: String?) async throws -> UserAPIContractsV1.CongressMemberRecord {
+        throw FakeServiceError()
+    }
 }
 
 /// Preferences whose PUT waits for `putHold` (when set), then throws `putError` when set.

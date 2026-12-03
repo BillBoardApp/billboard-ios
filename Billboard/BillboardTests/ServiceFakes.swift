@@ -215,6 +215,34 @@ final class FakeCongressService: CongressServicing {
     func cachedCongressMembersManifest(maxAge: TimeInterval) -> [CongressMemberManifestItem]? {
         cacheIsFresh ? cachedManifest : nil
     }
+
+    /// One `GET /congress-member-record` as asked.
+    struct RecordRequest: Equatable {
+        let bioguideId: String
+        let limit: Int
+        let cursor: String?
+    }
+
+    /// Each record request, in order.
+    private(set) var recordRequests: [RecordRequest] = []
+    /// The member's record pages: the first answers a request without a cursor, and each later one the request whose
+    /// cursor is the page before's `nextCursor`. A request for a page not listed fails.
+    var recordPages: [UserAPIContractsV1.CongressMemberRecord] = []
+    /// When set, every record request fails with it.
+    var recordError: Error?
+    /// When set, a record request waits until it opens (and throws `CancellationError` when its task is cancelled).
+    var holdRecord: CancellableGate?
+
+    func getCongressMemberRecord(bioguideId: String, limit: Int, cursor: String?) async throws -> UserAPIContractsV1.CongressMemberRecord {
+        recordRequests.append(RecordRequest(bioguideId: bioguideId, limit: limit, cursor: cursor))
+        if let holdRecord { try await holdRecord.wait() }
+        if let recordError { throw recordError }
+        if cursor == nil, let first = recordPages.first { return first }
+        guard let index = recordPages.firstIndex(where: { $0.nextCursor == cursor }), index + 1 < recordPages.count else {
+            throw FakeServiceError()
+        }
+        return recordPages[index + 1]
+    }
 }
 
 // MARK: - Civic

@@ -31,6 +31,7 @@ enum CongressService {
         static let manifest = "congress-members-manifest"
         static let processedMember = "processed-congress-members"
         static let civicProfile = "congress-member-civic-profile"
+        static let memberRecord = "congress-member-record"
     }
 
     /// Fetches the manifest of Congress members (IDs and basic display fields).
@@ -228,6 +229,38 @@ enum CongressService {
         }
 
         throw APIServiceError.invalidPayload(Paths.civicProfile)
+    }
+
+    /// One page of a member's public record (UX-39d): their latest roll-call vote on each bill in Billboard, newest
+    /// first, and on the first page (no `cursor`) the bills they sponsored. `GET /congress-member-record` (signed in)
+    /// with `bioguideId`, `limit` (1 to 100) and the `nextCursor` of the page before, as sent.
+    static func getCongressMemberRecord(
+        bioguideId: String,
+        limit: Int,
+        cursor: String?
+    ) async throws -> UserAPIContractsV1.CongressMemberRecord {
+        var query = [
+            "bioguideId": bioguideId.trimmingCharacters(in: .whitespacesAndNewlines).uppercased(),
+            "limit": String(limit)
+        ]
+        if let cursor { query["cursor"] = cursor }
+        let data = try await APIClient.current.payload(
+            .get,
+            Paths.memberRecord,
+            query: query,
+            label: "CongressService \(Paths.memberRecord)"
+        )
+        guard !data.isEmpty else { throw APIServiceError.invalidPayload(Paths.memberRecord) }
+        do {
+            return try APIDecoding.decode(
+                UserAPIContractsV1.CongressMemberRecord.self,
+                from: data,
+                decoder: .usingDefaultKeys(),
+                label: "CongressService \(Paths.memberRecord)"
+            )
+        } catch {
+            throw APIServiceError.invalidPayload(Paths.memberRecord)
+        }
     }
 
     // MARK: - Helpers
