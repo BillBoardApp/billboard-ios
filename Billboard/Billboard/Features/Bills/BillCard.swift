@@ -192,7 +192,10 @@ struct BillSlipContent: Equatable {
     }
 
     /// Why the bill is on the reader's list, in R2's order: In the news, Member you follow, the topic,
-    /// then up to two followed life areas.
+    /// then up to two followed life areas. A followed life area that names the followed topic, or a whole
+    /// word of it, is not a second tag: the topic's tag stands for both (`topicAndLifeArea`; UX-39f,
+    /// approved 2026-11-23), so "Transportation" shows once, not as a topic and a life area side by side.
+    /// Being in the topic's tag, it is not one of the two: up to two other followed life areas still show.
     static func interestTags(for bill: Bill, profile: UserProfile) -> [IndexTag.Kind] {
         var tags: [IndexTag.Kind] = []
         if bill.hasActivePriority {
@@ -201,12 +204,34 @@ struct BillSlipContent: Equatable {
         if bill.matchesSubscribedMembers(profile) {
             tags.append(.memberYouFollow)
         }
+        var lifeAreas = bill.lifeAreas.filter { area in profile.subscribedLifeAreas.contains(where: { $0 == area }) }
         if let topic = bill.subCategory, profile.subscribedSubCategories.contains(topic) {
-            tags.append(.topic(topic))
+            let sharedCount = lifeAreas.count
+            lifeAreas.removeAll { lifeArea($0, isWithinTopic: topic) }
+            tags.append(lifeAreas.count < sharedCount ? .topicAndLifeArea(topic) : .topic(topic))
         }
-        let lifeAreas = bill.lifeAreas.filter { area in profile.subscribedLifeAreas.contains(where: { $0 == area }) }
         tags += lifeAreas.prefix(2).map(IndexTag.Kind.lifeArea)
         return tags
+    }
+
+    /// Whether the life area `area` is the topic `topic`, or a whole word (or a run of whole words) of it, with
+    /// case and diacritics folded and punctuation ignored: "Transportation" and "transportation", "Energy"
+    /// within "Energy Policy". Never part of a word: the life area "House" is not within the topic "Housing".
+    static func lifeArea(_ area: String, isWithinTopic topic: String) -> Bool {
+        let areaWords = foldedWords(area)
+        let topicWords = foldedWords(topic)
+        guard !areaWords.isEmpty, areaWords.count <= topicWords.count else { return false }
+        return (0...(topicWords.count - areaWords.count)).contains { start in
+            Array(topicWords[start..<(start + areaWords.count)]) == areaWords
+        }
+    }
+
+    /// The words of `name` with case, diacritics and character width folded ("Égalité" reads as "egalite"),
+    /// split at anything that is not a letter or a digit.
+    static func foldedWords(_ name: String) -> [String] {
+        name.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }
     }
 
     /// The stamp in the docket line.
