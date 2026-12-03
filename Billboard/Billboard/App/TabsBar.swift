@@ -93,7 +93,6 @@ struct TabsBar: View {
     /// The sheets presented over the tabs (one at a time). Each has the system glass bar with system
     /// Cancel, Save and Done buttons in ink, and its content on paper (Civic Record spec 3.21, 4.7).
     enum TabsSheet: Identifiable, Equatable {
-        case civicScore
         /// The topic picker, from `.billboardRequestTopicPicker` (the starter-feed banner).
         case topicPicker
         /// The location editor, from `.billboardRequestLocationEditor`.
@@ -103,7 +102,6 @@ struct TabsBar: View {
 
         var id: String {
             switch self {
-            case .civicScore: return "civicScore"
             case .topicPicker: return "topicPicker"
             case .locationEditor: return "locationEditor"
             case .firstVoteTopics(let seedBillID): return "firstVoteTopics.\(seedBillID?.uuidString ?? "none")"
@@ -468,8 +466,6 @@ struct TabsBar: View {
     @ViewBuilder
     private func sheetContent(_ sheet: TabsSheet) -> some View {
         switch sheet {
-        case .civicScore:
-            CivicScoreInfoOverlay(store: civicScoreStore)
         case .topicPicker:
             NavigationStack {
                 TopicPickerView(context: .profile) {
@@ -525,7 +521,7 @@ struct TabsBar: View {
         case .home:
             NavigationStack(path: $billBoardPath) {
                 BillBoardTab()
-                    .tabRootBar(wordmark: .masthead) { presentSheet(.civicScore) }
+                    .tabRootBar(wordmark: .masthead)
                     .navigationDestination(for: AppRoute.self) { route in
                         route.billDetail(in: billsStore)
                     }
@@ -533,12 +529,12 @@ struct TabsBar: View {
         case .updates:
             NavigationStack(path: $updatesPath) {
                 NotificationsView(isActive: true)
-                    .tabRootBar(wordmark: .compact) { presentSheet(.civicScore) }
+                    .tabRootBar(wordmark: .compact)
             }
         case .congress:
             NavigationStack(path: $congressPath) {
                 CongressTab(isActive: true, search: $congressSearch)
-                    .tabRootBar(wordmark: .compact) { presentSheet(.civicScore) }
+                    .tabRootBar(wordmark: .compact)
                     .navigationDestination(for: CongressRoute.self) { route in
                         route.destination
                     }
@@ -546,7 +542,7 @@ struct TabsBar: View {
         case .profile:
             NavigationStack(path: $profilePath) {
                 ProfileView(isActive: true)
-                    .tabRootBar(wordmark: .compact) { presentSheet(.civicScore) }
+                    .tabRootBar(wordmark: .compact)
             }
         }
     }
@@ -605,7 +601,7 @@ struct TabsBar: View {
                 // UX-28: the brief's badge on Sunday and Monday, for an app left open across 10:30 AM or midnight.
                 await recheckWeeklyDigestBadgeAtEachChange()
             }
-            // The chips, the Civic Rank sheet and the Civic Profile on a return to the app and a new day.
+            // Your record, the Civic Rank sheet and the Civic Profile on a return to the app and a new day.
             .refreshesCivicStats(score: civicScoreStore, profile: civicProfileStore)
             .onReceive(billsStore.$bills) { _ in
                 scheduleTabBadgeRefresh()
@@ -758,40 +754,29 @@ struct TabsBar: View {
     }
 }
 
-/// A tab root's bar (Civic Record spec 3.21, 3.23, 3.24): navy, the Civic Score chip leading, the
-/// `Wordmark` in the middle (30 pt on Bills, 26 pt on the other roots) and the streak chip trailing. Both
-/// chips open the Civic Rank sheet. The chips sit in the system toolbar glass, in its dark appearance.
+/// A tab root's bar (Civic Record spec 3.21, 3.24): navy, with the `Wordmark` in the middle (30 pt on Bills, 26 pt
+/// on the other roots) and nothing else. The Civic Score and streak chips are gone from every tab root (UX-41
+/// concept 3): the score and the weeks are in Your record on Profile, which opens the Civic Rank sheet.
 struct TabRootBar: ViewModifier {
     let wordmark: Wordmark.Size
-    let onOpenCivicRank: () -> Void
 
     func body(content: Content) -> some View {
         content
             .navyNavigationBar()
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    CivicScoreLeadingBadge(action: onOpenCivicRank)
-                        .fixedSize(horizontal: true, vertical: true)
-                }
-
                 ToolbarItem(placement: .principal) {
                     Wordmark(size: wordmark)
                 }
                 // The wordmark is set on the navy itself, not in a glass capsule of its own.
                 .sharedBackgroundVisibility(.hidden)
-
-                ToolbarItem(placement: .topBarTrailing) {
-                    StreakTrailingBadge(action: onOpenCivicRank)
-                        .fixedSize(horizontal: true, vertical: true)
-                }
             }
     }
 }
 
 extension View {
-    /// The bar of a tab root (spec 3.21): navy, the chips and the wordmark.
-    func tabRootBar(wordmark: Wordmark.Size, onOpenCivicRank: @escaping () -> Void) -> some View {
-        modifier(TabRootBar(wordmark: wordmark, onOpenCivicRank: onOpenCivicRank))
+    /// The bar of a tab root (spec 3.21): navy, with the wordmark.
+    func tabRootBar(wordmark: Wordmark.Size) -> some View {
+        modifier(TabRootBar(wordmark: wordmark))
     }
 }
 

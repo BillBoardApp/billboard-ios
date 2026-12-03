@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The Civic Rank sheet opened from the masthead chips (Civic Record spec 4.65): paper under the system glass
-/// bar with "Civic Rank" inline and a system Done. It watches the store, so a read that ends while it is open
+/// The Civic Rank sheet opened from Your record's Civic Rank row on Profile (Civic Record spec 4.65; UX-41 concept
+/// 3): paper under the system glass bar with "Civic Rank" inline and a system Done. It watches the store, so a read that ends while it is open
 /// shows at once; opened before the score has loaded (a new device, offline at launch), it reads it.
 struct CivicScoreInfoOverlay: View {
     @Environment(\.dismiss) private var dismiss
@@ -38,10 +38,11 @@ struct CivicScoreInfoOverlay: View {
     }
 }
 
-/// What the Civic Rank sheet holds, top to bottom (spec 4.65): the rank and the score
-/// (`CivicScoreCard`), the last 30 days as tally marks, and how it works in `body` paragraphs.
+/// What the Civic Rank sheet holds, top to bottom (spec 4.65; UX-41 concept 3): the rank and the score
+/// (`CivicScoreCard`), Weeks you voted as the weeks strip (where the 30-day tally marks were), and how it works in
+/// `body` paragraphs. Without the week fields, the strip is left out.
 ///
-/// Until the score has loaded (UX-39 N11), a loading line in place of the rank, the figures and the days,
+/// Until the score has loaded (UX-39 N11), a loading line in place of the rank, the figures and the weeks,
 /// or "Couldn't load your Civic Rank" with Try again when the read failed: never `CivicScore.empty`'s
 /// "Citizen" with a full bar and "Top rank reached".
 struct CivicRankSheetContent: View {
@@ -50,8 +51,10 @@ struct CivicRankSheetContent: View {
     var phase: CivicLoadPhase = .loaded
     var onRetry: () -> Void = {}
 
+    /// D85 (a): the day-streak bonus is frozen, so the score no longer grows through the best streak.
     static let howItWorks = [
-        "Your Civic Score grows through voting, your best streak, and one-time Honors earned along the way. It never goes down.",
+        "Your Civic Score grows through voting and one-time Honors earned along the way. It never goes down.",
+        "Weeks you voted counts the weeks, Sunday to Saturday Eastern time, in which you voted on at least one bill.",
         "Your Civic Rank is based on Civic Score milestones, with approximate vote counts shown as a reference point.",
         "Some features unlock only when there is enough voting history to make them accurate, like the Civic Profile."
     ]
@@ -65,8 +68,11 @@ struct CivicRankSheetContent: View {
             case .loaded:
                 CivicScoreCard(score: score, isLoading: isLoading)
 
-                if let days = score.recentVoteDays, !days.isEmpty {
-                    VotingStreakView(recentVoteDays: days)
+                if let weeks = WeeksVotedSummary(score: score) {
+                    VStack(alignment: .leading, spacing: BillboardStyle.Space.m) {
+                        SectionHeader(YourRecordSection.weeksVotedLabel, trailing: .counter(weeks.countText))
+                        WeeksVotedStrip(summary: weeks)
+                    }
                 }
             case .loading:
                 CongressLoadingLine(text: Self.loadingText)

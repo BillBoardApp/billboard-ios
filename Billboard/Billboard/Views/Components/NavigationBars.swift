@@ -7,7 +7,7 @@ import SwiftUI
 /// The navy bar of the tab roots (Bills, Updates, Congress, Profile) and of the screens before the tabs
 /// (sign in, create account, forgot password, new password, age gate, ineligible, Where do you vote?):
 /// navy behind the status bar and the navigation bar, white status-bar icons, and the bar's items in their
-/// dark appearance (the wordmark, the masthead chips' glass, a light back chevron on its disc).
+/// dark appearance (the wordmark, a light back chevron on its disc).
 ///
 /// The screen draws the navy itself, as an overlay the height of the bar, and hides the bar's own
 /// background. Spec 3.21's `toolbarBackground(navy)` with `.visible` does not cross-fade with a pushed

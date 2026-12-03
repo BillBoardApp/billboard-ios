@@ -325,12 +325,18 @@ final class ProfileModelTests: XCTestCase {
         XCTAssertEqual(DeleteAccountCopy.screenTitle, "Delete account and data")
     }
 
-    // MARK: - Voting streak
+    // MARK: - Your record (UX-41 concept 3)
 
-    func testStreakSummaryForVoiceOver() {
-        let days = [VoteDay(date: "2026-10-06", count: 0), VoteDay(date: "2026-10-07", count: 2), VoteDay(date: "2026-10-08", count: 1)]
-        XCTAssertEqual(VotingStreakView.activeDayCount(days), 2)
-        XCTAssertEqual(VotingStreakView.accessibilitySummary(days), "Voted on 2 of the last 3 days")
+    /// The weeks count the weeks with a vote, not the votes, and VoiceOver hears them as one sentence.
+    func testWeeksVotedSummaryForVoiceOver() throws {
+        let counts = [0, 2, 0, 0, 1, 0, 0, 7]
+        let weeks = counts.enumerated().map { VoteWeek(weekStart: String(format: "2026-10-%02d", 4 + $0.offset), count: $0.element) }
+        var score = CivicScore.empty
+        score.recentVoteWeeks = weeks
+        let summary = try XCTUnwrap(WeeksVotedSummary(score: score))
+        XCTAssertEqual(summary.weeksVoted, 3)
+        XCTAssertEqual(summary.countText, "3 of the last 8")
+        XCTAssertEqual(summary.spokenSummary, "Voted in 3 of the last 8 weeks.")
     }
 
     // MARK: - Copy rules
@@ -347,7 +353,14 @@ final class ProfileModelTests: XCTestCase {
             AppSettingsCopy.appIconFailedText,
             AppSettingsCopy.billTypesFooter,
             AppSettingsCopy.historyFooter(.twoWeeks),
-            DeleteAccountCopy.warning
+            DeleteAccountCopy.warning,
+            YourRecordSection.title,
+            YourRecordSection.billsVotedLabel,
+            YourRecordSection.weeksVotedLabel,
+            WeeksVotedSummary.spanLabel,
+            WeeksVotedSummary.thisWeekLabel,
+            CivicRankRow.title,
+            CivicRankRow.hint
         ] + NotificationKind.allCases.map(\.title) + AppIconChoice.allCases.map(\.title)
 
         let retired = ["Subscri", "Sub-categor", "Home", "Alert", "Digest", "Self-attested", "constituent", "history window"]

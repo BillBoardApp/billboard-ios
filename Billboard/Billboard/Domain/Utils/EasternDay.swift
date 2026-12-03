@@ -1,7 +1,8 @@
 import Foundation
 
-/// The day in America/New_York (UX-39 N11): when it turns over while the app is open, the Civic Score,
-/// the streak and the Civic Profile are read again, so last night's figures do not stay up all morning.
+/// The day in America/New_York (UX-39 N11): when it turns over while the app is open, the Civic Score (with
+/// its weeks, which turn over at Sunday's midnight) and the Civic Profile are read again, so last night's figures
+/// do not stay up all morning.
 nonisolated enum EasternDay {
     static let timeZone = CongressCalendar.timeZone
 

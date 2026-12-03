@@ -15,10 +15,12 @@ struct CivicRankSummary: Equatable {
     let progressText: String
     /// "Advocate is about 80 votes." Nil at the top rank or when the server sends no estimate.
     let referenceText: String?
-    /// CIVIC SCORE, BILLS VOTED, DAY STREAK, BEST STREAK.
+    /// CIVIC SCORE and BILLS VOTED. The day streak and the best streak are gone (UX-41 concept 3): Your record
+    /// counts weeks instead.
     let figures: [Ledger.Row]
-    /// VOTES, BEST STREAK, HONORS, each "+260". The streak row holds 5 points a day of the best streak, which
-    /// never drops (UX-31: the score never goes down), so it is "Best streak", as in the figures above.
+    /// VOTES, BEST STREAK, HONORS, each "+260". The streak row is the day-streak bonus, frozen at the switch to
+    /// weeks (D85 a: 5 points a day of the best streak until then, never lowered, as the score never goes down);
+    /// it is left out when the bonus is 0, so a user who first voted after the freeze sees no "Best streak +0".
     let breakdown: [Ledger.Row]
     /// The honors' names, for their stamps.
     let honors: [String]
@@ -43,25 +45,24 @@ struct CivicRankSummary: Equatable {
         }
         figures = [
             Ledger.Row("Civic Score", "\(score.civicScore)"),
-            Ledger.Row("Bills voted", "\(score.totalVotes)"),
-            Ledger.Row("Day streak", "\(score.currentStreak)"),
-            Ledger.Row("Best streak", "\(score.longestStreak)")
+            Ledger.Row("Bills voted", "\(score.totalVotes)")
         ]
-        breakdown = [
-            Ledger.Row("Votes", "+\(score.voteScore)"),
-            Ledger.Row("Best streak", "+\(score.streakBonus)"),
-            Ledger.Row("Honors", "+\(score.honorBonus)")
-        ]
+        var breakdown = [Ledger.Row("Votes", "+\(score.voteScore)")]
+        if score.streakBonus > 0 {
+            breakdown.append(Ledger.Row("Best streak", "+\(score.streakBonus)"))
+        }
+        breakdown.append(Ledger.Row("Honors", "+\(score.honorBonus)"))
+        self.breakdown = breakdown
         honors = score.honors.map(\.title)
         coverageText = score.coverageAreaCount == 1 ? "1 issue area represented" : "\(score.coverageAreaCount) issue areas represented"
     }
 }
 
-/// The Civic Rank sheet's content (spec 4.65), opened from the masthead chips: "Current rank" in the docket
-/// face and the rank's name in the `display` role, progress to the next rank as a 6 pt square-ended bar
-/// (`controlOn` on `well`) with its figures, a ledger of the score, votes and streaks in the figure face,
-/// the score breakdown, the honors as ink stamps, the last 30 days as tally marks, and how it works. No
-/// tier colour fills, star, stat pills, hero number or rosettes.
+/// The Civic Rank sheet's content (spec 4.65), opened from Your record's Civic Rank row on Profile: "Current rank"
+/// in the docket face and the rank's name in the `display` role, progress to the next rank as a 6 pt square-ended
+/// bar (`controlOn` on `well`) with its figures, a ledger of the score and the bills voted in the figure face, the
+/// score breakdown and the honors as ink stamps. `CivicRankSheetContent` puts the weeks strip and how it works under
+/// it. No tier colour fills, star, stat pills, hero number or rosettes.
 struct CivicScoreCard: View {
     let score: CivicScore
     let isLoading: Bool

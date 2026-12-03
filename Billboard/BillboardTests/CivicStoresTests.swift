@@ -365,12 +365,41 @@ final class CivicStoresTests: XCTestCase {
         XCTAssertEqual(summary.progress, 90.0 / 250.0, accuracy: 0.0001)
         XCTAssertEqual(summary.progressText, "90 of 250 points to Advocate")
         XCTAssertEqual(summary.referenceText, "Advocate is about 80 votes.")
-        XCTAssertEqual(summary.figures.map(\.label), ["Civic Score", "Bills voted", "Day streak", "Best streak"])
-        XCTAssertEqual(summary.figures.map(\.answer), ["340", "52", "4", "9"])
-        // UX-31 (project decision of 2026-10-29): the streak points are the best streak's, which never drop.
+        // UX-41 concept 3: no day streak and no best streak among the figures; Your record counts weeks.
+        XCTAssertEqual(summary.figures.map(\.label), ["Civic Score", "Bills voted"])
+        XCTAssertEqual(summary.figures.map(\.answer), ["340", "52"])
+        // UX-31 and D85 (a): the streak points are the frozen day-streak bonus, which never drops.
         XCTAssertEqual(summary.breakdown.map(\.label), ["Votes", "Best streak", "Honors"])
         XCTAssertEqual(summary.breakdown.map(\.answer), ["+260", "+30", "+50"])
         XCTAssertEqual(summary.coverageText, "4 issue areas represented")
+    }
+
+    /// D85 (a) and the 2026-11-26 answer: a frozen bonus of 0 (a first vote after the freeze) leaves the Best streak
+    /// row out of the breakdown rather than showing "Best streak +0".
+    @MainActor
+    func testAZeroStreakBonusLeavesTheBestStreakRowOut() {
+        let steward = CivicRank(id: "steward", title: "Steward", minScore: 250, approxVotesRequired: 40)
+        let base = score(civicScore: 340, rank: steward, next: nil)
+        let unfrozen = CivicScore(
+            civicScore: base.civicScore,
+            totalVotes: base.totalVotes,
+            currentStreak: 3,
+            longestStreak: 3,
+            lastVotedAt: nil,
+            recentVoteDays: nil,
+            voteScore: 290,
+            streakBonus: 0,
+            honorBonus: 50,
+            coverageAreaCount: 4,
+            rank: steward,
+            nextRank: nil,
+            scoreToNextRank: 0,
+            honors: []
+        )
+        let summary = CivicRankSummary(score: unfrozen)
+        XCTAssertEqual(summary.breakdown.map(\.label), ["Votes", "Honors"])
+        XCTAssertEqual(summary.breakdown.map(\.answer), ["+290", "+50"])
+        XCTAssertEqual(summary.figures.map(\.label), ["Civic Score", "Bills voted"])
     }
 
     @MainActor

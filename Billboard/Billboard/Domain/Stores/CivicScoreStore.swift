@@ -27,7 +27,7 @@ final class CivicScoreStore: ObservableObject {
     /// A vote was saved while a read was running, so the store reads once more after it.
     private var readsAgainAfterCurrent = false
 
-    /// What the chips and the Civic Rank sheet may show (UX-39 N11).
+    /// What Your record and the Civic Rank sheet may show (UX-39 N11).
     var phase: CivicLoadPhase {
         CivicLoadPhase.of(hasLoaded: hasRefreshedOnce, lastError: lastError)
     }
@@ -51,7 +51,7 @@ final class CivicScoreStore: ObservableObject {
     ///
     /// The read runs in the store's own task: a caller that goes away (the Civic Rank sheet closed, which
     /// cancels its task) must not cancel a read that another refresh, such as the launch read, has joined,
-    /// or the chips would wait on "–" with no read left running (UX-39 N11).
+    /// or Your record would wait on its loading line with no read left running (UX-39 N11).
     func refresh(afterSavedVote: Bool = false) async {
         guard !isLoading else {
             if afterSavedVote { readsAgainAfterCurrent = true }
