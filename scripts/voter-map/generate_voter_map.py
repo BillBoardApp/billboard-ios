@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
 """Generate Billboard's vote-map geometry from Census congressional-district shapefiles.
 
-    python3 -I scripts/voter-map/generate_voter_map.py --source <shapefile> --out <folder>
-    python3 -I scripts/voter-map/generate_voter_map.py --source <shapefile> --check <VoterMap folder>
+    python3 -I scripts/voter-map/generate_voter_map.py --source <shapefile> [--redrawn <shapefile> ...] --out <folder>
+    python3 -I scripts/voter-map/generate_voter_map.py --source <shapefile> [--redrawn <shapefile> ...] \
+        --check <VoterMap folder>
 
-<shapefile> is the path of the .shp file (or the same path without the extension) of
+A <shapefile> is the path of a .shp file (or the same path without the extension). --source takes
 cb_2024_us_cd119_500k. --out writes VoterMapNational.json and Districts/VoterMapDistricts_<ST>.json into the
-folder. --check writes them into a temporary folder and compares them with the files in the given folder
-(Billboard/Billboard/Resources/VoterMap), file by file. --states AL,TX limits either to those district files
-(and leaves out the national file). See README.md for the projection, the simplification and how this
-generator was matched to the files the app ships. Python standard library only.
+folder. --redrawn takes TIGER/Line district files of a later Congress (tl_2026_<SS>_cd120) and adds
+Districts/VoterMapDistricts_<ST>_<congress>.json for each state in them: the districts cut to the state's land
+and drawn on the frame of the state's base file. --check writes the files into a temporary folder and compares
+them with the files in the given folder (Billboard/Billboard/Resources/VoterMap), file by file. --states AL,TX
+limits either to those district files (and leaves out the national file). See README.md for the projection,
+the simplification, the clipping and how this generator was matched to the files the app ships. Python
+standard library only.
 """
 
 import argparse
@@ -20,6 +24,8 @@ import struct
 import sys
 import tempfile
 from collections import Counter, defaultdict
+from fractions import Fraction
+from functools import cmp_to_key
 
 STATE_FIPS = {
     "01": "AL", "02": "AK", "04": "AZ", "05": "AR", "06": "CA", "08": "CO", "09": "CT", "10": "DE", "11": "DC",
@@ -238,9 +244,14 @@ def segment_distance(p, a, b):
 def douglas_peucker(points, tolerance):
     """Douglas-Peucker on an open polyline: keeps both ends and every point farther than the tolerance from the
     simplified line."""
+    return [p for p, k in zip(points, douglas_peucker_keep(points, tolerance)) if k]
+
+
+def douglas_peucker_keep(points, tolerance):
+    """douglas_peucker() as a list of flags, one per point: True for the points it keeps."""
     n = len(points)
     if n < 3:
-        return list(points)
+        return [True] * n
     keep = [False] * n
     keep[0] = keep[-1] = True
     stack = [(0, n - 1)]
@@ -257,7 +268,7 @@ def douglas_peucker(points, tolerance):
             keep[worst_index] = True
             stack.append((first, worst_index))
             stack.append((worst_index, last))
-    return [p for p, k in zip(points, keep) if k]
+    return keep
 
 
 def simplify_ring(ring, tolerance, national):
@@ -351,12 +362,20 @@ def bounds_of(rings):
     return min(xs), min(ys), max(xs), max(ys)
 
 
+def state_scale(bounds):
+    """Canvas units per degree of a state file."""
+    min_lon, min_lat, max_lon, max_lat = bounds
+    canvas_w, canvas_h = STATE_CANVAS
+    return min((canvas_w - 2 * STATE_MARGIN) / (max_lon - min_lon),
+               (canvas_h - 2 * STATE_MARGIN) / (max_lat - min_lat))
+
+
 def state_transform(bounds):
     min_lon, min_lat, max_lon, max_lat = bounds
     width = max_lon - min_lon
     height = max_lat - min_lat
     canvas_w, canvas_h = STATE_CANVAS
-    scale = min((canvas_w - 2 * STATE_MARGIN) / width, (canvas_h - 2 * STATE_MARGIN) / height)
+    scale = state_scale(bounds)
     off_x = (canvas_w - width * scale) / 2
     off_y = (canvas_h - height * scale) / 2
     return lambda lon, lat: (round(off_x + (lon - min_lon) * scale, ROUND_DIGITS),
@@ -378,6 +397,420 @@ def box_transform(bounds, box):
 def shift_west_of_antimeridian(rings):
     """Alaska's Aleutian islands west of 180 degrees: move positive longitudes 360 degrees west."""
     return [[((lon - 360.0) if lon > 0 else lon, lat) for lon, lat in ring] for ring in rings]
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Redrawn states: cutting the TIGER/Line districts to land
+#
+# A TIGER/Line district is at full resolution and reaches over water (bays, sounds, lakes, the sea out to the
+# state's limit). Each district is intersected with the state's land: the union of the same state's districts
+# in cb_2024_us_cd119_500k, which are cut to the shoreline. The intersection is exact. Longitudes and latitudes
+# become integers (degrees times 2**60; every double in the Census files converts exactly), the points where
+# edges cross are fractions, and every orientation and point-in-polygon test is done in integer or fraction
+# arithmetic. Near-collinear borders, shared vertices and overlapping edges therefore cannot be misjudged, and
+# no tolerance is needed. See README.md, "Redrawn states".
+
+EXACT_SCALE = 1 << 60
+GRID_CELLS = 256  # land-edge grid: cells across the longer side of the state's box
+PIP_BANDS = 4096  # point-in-polygon bands across the longer side of a box
+CUT_PIECE_MIN_AREA = 1.0  # canvas units squared: pieces cut by both sources' lines that are smaller ...
+CUT_PIECE_MAX_SHARE = 0.1  # ... and under this share of the land polygon they lie on are slivers
+REDRAWN_AREA_LIMIT = 0.03  # a redrawn file's land area may differ from the base file's by this fraction
+
+DISTRICT_EDGE, LAND_EDGE, SHARED_EDGE = "district", "land", "shared"
+
+
+def to_exact(value):
+    numerator, denominator = value.as_integer_ratio()
+    if EXACT_SCALE % denominator:
+        raise SystemExit(f"coordinate {value!r} is finer than the exact grid")
+    return numerator * (EXACT_SCALE // denominator)
+
+
+def from_exact(value):
+    return value / EXACT_SCALE if isinstance(value, int) else float(value / EXACT_SCALE)
+
+
+def plain(value):
+    """A fraction that is a whole number -> int, so that equal points compare and hash alike cheaply."""
+    return value.numerator if isinstance(value, Fraction) and value.denominator == 1 else value
+
+
+def exact_rings(rings):
+    """lon/lat rings -> closed rings of exact points, without repeated consecutive points."""
+    out = []
+    for ring in rings:
+        points = []
+        for lon, lat in ring:
+            point = (to_exact(lon), to_exact(lat))
+            if not points or points[-1] != point:
+                points.append(point)
+        if points and points[0] != points[-1]:
+            points.append(points[0])
+        if len(points) >= MIN_RING_POINTS:
+            out.append(points)
+    return out
+
+
+def orient(a, b, c):
+    """Positive when c is left of the line a->b, negative when right, zero when on it."""
+    return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+
+def in_box(a, b, p):
+    return min(a[0], b[0]) <= p[0] <= max(a[0], b[0]) and min(a[1], b[1]) <= p[1] <= max(a[1], b[1])
+
+
+def contacts(p1, p2, q1, q2):
+    """The points segments p1-p2 and q1-q2 share: their crossing point, or each end of one that lies on the
+    other (touching and overlapping segments). The ends must be exact integer points."""
+    d1 = orient(q1, q2, p1)
+    d2 = orient(q1, q2, p2)
+    d3 = orient(p1, p2, q1)
+    d4 = orient(p1, p2, q2)
+    if ((d1 > 0 > d2) or (d1 < 0 < d2)) and ((d3 > 0 > d4) or (d3 < 0 < d4)):
+        t = Fraction(d1, d1 - d2)
+        return [(plain(p1[0] + (p2[0] - p1[0]) * t), plain(p1[1] + (p2[1] - p1[1]) * t))]
+    found = []
+    if d1 == 0 and in_box(q1, q2, p1):
+        found.append(p1)
+    if d2 == 0 and in_box(q1, q2, p2):
+        found.append(p2)
+    if d3 == 0 and in_box(p1, p2, q1):
+        found.append(q1)
+    if d4 == 0 and in_box(p1, p2, q2):
+        found.append(q2)
+    return found
+
+
+def split_segment(a, b, points):
+    """a->b cut at the given points on it, in order from a: [(a, p1), (p1, p2), ..., (pn, b)]."""
+    dx = b[0] - a[0]
+    dy = b[1] - a[1]
+    inner = sorted({p for p in points if p != a and p != b},
+                   key=lambda p: (p[0] - a[0]) * dx + (p[1] - a[1]) * dy)
+    chain = [a] + inner + [b]
+    return list(zip(chain, chain[1:]))
+
+
+def half(value):
+    if isinstance(value, int):
+        return value >> 1 if value % 2 == 0 else Fraction(value, 2)
+    return plain(value / 2)
+
+
+def midpoint(a, b):
+    return (half(a[0] + b[0]), half(a[1] + b[1]))
+
+
+def exact_box(points):
+    xs = [p[0] for p in points]
+    ys = [p[1] for p in points]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def boxes_overlap(a, b):
+    return a[0] <= b[2] and b[0] <= a[2] and a[1] <= b[3] and b[1] <= a[3]
+
+
+class EdgeIndex:
+    """The directed edges of closed exact rings, with horizontal bands for point-in-polygon tests and, with
+    grid=True, a grid for finding the edges near a segment."""
+
+    def __init__(self, rings, grid=False):
+        self.rings = rings
+        self.edges = []
+        self.ring_edges = []
+        self.ring_of_edge = []
+        for k, ring in enumerate(rings):
+            self.ring_edges.append(list(range(len(self.edges), len(self.edges) + len(ring) - 1)))
+            self.edges.extend(zip(ring, ring[1:]))
+            self.ring_of_edge.extend([k] * (len(ring) - 1))
+        self.ring_boxes = [exact_box(ring) for ring in rings]
+        self.box = (min(b[0] for b in self.ring_boxes), min(b[1] for b in self.ring_boxes),
+                    max(b[2] for b in self.ring_boxes), max(b[3] for b in self.ring_boxes))
+        side = max(self.box[2] - self.box[0], self.box[3] - self.box[1])
+        self.band = max(1, side // PIP_BANDS)
+        self.bands = defaultdict(list)
+        for e, (a, b) in enumerate(self.edges):
+            for row in range(min(a[1], b[1]) // self.band, max(a[1], b[1]) // self.band + 1):
+                self.bands[row].append(e)
+        self.cell = max(1, side // GRID_CELLS)
+        self.grid = defaultdict(list)
+        if grid:
+            c = self.cell
+            for e, (a, b) in enumerate(self.edges):
+                for gx in range(min(a[0], b[0]) // c, max(a[0], b[0]) // c + 1):
+                    for gy in range(min(a[1], b[1]) // c, max(a[1], b[1]) // c + 1):
+                        self.grid[(gx, gy)].append(e)
+
+    def near(self, a, b):
+        """The edges in the grid cells that the box of segment a-b covers."""
+        c = self.cell
+        gx0, gx1 = sorted((a[0] // c, b[0] // c))
+        gy0, gy1 = sorted((a[1] // c, b[1] // c))
+        if gx0 == gx1 and gy0 == gy1:
+            return self.grid.get((gx0, gy0), ())
+        found = set()
+        for gx in range(gx0, gx1 + 1):
+            for gy in range(gy0, gy1 + 1):
+                found.update(self.grid.get((gx, gy), ()))
+        return sorted(found)
+
+    def contains(self, point):
+        """Even-odd point in polygon, exact. A point on an edge is an error: the clipping never asks about one."""
+        px, py = point
+        inside = False
+        for e in self.bands.get(py // self.band, ()):
+            (x1, y1), (x2, y2) = self.edges[e]
+            if (y1 > py) == (y2 > py):
+                if y1 == y2 == py and min(x1, x2) <= px <= max(x1, x2):
+                    raise SystemExit(f"point-in-polygon test on an edge at {point}")
+                continue
+            lhs = (px - x1) * (y2 - y1)
+            rhs = (py - y1) * (x2 - x1)
+            if lhs == rhs:
+                raise SystemExit(f"point-in-polygon test on an edge at {point}")
+            if (lhs < rhs) == (y2 > y1):
+                inside = not inside
+        return inside
+
+
+def next_edge(previous, here, options, edges):
+    """At a point where several result edges start, take the one that keeps the region being traced on the
+    right: the first edge counter-clockwise from the direction back to the previous point."""
+    back = (previous[0] - here[0], previous[1] - here[1])
+
+    def vector(index):
+        end = edges[index][1]
+        return (end[0] - here[0], end[1] - here[1])
+
+    def group(v):
+        cross = back[0] * v[1] - back[1] * v[0]
+        if cross > 0:
+            return 0
+        if cross < 0:
+            return 2
+        return 1 if back[0] * v[0] + back[1] * v[1] < 0 else 3
+
+    def compare(i, j):
+        vi, vj = vector(i), vector(j)
+        gi, gj = group(vi), group(vj)
+        if gi != gj:
+            return -1 if gi < gj else 1
+        cross = vi[0] * vj[1] - vi[1] * vj[0]
+        return -1 if cross > 0 else 1 if cross < 0 else 0
+
+    return min(options, key=cmp_to_key(compare))
+
+
+def split_repeats(points, sources):
+    """A closed ring that passes through a point more than once -> rings that do not. Loops of fewer than three
+    points (spikes) are dropped. sources: one per edge. Returns [(closed ring, set of its edges' sources)]."""
+    loops = []
+    stack = []
+    position = {}
+    for point, source in zip(points[:-1], sources):
+        if point in position:
+            k = position[point]
+            loops.append(stack[k:])
+            for p, _ in stack[k:]:
+                del position[p]
+            del stack[k:]
+        position[point] = len(stack)
+        stack.append((point, source))
+    loops.append(stack)
+    out = []
+    for loop in loops:
+        if len(loop) >= 3:
+            ring = [p for p, _ in loop]
+            out.append((ring + [ring[0]], {s for _, s in loop}))
+    return out
+
+
+def chain_rings(edges):
+    """Directed result edges [(start, end, source)] -> closed rings [(points, sources)]."""
+    outgoing = defaultdict(list)
+    for index, edge in enumerate(edges):
+        outgoing[edge[0]].append(index)
+    used = [False] * len(edges)
+    rings = []
+    for first, (start, here, source) in enumerate(edges):
+        if used[first]:
+            continue
+        used[first] = True
+        points = [start]
+        sources = [source]
+        previous = start
+        while here != start:
+            options = [i for i in outgoing[here] if not used[i]]
+            if not options:
+                raise SystemExit("clipping left an open chain of edges")
+            index = options[0] if len(options) == 1 else next_edge(previous, here, options, edges)
+            used[index] = True
+            points.append(here)
+            sources.append(edges[index][2])
+            previous, here = here, edges[index][1]
+        points.append(start)
+        rings.extend(split_repeats(points, sources))
+    return rings
+
+
+def clip_to_land(district, land):
+    """The exact intersection of a district with the land. district: closed exact rings; land: an EdgeIndex
+    (grid=True) of the land's rings. Both have outer rings clockwise and holes counter-clockwise (the interior
+    on the right of every edge), as in the Census files.
+
+    The edges of both are cut wherever they meet. A district edge is kept where it runs inside the land, a land
+    edge where it runs inside the district, and an edge they share where both have the interior on the same
+    side. Inside or outside can change only where the edges meet, so it is tested once per stretch between
+    meeting points, at the midpoint of the stretch's first piece. Returns [(closed ring, cut, land rings)]: cut
+    is True for a ring with edges of both, and land rings are the indexes of the land rings its edges follow."""
+    shape = EdgeIndex(district)
+    district_cuts = defaultdict(list)
+    land_cuts = defaultdict(list)
+    land_met = set()
+    meeting = set()
+    overlaps = []
+    for e, (a, b) in enumerate(shape.edges):
+        ax0, ax1 = (a[0], b[0]) if a[0] <= b[0] else (b[0], a[0])
+        ay0, ay1 = (a[1], b[1]) if a[1] <= b[1] else (b[1], a[1])
+        for f in land.near(a, b):
+            q1, q2 = land.edges[f]
+            if (max(q1[0], q2[0]) < ax0 or min(q1[0], q2[0]) > ax1
+                    or max(q1[1], q2[1]) < ay0 or min(q1[1], q2[1]) > ay1):
+                continue
+            found = contacts(a, b, q1, q2)
+            if len(set(found)) >= 2:
+                overlaps.append((e, f))  # two shared points: the segments overlap along a stretch
+            for p in found:
+                meeting.add(p)
+                land_met.add(f)
+                if p != a and p != b:
+                    district_cuts[e].append(p)
+                if p != q1 and p != q2:
+                    land_cuts[f].append(p)
+    # Where a district edge and a land edge overlap, both must be cut at the same points, so that their pieces
+    # match. Without this, a point where one side's hole touches its own outer ring (which is allowed) would
+    # cut only the other side's edge.
+    for e, f in overlaps:
+        a, b = shape.edges[e]
+        district_cuts[e].extend(p for p in land_cuts.get(f, ()) if p != a and p != b and in_box(a, b, p))
+    for e, f in overlaps:
+        q1, q2 = land.edges[f]
+        land_cuts[f].extend(p for p in district_cuts.get(e, ()) if p != q1 and p != q2 and in_box(q1, q2, p))
+    land_pieces = {}
+    for f in land_met:
+        for piece in split_segment(*land.edges[f], land_cuts.get(f, ())):
+            land_pieces[piece] = land.ring_of_edge[f]
+
+    kept = []
+    consumed = set()
+    for ids in shape.ring_edges:
+        inside = None
+        for e in ids:
+            a, b = shape.edges[e]
+            for p, q in (split_segment(a, b, district_cuts[e]) if e in district_cuts else ((a, b),)):
+                if (p, q) in land_pieces:  # shared, same direction: a boundary of both
+                    kept.append((p, q, (SHARED_EDGE, land_pieces[(p, q)])))
+                    consumed.add((p, q))
+                    inside = None
+                    continue
+                if (q, p) in land_pieces:  # shared, opposite directions: the two lie on either side
+                    consumed.add((q, p))
+                    inside = None
+                    continue
+                if inside is None or p in meeting:
+                    inside = land.contains(midpoint(p, q))
+                if inside:
+                    kept.append((p, q, (DISTRICT_EDGE, None)))
+
+    box = shape.box
+    for k, ids in enumerate(land.ring_edges):
+        if not boxes_overlap(land.ring_boxes[k], box):
+            continue
+        inside = None
+        for f in ids:
+            a, b = land.edges[f]
+            if (max(a[0], b[0]) < box[0] or min(a[0], b[0]) > box[2]
+                    or max(a[1], b[1]) < box[1] or min(a[1], b[1]) > box[3]):
+                inside = False  # wholly outside the district's box, and its end meets nothing
+                continue
+            for p, q in (split_segment(a, b, land_cuts[f]) if f in land_cuts else ((a, b),)):
+                if (p, q) in consumed:
+                    inside = None
+                    continue
+                if inside is None or p in meeting:
+                    inside = shape.contains(midpoint(p, q))
+                if inside:
+                    kept.append((p, q, (LAND_EDGE, k)))
+
+    out = []
+    for ring, sources in chain_rings(kept):
+        kinds = {kind for kind, _ in sources}
+        out.append((ring, DISTRICT_EDGE in kinds and LAND_EDGE in kinds, {k for _, k in sources if k is not None}))
+    return out
+
+
+def exact_area(ring):
+    """Twice the signed area of a closed exact ring (negative when clockwise)."""
+    return sum(ring[i][0] * ring[i + 1][1] - ring[i + 1][0] * ring[i][1] for i in range(len(ring) - 1))
+
+
+def outer_ring_of(rings):
+    """For each closed exact ring, the index of the outer (clockwise) ring it belongs to: itself for an outer
+    ring, and for a hole the smallest outer ring around it (tested exactly at the midpoint of its first edge)."""
+    areas = [exact_area(ring) for ring in rings]
+    boxes = [exact_box(ring) for ring in rings]
+    outers = [i for i, area in enumerate(areas) if area < 0]
+    indexes = {}
+    out = []
+    for i, ring in enumerate(rings):
+        if areas[i] < 0:
+            out.append(i)
+            continue
+        probe = midpoint(ring[0], ring[1])
+        around = []
+        for o in outers:
+            if not boxes_overlap(boxes[o], boxes[i]):
+                continue
+            if o not in indexes:
+                indexes[o] = EdgeIndex([rings[o]])
+            if indexes[o].contains(probe):
+                around.append((-areas[o], o))
+        if not around:
+            raise SystemExit("a hole lies outside every outer ring")
+        out.append(min(around)[1])
+    return out
+
+
+def group_clipped(pieces, land_area, min_cut_area):
+    """Clipped rings [(ring, cut, land rings)] -> polygons [[outer, hole, ...]], largest outer ring first, each
+    hole with the smallest outer ring around it, and the number of slivers dropped.
+
+    A cut piece (a ring with edges of both the district and the land) is a sliver, and is dropped, when its area
+    is under min_cut_area and under CUT_PIECE_MAX_SHARE of the land polygon it lies on (land_area: land ring
+    index -> that polygon's area). Areas are doubled, in exact units. Slivers come from the two sources'
+    different lines along the same shore or border; a small island that a district line really splits keeps
+    both parts. A whole ring keeps the start of its source ring, as the base files do; a cut piece starts at its
+    westernmost point, a corner that simplification keeps (from an arbitrary start, a small ring can collapse
+    when simplified)."""
+    kept = []
+    dropped = 0
+    for ring, cut, land_rings in pieces:
+        area = abs(exact_area(ring))
+        share = area / max(land_area[k] for k in land_rings) if land_rings else 1.0
+        if area == 0 or (cut and area < min_cut_area and share < CUT_PIECE_MAX_SHARE):
+            dropped += 1
+            continue
+        kept.append(rotate_ring(ring, ring.index(min(ring[:-1]))) if cut else ring)
+    outer_of = outer_ring_of(kept)
+    polygons = {i: [ring] for i, ring in enumerate(kept) if outer_of[i] == i}
+    for i, ring in enumerate(kept):
+        if outer_of[i] != i:
+            polygons[outer_of[i]].append(ring)
+    order = sorted(polygons, key=lambda i: exact_area(kept[i]))  # most negative (largest) first
+    return [polygons[i] for i in order], dropped
 
 
 # --------------------------------------------------------------------------------------------------------------
@@ -420,6 +853,211 @@ def build_state_file(districts):
     return {"version": FILE_VERSION, "canvas": canvas_json(STATE_CANVAS), "features": features}
 
 
+def hundredths(point):
+    """A rounded canvas point -> exact integers in hundredths of a canvas unit."""
+    return (round(point[0] * 100), round(point[1] * 100))
+
+
+def segments_meet(a, b, c, d):
+    d1 = orient(c, d, a)
+    d2 = orient(c, d, b)
+    d3 = orient(a, b, c)
+    d4 = orient(a, b, d)
+    if ((d1 > 0 > d2) or (d1 < 0 < d2)) and ((d3 > 0 > d4) or (d3 < 0 < d4)):
+        return True
+    return ((d1 == 0 and in_box(c, d, a)) or (d2 == 0 and in_box(c, d, b))
+            or (d3 == 0 and in_box(a, b, c)) or (d4 == 0 and in_box(a, b, d)))
+
+
+def pseudo_angle(x, y):
+    """A number in [0, 4) that grows with the direction of (x, y), counter-clockwise from +x; exact."""
+    if y >= 0:
+        return Fraction(y, x + y) if x >= 0 else 1 + Fraction(-x, y - x)
+    return 2 + Fraction(-y, -x - y) if x < 0 else 3 + Fraction(x, x - y)
+
+
+def passes_cross(v, first, second):
+    """Two rings pass through the same point v, each from a point before it to a point after it. True when
+    they cross there or run along each other, False when they only touch."""
+    a = sorted(pseudo_angle(p[0] - v[0], p[1] - v[1]) for p in first)
+    b = [pseudo_angle(p[0] - v[0], p[1] - v[1]) for p in second]
+    if any(angle in a for angle in b):
+        return True
+    return (a[0] < b[0] < a[1]) != (a[0] < b[1] < a[1])
+
+
+def ring_conflicts(rings, keeps):
+    """Where the simplified rings of one feature meet when they should not. rings: open rings of points in
+    hundredths; keeps: their kept flags. A ring's segments join consecutive kept points, and the last kept
+    point to the first. Segments conflict when they share any point, except that a ring's neighbouring
+    segments share their joint (they conflict only when they fold back over each other), and that two rings
+    may touch at a point that is a vertex of both, as long as they do not cross there. Returns the conflicting
+    segments as (ring, start index, end index)."""
+    segments = []
+    passes = defaultdict(list)
+    for r, (ring, keep) in enumerate(zip(rings, keeps)):
+        kept = [i for i, k in enumerate(keep) if k]
+        for t in range(len(kept)):
+            segments.append((r, t, len(kept), kept[t], kept[(t + 1) % len(kept)]))
+            passes[ring[kept[t]]].append((r, kept[t - 1], kept[t], kept[(t + 1) % len(kept)]))
+    cell = 1000  # 10 canvas units
+    grid = defaultdict(list)
+    for s, (r, _t, _m, i, j) in enumerate(segments):
+        a, b = rings[r][i], rings[r][j]
+        for gx in range(min(a[0], b[0]) // cell, max(a[0], b[0]) // cell + 1):
+            for gy in range(min(a[1], b[1]) // cell, max(a[1], b[1]) // cell + 1):
+                grid[(gx, gy)].append(s)
+    checked = set()
+    bad = set()
+    touched = set()
+    for members in grid.values():
+        for x in range(len(members)):
+            for y in range(x + 1, len(members)):
+                pair = (members[x], members[y])
+                if pair in checked:
+                    continue
+                checked.add(pair)
+                (r1, t1, m1, i1, j1), (r2, t2, _m2, i2, j2) = segments[pair[0]], segments[pair[1]]
+                if r1 == r2 and (t2 == (t1 + 1) % m1 or t1 == (t2 + 1) % m1):
+                    first, second = ((i1, j1), (i2, j2)) if t2 == (t1 + 1) % m1 else ((i2, j2), (i1, j1))
+                    a, b, d = rings[r1][first[0]], rings[r1][first[1]], rings[r1][second[1]]
+                    meet = orient(a, b, d) == 0 and (b[0] - a[0]) * (d[0] - b[0]) + (b[1] - a[1]) * (d[1] - b[1]) < 0
+                else:
+                    a, b, c, d = rings[r1][i1], rings[r1][j1], rings[r2][i2], rings[r2][j2]
+                    meet = segments_meet(a, b, c, d)
+                    shared = {a, b} & {c, d}
+                    if meet and r1 != r2 and len(shared) == 1:
+                        v = shared.pop()
+                        u = a if b == v else b
+                        w = c if d == v else d
+                        if orient(v, u, w) != 0 or (u[0] - v[0]) * (w[0] - v[0]) + (u[1] - v[1]) * (w[1] - v[1]) < 0:
+                            touched.add(v)  # they meet only at v: decided below, from how the rings pass v
+                            continue
+                if meet:
+                    bad.add((r1, i1, j1))
+                    bad.add((r2, i2, j2))
+    for v in touched:
+        here = passes[v]
+        for x in range(len(here)):
+            for y in range(x + 1, len(here)):
+                (ra, pa, ia, na), (rb, pb, ib, nb) = here[x], here[y]
+                if ra == rb or passes_cross(v, (rings[ra][pa], rings[ra][na]), (rings[rb][pb], rings[rb][nb])):
+                    bad.update({(ra, pa, ia), (ra, ia, na), (rb, pb, ib), (rb, ib, nb)})
+    return sorted(bad)
+
+
+def simplify_without_conflicts(open_rings, tolerance):
+    """Simplify the rings of one feature as make_feature() does, then put source points back where the
+    simplified rings meet themselves or each other (ring_conflicts): for each conflicting segment, the point
+    between its ends that lies farthest from it, round after round until no conflict is left or none can be
+    resolved by adding points. Returns the kept flags, the number of points put back and the conflicts left."""
+    keeps = []
+    for ring in open_rings:
+        keep = douglas_peucker_keep(ring, tolerance)
+        if sum(keep) < MIN_RING_POINTS - 1:
+            keep = [True] * len(ring)
+        keeps.append(keep)
+    exact = [[hundredths(p) for p in ring] for ring in open_rings]
+    added = 0
+    while True:
+        conflicts = ring_conflicts(exact, keeps)
+        progress = False
+        for r, i, j in conflicts:
+            if j > i + 1:
+                ring = open_rings[r]
+                k = max(range(i + 1, j), key=lambda n: segment_distance(ring[n], ring[i], ring[j]))
+                keeps[r][k] = True
+                added += 1
+                progress = True
+        if not progress:
+            return keeps, added, len(conflicts)
+
+
+def make_clean_feature(feature_id, polygons, transform, tolerance):
+    """make_feature() for a redrawn state's district: the same projection, rounding and simplification, with
+    two additions. Repeated points are removed before simplifying, and simplified segments that meet other
+    segments get source points back (simplify_without_conflicts). A ring left with no area is dropped, and an
+    outer ring takes its holes with it. Returns the feature (None when nothing is left) and counts."""
+    projected = []
+    for polygon in polygons:
+        rings = []
+        for ring in polygon:
+            points = []
+            for lon, lat in ring:
+                point = transform(lon, lat)
+                if not points or points[-1] != point:
+                    points.append(point)
+            while len(points) > 1 and points[-1] == points[0]:
+                points.pop()
+            rings.append(points if len(points) >= MIN_RING_POINTS - 1 else None)
+        if rings[0] is not None:
+            projected.append([ring for ring in rings if ring is not None])
+    open_rings = [ring for polygon in projected for ring in polygon]
+    keeps, added, conflicts = simplify_without_conflicts(open_rings, tolerance)
+    out_polygons = []
+    dropped = 0
+    position = 0
+    for polygon in projected:
+        closed_rings = []
+        for ring, keep in zip(polygon, keeps[position:position + len(polygon)]):
+            closed = [p for p, k in zip(ring, keep) if k]
+            closed_rings.append(closed + [closed[0]])
+        position += len(polygon)
+        if signed_area(closed_rings[0]) == 0:
+            dropped += len(closed_rings)
+            continue
+        out_rings = []
+        for closed in closed_rings:
+            if signed_area(closed) == 0:
+                dropped += 1
+            else:
+                out_rings.append([[x, y] for x, y in closed])
+        out_polygons.append({"rings": out_rings})
+    counts = {"points_put_back": added, "conflicts_left": conflicts, "rings_without_area": dropped}
+    if not out_polygons:
+        return None, counts
+    xs = [p[0] for poly in out_polygons for ring in poly["rings"] for p in ring]
+    ys = [p[1] for poly in out_polygons for ring in poly["rings"] for p in ring]
+    return {
+        "id": feature_id,
+        "label": feature_id,
+        "polygons": out_polygons,
+        "bbox": {"minX": min(xs), "minY": min(ys), "maxX": max(xs), "maxY": max(ys)},
+    }, counts
+
+
+def build_redrawn_state_file(districts, base_districts):
+    """districts: [(district id, rings)] of one state from a TIGER/Line file of a later Congress; base_districts:
+    the same state's districts from cb_2024_us_cd119_500k. Their union is the land each district is cut to, and
+    their box gives the canvas frame, so that the state's maps of both Congresses line up. Returns the document
+    and a report for validation."""
+    base_rings = [ring for _, rings in base_districts for ring in rings]
+    bounds = bounds_of(base_rings)
+    transform = state_transform(bounds)
+    scale = state_scale(bounds)
+    land_rings = exact_rings(dissolve_rings(base_rings))
+    land = EdgeIndex(land_rings, grid=True)
+    outer_of = outer_ring_of(land_rings)
+    polygon_area = Counter()
+    for k, ring in enumerate(land_rings):
+        polygon_area[outer_of[k]] -= exact_area(ring)  # outer rings are negative, holes positive
+    land_area = [polygon_area[outer_of[k]] for k in range(len(land_rings))]
+    min_cut_area = 2 * CUT_PIECE_MIN_AREA / (scale * scale) * float(EXACT_SCALE) ** 2
+    features = []
+    report = Counter()
+    for feature_id, rings in sorted(districts, key=lambda item: item[0]):
+        polygons, slivers = group_clipped(clip_to_land(exact_rings(rings), land), land_area, min_cut_area)
+        report["slivers_dropped"] += slivers
+        lonlat = [[[(from_exact(x), from_exact(y)) for x, y in ring] for ring in polygon] for polygon in polygons]
+        feature, counts = make_clean_feature(feature_id, lonlat, transform, STATE_TOLERANCE)
+        report.update(counts)
+        if feature is None:
+            raise SystemExit(f"{feature_id} has no land left after clipping")
+        features.append(feature)
+    document = {"version": FILE_VERSION, "canvas": canvas_json(STATE_CANVAS), "features": features}
+    return document, report
+
+
 def build_national_file(by_state):
     rings_by_state = {}
     for state in NATIONAL_ORDER:
@@ -447,12 +1085,92 @@ def encode(document):
     return json.dumps(document, separators=(",", ":")).encode("utf-8")
 
 
-def generate(source, out_dir, states=None, national=True):
-    """Write the district files of `states` (default: every state and DC in the source) and, with national,
-    VoterMapNational.json into out_dir. Returns the written paths."""
+def congress_of(cd_field):
+    """'CD120FP' -> 120."""
+    number = cd_field[2:-2]
+    if not number.isdigit():
+        raise SystemExit(f"cannot tell the Congress from the field name {cd_field}")
+    return int(number)
+
+
+def load_redrawn(paths):
+    """TIGER/Line district files of later Congresses -> {(state, congress): [(district id, rings)]}."""
+    maps = {}
+    for path in paths:
+        by_state, cd_field = load_districts(path)
+        congress = congress_of(cd_field)
+        for state, districts in by_state.items():
+            if (state, congress) in maps:
+                raise SystemExit(f"{state} appears twice for Congress {congress}")
+            maps[(state, congress)] = districts
+    return maps
+
+
+def document_area(document):
+    """The canvas area a file covers: outer rings minus holes."""
+    total = 0.0
+    for feature in document["features"]:
+        for polygon in feature["polygons"]:
+            rings = [abs(signed_area(ring)) for ring in polygon["rings"]]
+            total += rings[0] - sum(rings[1:])
+    return total
+
+
+def validate_redrawn(state, congress, districts, document, data, base_document):
+    width, height = STATE_CANVAS
+    points = [p for f in document["features"] for poly in f["polygons"] for ring in poly["rings"] for p in ring]
+    return {
+        "state": state,
+        "congress": congress,
+        "districts": len({feature_id for feature_id, _ in districts}),
+        "features": len(document["features"]),
+        "empty": sum(1 for f in document["features"] if not f["polygons"]),
+        "polygons": sum(len(f["polygons"]) for f in document["features"]),
+        "vertices": len(points),
+        "outside": sum(1 for x, y in points if not (0 <= x <= width and 0 <= y <= height)),
+        "area": document_area(document),
+        "base_area": document_area(base_document),
+        "bytes": len(data),
+    }
+
+
+def print_redrawn_table(rows):
+    print(f"{'redrawn file':<38} {'districts':>9} {'features':>8} {'empty':>5} {'polygons':>8} {'vertices':>8} "
+          f"{'outside':>7} {'area/base':>9} {'slivers':>7} {'put back':>8} {'left':>4} {'bytes':>8}")
+    for row in rows:
+        name = f"Districts/VoterMapDistricts_{row['state']}_{row['congress']}.json"
+        print(f"{name:<38} {row['districts']:>9} {row['features']:>8} {row['empty']:>5} {row['polygons']:>8} "
+              f"{row['vertices']:>8} {row['outside']:>7} {row['area'] / row['base_area']:>9.4f} "
+              f"{row['slivers_dropped']:>7} {row['points_put_back']:>8} {row['conflicts_left']:>4} "
+              f"{row['bytes']:>8}")
+    print(f"redrawn files: {len(rows)}, {sum(row['bytes'] for row in rows):,} bytes in all")
+
+
+def redrawn_problems(rows):
+    """What would make a redrawn file unfit to ship."""
+    problems = []
+    for row in rows:
+        label = f"{row['state']}_{row['congress']}"
+        if row["features"] != row["districts"]:
+            problems.append(f"{label}: {row['features']} features for {row['districts']} districts")
+        if row["empty"] or row["outside"] or row["conflicts_left"]:
+            problems.append(f"{label}: empty features, points off the canvas or rings that meet")
+        if abs(row["area"] / row["base_area"] - 1) > REDRAWN_AREA_LIMIT:
+            problems.append(f"{label}: area {row['area'] / row['base_area']:.4f} of the base file")
+    return problems
+
+
+def generate(source, out_dir, states=None, national=True, redrawn=()):
+    """Write the district files of `states` (default: every state and DC in the source), with national
+    VoterMapNational.json, and for each state in the `redrawn` TIGER/Line files (limited to `states` when given)
+    Districts/VoterMapDistricts_<ST>_<congress>.json into out_dir. Returns the written paths and a validation
+    row per redrawn file."""
     by_state, _cd_field = load_districts(source)
+    redrawn_maps = load_redrawn(redrawn)
+    if states:
+        redrawn_maps = {key: value for key, value in redrawn_maps.items() if key[0] in states}
     states = sorted(states or by_state)
-    needed = set(states) | (set(NATIONAL_ORDER) if national else set())
+    needed = set(states) | (set(NATIONAL_ORDER) if national else set()) | {state for state, _ in redrawn_maps}
     missing = sorted(needed - set(by_state))
     if missing:
         raise SystemExit(f"no districts for {missing} in {source}")
@@ -468,7 +1186,18 @@ def generate(source, out_dir, states=None, national=True):
         with open(path, "wb") as handle:
             handle.write(encode(build_national_file(by_state)))
         written.append(path)
-    return written
+    rows = []
+    for (state, congress), districts in sorted(redrawn_maps.items()):
+        document, report = build_redrawn_state_file(districts, by_state[state])
+        data = encode(document)
+        path = os.path.join(out_dir, "Districts", f"VoterMapDistricts_{state}_{congress}.json")
+        with open(path, "wb") as handle:
+            handle.write(data)
+        written.append(path)
+        row = validate_redrawn(state, congress, districts, document, data, build_state_file(by_state[state]))
+        row.update(report)
+        rows.append(row)
+    return written, rows
 
 
 # --------------------------------------------------------------------------------------------------------------
@@ -573,14 +1302,15 @@ def residual_ok(report):
                     for f in report["features"]))
 
 
-def run_check(source, committed_dir, states=None):
+def run_check(source, committed_dir, states=None, redrawn=()):
     """Regenerate into a temporary folder, compare each file with committed_dir, print a table. Passes when
-    every district file is byte-identical and the national file is identical or within its documented
-    residual."""
+    every district file (the redrawn ones too) is byte-identical, the national file is identical or within its
+    documented residual, and the redrawn files pass validation."""
     national = states is None
     rows = []
     with tempfile.TemporaryDirectory(prefix="voter-map-check-") as tmp:
-        for path in generate(source, tmp, states=states, national=national):
+        written, redrawn_rows = generate(source, tmp, states=states, national=national, redrawn=redrawn)
+        for path in written:
             rel = os.path.relpath(path, tmp)
             old_path = os.path.join(committed_dir, rel)
             with open(path, "rb") as handle:
@@ -617,6 +1347,12 @@ def run_check(source, committed_dir, states=None):
             passed = False
         else:
             print("    within the national file's documented residual (README.md)")
+    if redrawn_rows:
+        print()
+        print_redrawn_table(redrawn_rows)
+        for problem in redrawn_problems(redrawn_rows):
+            print(f"    {problem}")
+            passed = False
     exact = sum(1 for _, report in rows if report and report["exact"])
     print(f"exact: {exact} of {len(rows)} files; check {'passed' if passed else 'FAILED'}")
     return passed
@@ -625,6 +1361,9 @@ def run_check(source, committed_dir, states=None):
 def main(argv):
     parser = argparse.ArgumentParser(description="Generate the vote-map JSON files from Census shapefiles.")
     parser.add_argument("--source", required=True, help="cb_2024_us_cd119_500k .shp (or its path without .shp)")
+    parser.add_argument("--redrawn", nargs="+", default=[], metavar="SHP",
+                        help="TIGER/Line district files of a later Congress (tl_2026_<SS>_cd120 .shp): adds "
+                             "Districts/VoterMapDistricts_<ST>_<congress>.json for each state in them")
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--out", help="folder to write VoterMapNational.json and Districts/ into")
     action.add_argument("--check", metavar="VOTERMAP_DIR",
@@ -633,9 +1372,17 @@ def main(argv):
     args = parser.parse_args(argv)
     states = [s.strip().upper() for s in args.states.split(",")] if args.states else None
     if args.check:
-        return 0 if run_check(args.source, args.check, states) else 1
-    for path in generate(args.source, args.out, states=states, national=states is None):
+        return 0 if run_check(args.source, args.check, states, args.redrawn) else 1
+    written, rows = generate(args.source, args.out, states=states, national=states is None, redrawn=args.redrawn)
+    for path in written:
         print(path)
+    if rows:
+        print_redrawn_table(rows)
+        problems = redrawn_problems(rows)
+        for problem in problems:
+            print(f"    {problem}")
+        if problems:
+            return 1
     return 0
 
 
