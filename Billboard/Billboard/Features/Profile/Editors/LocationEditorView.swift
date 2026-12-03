@@ -116,9 +116,17 @@ struct LocationEditorView: View {
     /// every Find my district sends it again, and one lookup can be several geocoder requests.
     static let privacyNote = "We send your address to the U.S. Census Bureau to find your district. We don't keep your street address on our servers; your iPhone remembers it so you can change it later. We keep only a scrambled code of it so one address can't verify unlimited accounts."
     static let chosenDistrictNote = "If you choose your district yourself, your votes count in national results but not in state or district results."
+    /// Choose your district's help link (UX-39j, approved 2026-11-23): house.gov's Find Your Representative, which
+    /// finds the district and its member from an address or ZIP code. Checked 2026-12-03: it answers at this address
+    /// with no redirect.
+    static let findDistrictURL = URL(string: "https://www.house.gov/representatives/find-your-representative")!
+    static let findDistrictLinkTitle = "Not sure of your district? Find it on house.gov"
+    static let findDistrictLinkHint = "Opens house.gov in Safari."
 
     @EnvironmentObject private var userStore: UserStore
     @Environment(\.dismiss) private var dismiss
+    /// Opens Choose your district's house.gov link in Safari (UX-39j).
+    @Environment(\.openURL) private var openURL
 
     @State private var form: LocationForm
     @State private var mode: Mode = .address
@@ -346,6 +354,8 @@ struct LocationEditorView: View {
                 identifier: "location.district"
             )
 
+            findDistrictLink
+
             Text(Self.chosenDistrictNote)
                 .textRole(.caption)
                 .foregroundStyle(BillboardColors.secondaryText)
@@ -374,6 +384,39 @@ struct LocationEditorView: View {
             .disabled(isBusy)
             .accessibilityIdentifier("location.useAddress")
         }
+    }
+
+    /// "Not sure of your district? Find it on house.gov" under the District menu, in Choose your district only
+    /// (UX-39j): a text link that opens house.gov in Safari through `openURL`, as About's links do. Its
+    /// `arrow.up.right` (`findDistrictLinkArrow`) says it leaves the app; VoiceOver hears the sentence alone, as the
+    /// link's label, and the hint. The target is at least 44 pt tall, and the sentence wraps (AX5) rather than
+    /// truncating. The form is this view's own state, so it is as it was when the person comes back from Safari.
+    private var findDistrictLink: some View {
+        Button {
+            openURL(Self.findDistrictURL)
+        } label: {
+            Text("\(Self.findDistrictLinkTitle)\(findDistrictLinkArrow)")
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(BillboardButtonStyle(kind: .textLink))
+        .disabled(isBusy)
+        .accessibilityLabel(Self.findDistrictLinkTitle)
+        .accessibilityHint(Self.findDistrictLinkHint)
+        .accessibilityRemoveTraits(.isButton)
+        .accessibilityAddTraits(.isLink)
+        .accessibilityIdentifier("location.findDistrictLink")
+    }
+
+    /// The link's `arrow.up.right`, set in the sentence after "house.gov" behind a no-break space, so it ends the
+    /// sentence's last line at every size rather than standing beside its first line. Caption-sized and semibold like
+    /// About's arrow, and not underlined.
+    private var findDistrictLinkArrow: Text {
+        Text("\u{00A0}\(Image(systemName: "arrow.up.right"))")
+            .font(TextRole.Face.text.font(size: TextRole.caption.scaledSize(for: dynamicTypeSize), weight: .semibold))
+            .underline(false)
     }
 
     /// The State menu in the field style (spec 3.17): the state's name in ink, "Choose" in ink 3 until one is
