@@ -358,7 +358,8 @@ struct CongressDirectorySection<Destination: View>: View {
     }
 }
 
-/// Loads full member details from the processed endpoint and falls back to manifest data on errors.
+/// Loads full member details from the processed endpoint and falls back to manifest data on errors. The member's
+/// record (How they voted and Their bills, UX-39d) is read alongside, so it shows in Use basic profile too.
 struct CongressMemberProfileLoaderView: View {
     @EnvironmentObject private var userStore: UserStore
     @Environment(\.colorScheme) private var colorScheme
@@ -366,6 +367,14 @@ struct CongressMemberProfileLoaderView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     let manifest: CongressMemberManifestItem
+
+    /// The member's record, read for the session (`CongressMemberRecordCache`).
+    @StateObject private var record: CongressMemberRecordModel
+
+    init(manifest: CongressMemberManifestItem) {
+        self.manifest = manifest
+        _record = StateObject(wrappedValue: CongressMemberRecordModel(bioguideId: manifest.id))
+    }
 
     @State private var member: CongressMember?
     @State private var isLoading = false
@@ -405,7 +414,7 @@ struct CongressMemberProfileLoaderView: View {
     var body: some View {
         Group {
             if let member {
-                CongressMemberProfileView(member: member, civicProfileMode: civicProfileMode, followError: followError)
+                CongressMemberProfileView(member: member, civicProfileMode: civicProfileMode, followError: followError, record: record)
             } else if let errorMessage, !isLoading {
                 CongressMemberLoadErrorView(
                     message: errorMessage,
@@ -440,6 +449,8 @@ struct CongressMemberProfileLoaderView: View {
             }
         }
         .task(id: manifest.id) { await load() }
+        // The record is read alongside the member, whatever happens to that read (Use basic profile shows it too).
+        .task(id: manifest.id) { await record.load() }
         .task(id: usesBasicProfile) {
             guard usesBasicProfile, civicProfileMode == .loading else { return }
             civicProfileMode = await basicCivicProfileMode()
@@ -645,13 +656,20 @@ struct CongressMemberProfileView: View {
     let civicProfileMode: CongressMemberCivicProfileCardMode
     /// A failed Follow (UX-48), under the front matter.
     var followError: String? = nil
+    /// How they voted and Their bills (UX-39d).
+    var record: CongressMemberRecordModel? = nil
 
     /// The bottom of the front matter in the page's coordinates.
     @State private var nameBottom: CGFloat = 0
 
     var body: some View {
         ScrollView {
-            CongressMemberPageContent(member: member, civicProfileMode: civicProfileMode, followError: followError) { bottom in
+            CongressMemberPageContent(
+                member: member,
+                civicProfileMode: civicProfileMode,
+                followError: followError,
+                record: record
+            ) { bottom in
                 nameBottom = bottom
             }
         }
@@ -663,35 +681,21 @@ struct CongressMemberProfileView: View {
 
 /// The member page's content (spec 4.59), without the scroll view so it can be rendered in tests: the
 /// front matter (the 72 pt monogram or photo with the party disc, the name in `billTitle`, the docket
-/// line led by the party letter) and its double rule, then ruled sections: Basics, Bio, Service, Career
-/// activity, Tracked by Billboard and the Civic Profile.
+/// line led by the party letter) and its double rule, then ruled sections led by the record (UX-39d, D15):
+/// How they voted, Their bills, Bio, Service, Career activity, Tracked by Billboard, and the Civic Profile
+/// last. The Basics ledger is gone: the docket line says the party, state, district and chamber.
 struct CongressMemberPageContent: View {
     let member: CongressMember
     let civicProfileMode: CongressMemberCivicProfileCardMode
     /// "Couldn't follow this member." under the front matter, after a Follow whose save failed (UX-48). The
     /// loader's top banner says it to VoiceOver, so it is said while the page is loading too.
     var followError: String? = nil
+    /// The member's record (How they voted and Their bills); nil leaves both sections out.
+    var record: CongressMemberRecordModel? = nil
     /// Told where the front matter ends, in the page's coordinates, for the bar's title.
     var onNameBottomChange: ((CGFloat) -> Void)? = nil
 
     private static let coordinateSpace = "memberPage"
-
-    private var chamber: CongressChamber? { CongressMemberLabel.chamber(named: member.chamber) }
-    private var stateForLabels: String { member.stateCode ?? member.state }
-
-    var basicsRows: [Ledger.Row] {
-        var rows: [Ledger.Row] = [
-            .init("Party", member.party.displayName),
-            .init("State", CongressTabModel.stateName(for: stateForLabels) ?? member.state)
-        ]
-
-        if let district = CongressMemberLabel.districtWords(state: stateForLabels, district: member.district, chamber: chamber) {
-            rows.append(.init("District", district))
-        }
-
-        rows.append(.init("Chamber", member.chamberDisplayName))
-        return rows.filter { !$0.answer.trimmed.isEmpty }
-    }
 
     /// Empty, and no Service section, unless the record has both the terms and the first year (UX-39c): the basic
     /// profile, from the members list alone, said "Terms served 0 · Service start <this year> · Years in office 0".
@@ -731,15 +735,23 @@ struct CongressMemberPageContent: View {
                     .accessibilityIdentifier(CongressFollowToolbarButton.errorIdentifier)
             }
 
-            RecordSection("Basics", showsRule: false) {
-                Ledger(rows: basicsRows)
-            }
-            // A container, so the controls inside keep their own ids.
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("member.basics")
+            // The first section under the double rule draws no rule of its own (spec 3.5): How they voted on the
+            // page, the first of the rest when there is no record.
+            let showsBio = !member.biography.isEmpty
+            let service = serviceRows
+            let careerRows = member.careerActivityRows
+            let trackedRows = member.trackedActivityRows
+            let bioRuled = record != nil
+            let serviceRuled = bioRuled || showsBio
+            let careerRuled = serviceRuled || !service.isEmpty
+            let trackedRuled = careerRuled || !careerRows.isEmpty
 
-            if !member.biography.isEmpty {
-                RecordSection("Bio") {
+            if let record {
+                CongressMemberRecordSections(record: record, memberName: member.name)
+            }
+
+            if showsBio {
+                RecordSection("Bio", showsRule: bioRuled) {
                     Text(member.biography)
                         .textRole(.prose)
                         .foregroundStyle(BillboardColors.primaryText)
@@ -747,21 +759,23 @@ struct CongressMemberPageContent: View {
                 }
             }
 
-            let service = serviceRows
             if !service.isEmpty {
-                RecordSection("Service") {
+                RecordSection("Service", showsRule: serviceRuled) {
                     Ledger(rows: service, answerRole: .figure)
                 }
             }
 
-            let careerRows = member.careerActivityRows
             if !careerRows.isEmpty {
-                activitySection("Career activity", rows: careerRows, caption: Self.careerCaption)
+                activitySection("Career activity", rows: careerRows, caption: Self.careerCaption, showsRule: careerRuled)
             }
 
-            let trackedRows = member.trackedActivityRows
             if !trackedRows.isEmpty {
-                activitySection("Tracked by Billboard", rows: trackedRows, caption: Self.trackedCaption(congress: member.trackedCongress))
+                activitySection(
+                    "Tracked by Billboard",
+                    rows: trackedRows,
+                    caption: Self.trackedCaption(congress: member.trackedCongress),
+                    showsRule: trackedRuled
+                )
             }
 
             CongressMemberCivicProfileCard(mode: civicProfileMode, memberName: member.name)
@@ -771,8 +785,13 @@ struct CongressMemberPageContent: View {
     }
 
     /// A ledger of counts (figures in the docket face) with a caption saying where they come from.
-    private func activitySection(_ title: String, rows: [(label: String, value: String)], caption: String) -> some View {
-        RecordSection(title) {
+    private func activitySection(
+        _ title: String,
+        rows: [(label: String, value: String)],
+        caption: String,
+        showsRule: Bool
+    ) -> some View {
+        RecordSection(title, showsRule: showsRule) {
             Ledger(rows: rows.map { Ledger.Row($0.label, $0.value) }, answerRole: .figure)
             Text(caption)
                 .textRole(.caption)

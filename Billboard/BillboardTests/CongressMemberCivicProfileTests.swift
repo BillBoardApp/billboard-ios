@@ -344,7 +344,7 @@ final class CongressMemberCivicProfileTests: XCTestCase {
     }
 
     @MainActor
-    func testThemeStatusAndEvidenceLines() {
+    func testThemeStatusAndScoreLines() {
         typealias Copy = CongressMemberCivicProfileCopy
         let ready = CivicProfileAxisCoverage(evidenceCount: 6, weightedEvidence: 5.5, isReady: true)
         let notReady = CivicProfileAxisCoverage(evidenceCount: 1, weightedEvidence: 1, isReady: false)
@@ -355,11 +355,6 @@ final class CongressMemberCivicProfileTests: XCTestCase {
         XCTAssertEqual(Copy.themeStatus(score: nil, coverage: nil), "Not enough data")
         XCTAssertEqual(Copy.scoreText(4), "4")
         XCTAssertEqual(Copy.scoreText(nil), "Not enough data")
-        XCTAssertEqual(Copy.evidenceLabel("voteYea"), "Voted Yea")
-        XCTAssertEqual(Copy.evidenceLabel("voteNay"), "Voted Nay")
-        XCTAssertEqual(Copy.evidenceLabel("cosponsor"), "Cosponsor")
-        XCTAssertTrue(Copy.evidenceLine(type: "voteYea", occurredAt: "2026-03-03T15:00:00Z").hasPrefix("Voted Yea · "))
-        XCTAssertEqual(Copy.evidenceLine(type: "sponsor", occurredAt: "not a date"), "Sponsor · not a date")
         XCTAssertEqual(Copy.formatNumber(25), "25")
         XCTAssertEqual(Copy.formatNumber(12.34), "12.3")
     }
@@ -381,7 +376,6 @@ final class CongressMemberCivicProfileTests: XCTestCase {
                 Copy.readinessText(profile)
             ]
         }
-        copy.append(Copy.evidenceLine(type: "voteNay", occurredAt: "2026-03-03T15:00:00Z"))
 
         for text in copy {
             for banned in ["signal", "weight", "evidence", "axis", "axes"] {

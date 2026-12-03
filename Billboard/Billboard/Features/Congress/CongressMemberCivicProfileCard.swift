@@ -380,12 +380,10 @@ struct ThemeBarsLegend: View {
     }
 }
 
-/// "Data behind this chart": how much data there is, each theme's status and the member's recent votes
-/// and bills, as ruled rows on the document (no box).
+/// "Data behind this chart": how much data there is and each theme's status, as ruled rows on the document (no
+/// box). The member's votes and bills are the page's own sections now, How they voted and Their bills (UX-39d).
 private struct CivicProfileSignalDetails: View {
     let profile: CivicProfileResponse
-
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: BillboardStyle.Space.m) {
@@ -420,33 +418,6 @@ private struct CivicProfileSignalDetails: View {
                 }
             }
 
-            if !profile.evidence.isEmpty {
-                VStack(alignment: .leading, spacing: BillboardStyle.Space.s) {
-                    Text("Recent votes and bills")
-                        .textRole(.label)
-                        .foregroundStyle(BillboardColors.dimText)
-                        .accessibilityAddTraits(.isHeader)
-
-                    ForEach(Array(profile.evidence.prefix(6).enumerated()), id: \.element.id) { index, item in
-                        if index > 0 {
-                            DottedRule()
-                        }
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(item.title?.trimmedNonEmpty ?? item.billGuid)
-                                .textRole(.body)
-                                .foregroundStyle(BillboardColors.primaryText)
-                                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
-                                .fixedSize(horizontal: false, vertical: true)
-
-                            Text(CongressMemberCivicProfileCopy.evidenceLine(type: item.evidenceType, occurredAt: item.occurredAt))
-                                .textRole(.docket)
-                                .foregroundStyle(BillboardColors.dimText)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .accessibilityElement(children: .combine)
-                    }
-                }
-            }
         }
         // A container, so the controls inside keep their own ids.
         .accessibilityElement(children: .contain)
@@ -635,26 +606,6 @@ enum CongressMemberCivicProfileCopy {
     }
 
     static let notEnoughData = "Not enough data"
-
-    /// "Voted Yea · Mar 3, 2026".
-    static func evidenceLine(type: String, occurredAt: String) -> String {
-        "\(evidenceLabel(type)) · \(shortDate(occurredAt))"
-    }
-
-    static func evidenceLabel(_ value: String) -> String {
-        switch value {
-        case "voteYea": return "Voted Yea"
-        case "voteNay": return "Voted Nay"
-        case "sponsor": return "Sponsor"
-        case "cosponsor": return "Cosponsor"
-        default: return value
-        }
-    }
-
-    private static func shortDate(_ value: String) -> String {
-        guard let date = FlexibleISO8601.parse(value) else { return value }
-        return DateFormatter.localizedString(from: date, dateStyle: .medium, timeStyle: .none)
-    }
 
     /// Whole numbers without decimals, otherwise one decimal.
     static func formatNumber(_ value: Double) -> String {

@@ -180,6 +180,133 @@ nonisolated struct TrackedCongressCounts: Codable, Hashable, Sendable {
     }
 }
 
+// MARK: - The member's record (UX-39d)
+
+/// A member's latest roll-call vote on a bill in Billboard, in one chamber, as `GET /congress-member-record` sends
+/// it: public facts as Congress records them, never a user's vote.
+struct MemberRecordVote: Identifiable, Equatable {
+    /// The bill's plain guid, such as BILLS-119hr1234.
+    let guid: String
+    /// The bill's Congress, such as 119; nil when the record's is not a number.
+    let congress: Int?
+    /// "H.R. 1234"; the guid when the bill type is not one Billboard knows.
+    let number: String
+    /// The bill's title in the bills manifest; nil when the bill has no manifest row yet.
+    let title: String?
+    /// "House" or "Senate": the chamber whose roll call this is.
+    let chamber: String
+    /// "Yea", "Nay", "Present" or "Not Voting", as Congress records it.
+    let position: String
+    /// The roll call's day as Congress records it, "2026-03-04" (Washington's day, with no time or zone). The page
+    /// shows it exactly as sent: it is never read as a date, so no time zone can move it.
+    let votedOn: String
+    /// What the roll call was on, as Congress words it; nil when Congress gave none.
+    let actionText: String?
+
+    /// A member who moved chambers has one row per chamber on a bill.
+    var id: String { "\(guid)#\(chamber)" }
+
+    /// The member's Yea or Nay, the positions "voted alike" compares (UX-18, D16); nil for Present and Not voting.
+    var comparableVote: VoteType? {
+        switch position.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "yea": return .yea
+        case "nay": return .nay
+        default: return nil
+        }
+    }
+
+    init(
+        guid: String,
+        congress: Int?,
+        number: String,
+        title: String?,
+        chamber: String,
+        position: String,
+        votedOn: String,
+        actionText: String?
+    ) {
+        self.guid = guid
+        self.congress = congress
+        self.number = number
+        self.title = title
+        self.chamber = chamber
+        self.position = position
+        self.votedOn = votedOn
+        self.actionText = actionText
+    }
+
+    init(dto: UserAPIContractsV1.CongressMemberRecordVote) {
+        self.init(
+            guid: dto.billGuid,
+            congress: Int(dto.congress) ?? BillDisplayFormatting.congress(fromGuid: dto.billGuid),
+            number: BillDisplayFormatting.officialBillNumber(billType: dto.billType, billNumber: dto.billNumber, guid: dto.billGuid)
+                ?? dto.billGuid,
+            title: dto.title?.trimmedNonEmpty,
+            chamber: dto.chamber,
+            position: dto.position,
+            votedOn: dto.votedOn,
+            actionText: dto.actionText?.trimmedNonEmpty
+        )
+    }
+}
+
+/// A bill in Billboard a member sponsored (not cosponsored), as `GET /congress-member-record` sends it on the first
+/// page, with its status from the bills manifest.
+struct MemberRecordBill: Identifiable, Equatable {
+    /// The bill's plain guid, such as BILLS-119hr1234.
+    let guid: String
+    /// The bill's Congress, such as 120: Their bills is labelled by it (D78).
+    let congress: Int?
+    /// "hr", "s", "hjres" and so on, for the ended-Congress stamp.
+    let typeCode: String?
+    /// "H.R. 1234"; the guid when the bill type is not one Billboard knows.
+    let number: String
+    let title: String?
+    /// Nil when the manifest has no status for it (no manifest row yet, or one the app does not know): no stamp.
+    let status: BillStatus?
+    /// The bill's veto stands.
+    let vetoed: Bool
+
+    var id: String { guid }
+
+    init(guid: String, congress: Int?, typeCode: String?, number: String, title: String?, status: BillStatus?, vetoed: Bool) {
+        self.guid = guid
+        self.congress = congress
+        self.typeCode = typeCode
+        self.number = number
+        self.title = title
+        self.status = status
+        self.vetoed = vetoed
+    }
+
+    init(dto: UserAPIContractsV1.CongressMemberRecordBill) {
+        self.init(
+            guid: dto.billGuid,
+            congress: Int(dto.congress) ?? BillDisplayFormatting.congress(fromGuid: dto.billGuid),
+            typeCode: BillDisplayFormatting.billTypeCode(billType: dto.billType, billNumber: dto.billNumber, guid: dto.billGuid),
+            number: BillDisplayFormatting.officialBillNumber(billType: dto.billType, billNumber: dto.billNumber, guid: dto.billGuid)
+                ?? dto.billGuid,
+            title: dto.title?.trimmedNonEmpty,
+            status: dto.billStatus.flatMap(BillStatus.init(rawValue:)),
+            vetoed: dto.vetoed == true
+        )
+    }
+
+    /// The Congress the stamp says the bill ended with ("ENDED WITH THE 119TH CONGRESS", REL-46), or nil: a New or
+    /// Updated bill of a Congress that has ended, by the rule every bill slip uses (`EndedCongress.stampCongress`).
+    func endedCongress(at now: Date = CongressCalendar.now()) -> Int? {
+        guard let status else { return nil }
+        let record = EndedCongress.Record(
+            congress: congress,
+            typeCode: typeCode,
+            status: status,
+            isVetoed: vetoed && status != .finalized,
+            titles: title ?? ""
+        )
+        return EndedCongress.stampCongress(for: record, at: now)
+    }
+}
+
 /// Orders member names the way rosters do: by last name, then first name.
 ///
 /// Member payloads carry only a display name ("Tim Kaine", occasionally "Kaine, Tim"), so the
