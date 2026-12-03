@@ -500,7 +500,8 @@ final class CongressRenderTests: XCTestCase {
         }
     }
 
-    /// The front matter is one header that reads the member as R2 did; the Basics are ledger rows.
+    /// The front matter is one header that reads the member as R2 did; the counts are ledger rows. No Basics ledger
+    /// (UX-39d, D15): the docket line already says the party, state, district and chamber.
     func testMemberPageReadsTheFrontMatterAndLedgers() {
         let store = CivicProfileStore(service: FakeCivicService())
         let text = AccessibilityTreeText.text(
@@ -508,8 +509,9 @@ final class CongressRenderTests: XCTestCase {
             size: CGSize(width: 390, height: 2400)
         )
         XCTAssertTrue(text.contains("Representative Jordan Ellis, Republican, Texas's 7th district"), text)
-        XCTAssertTrue(text.contains("Party: Republican"), text)
-        XCTAssertTrue(text.contains("District: 7th"), text)
+        XCTAssertFalse(text.contains("Basics"), text)
+        XCTAssertFalse(text.contains("Party: Republican"), text)
+        XCTAssertFalse(text.contains("District: 7th"), text)
         XCTAssertTrue(text.contains("Proposed Legislation: 14"), text)
         XCTAssertTrue(text.contains("Sponsored in 119th Congress: 3"), text)
         XCTAssertTrue(text.contains("Counts only 119th Congress bills in Billboard."), text)
@@ -688,6 +690,367 @@ final class CongressRenderTests: XCTestCase {
             XCTAssertEqual(elements.first, "Individual to Community. Member: 7/10, toward Community.", "\(size)")
             XCTAssertEqual(elements.last, "Privacy to Security. Member: 8/10, toward Security.", "\(size)")
         }
+    }
+
+    // MARK: - The member's record (UX-39d)
+
+    // These tests are not async: a hosted page needs the main run loop, which an async test holds. A record is loaded
+    // before it is hosted, by waiting on its load (`loadedRecord`).
+
+    private typealias RecordVote = UserAPIContractsV1.CongressMemberRecordVote
+    private typealias RecordBill = UserAPIContractsV1.CongressMemberRecordBill
+
+    private func recordVote(
+        _ number: Int,
+        title: String?,
+        position: String,
+        congress: Int = 119,
+        actionText: String? = nil
+    ) -> RecordVote {
+        RecordVote(
+            billGuid: "BILLS-\(congress)hr\(number)",
+            congress: "\(congress)",
+            billType: "hr",
+            billNumber: "\(number)",
+            title: title,
+            chamber: "House",
+            position: position,
+            votedOn: "2026-03-04",
+            actionText: actionText
+        )
+    }
+
+    private func recordBill(_ number: Int, congress: Int, title: String?, status: String?, vetoed: Bool? = nil) -> RecordBill {
+        RecordBill(
+            billGuid: "BILLS-\(congress)hr\(number)",
+            congress: "\(congress)",
+            billType: "hr",
+            billNumber: "\(number)",
+            title: title,
+            billStatus: status,
+            vetoed: vetoed,
+            updatedAt: nil
+        )
+    }
+
+    /// The backend fixture's four votes, the last one of an older Congress (118th) so it carries the Congress.
+    private var fixtureRecordVotes: [RecordVote] {
+        [
+            recordVote(1285, title: "Funds grants for rural broadband", position: "Yea",
+                       actionText: "On passage Passed by the Yeas and Nays: 220 - 210 (Roll no. 61)."),
+            recordVote(900, title: nil, position: "Not Voting"),
+            recordVote(812, title: "Names a post office", position: "Present"),
+            recordVote(77, title: "Changes the rules for small farms", position: "Nay", congress: 118)
+        ]
+    }
+
+    /// The backend fixture's sponsored bills: a New one of the 120th, a vetoed one and one without a manifest row.
+    private var fixtureRecordBills: [RecordBill] {
+        [
+            recordBill(12, congress: 120, title: "Extends a school meals program", status: "New"),
+            recordBill(1285, congress: 119, title: "Funds grants for rural broadband", status: "Passed", vetoed: true),
+            recordBill(404, congress: 119, title: nil, status: nil)
+        ]
+    }
+
+    private func recordVoteStore() -> BillVoteStore {
+        BillVoteStore(cache: BillVoteCache(config: BillVoteCache.Config(persistenceKey: nil)), service: FakeBillVotesService())
+    }
+
+    /// A record of one page (`votes`, `bills`) loaded, and the user's votes read for `voteStore` (the server answers
+    /// `yourVotes`). `service` answers the record (a new fake when nil).
+    private func loadedRecord(
+        votes: [RecordVote],
+        bills: [RecordBill],
+        yourVotes: [String: VoteType] = [:],
+        voteStore: BillVoteStore,
+        service: FakeCongressService? = nil
+    ) -> CongressMemberRecordModel {
+        let service = service ?? FakeCongressService()
+        if service.recordPages.isEmpty, service.recordError == nil {
+            service.recordPages = [UserAPIContractsV1.CongressMemberRecord(
+                bioguideId: "D000001",
+                votes: votes,
+                nextCursor: nil,
+                sponsoredBills: bills,
+                sponsoredBillCount: bills.count,
+                sponsoredBillCounts: nil
+            )]
+        }
+        let votesService = FakeBillVotesService()
+        votesService.batchResult = .success(yourVotes.mapValues {
+            .voted(BillVotesService.RemoteVote(vote: $0, votedAt: Date(timeIntervalSince1970: 1_780_000_000)))
+        })
+        let record = CongressMemberRecordModel(
+            bioguideId: "D000001",
+            service: service,
+            votesService: votesService,
+            cache: CongressMemberRecordCache()
+        )
+        let loaded = expectation(description: "the record loaded")
+        Task {
+            await record.load()
+            await record.readYourVotes(voteStore: voteStore)
+            loaded.fulfill()
+        }
+        wait(for: [loaded], timeout: 5)
+        return record
+    }
+
+    /// The member page with `record`, in a navigation stack (its rows are links), as the loader shows it.
+    private func recordPage(_ record: CongressMemberRecordModel, voteStore: BillVoteStore) -> some View {
+        NavigationStack {
+            CongressMemberPageContent(member: pageMember(), civicProfileMode: .unavailable, record: record)
+        }
+        .environmentObject(CivicProfileStore(service: FakeCivicService()))
+        .environmentObject(voteStore)
+    }
+
+    private static let recordPageSize = CGSize(width: 390, height: 4000)
+
+    /// The page leads with the record (UX-39d, D15): How they voted, Their bills, Bio, Service, Career activity,
+    /// Tracked by Billboard and the Civic Profile last, with no Basics. Nothing on it is another user's (INT-11).
+    func testTheMemberPageLeadsWithTheRecord() {
+        let voteStore = recordVoteStore()
+        let record = loadedRecord(votes: fixtureRecordVotes, bills: fixtureRecordBills, voteStore: voteStore)
+        let host = AccessibilityTreeText.Host(recordPage(record, voteStore: voteStore), size: Self.recordPageSize, settle: 0.3)
+        defer { host.close() }
+        let strings = host.strings()
+        let text = strings.joined(separator: " | ")
+
+        let order = ["How they voted", "Their bills", "Bio", "Service", "Career activity", "Tracked by Billboard", "Civic Profile"]
+        let indices = order.compactMap { strings.firstIndex(of: $0) }
+        XCTAssertEqual(indices.count, order.count, text)
+        XCTAssertEqual(indices, indices.sorted(), text)
+        XCTAssertFalse(strings.contains("Basics"), text)
+        XCTAssertTrue(text.contains(CongressMemberRecordCopy.howTheyVotedCaption), text)
+        for word in ["Everyone", "%", "people", "verified", "voters"] {
+            XCTAssertFalse(text.contains(word), "\(word): \(text)")
+        }
+    }
+
+    /// Each row is a link to the bill's page by its guid; VoiceOver reads it as one sentence, with "You voted" only
+    /// for a bill the user voted on. Their bills is labelled per Congress, newest first.
+    func testRecordRowsOpenTheBillAndReadAsOneSentence() throws {
+        let voteStore = recordVoteStore()
+        let record = loadedRecord(
+            votes: fixtureRecordVotes,
+            bills: fixtureRecordBills,
+            yourVotes: ["BILLS-119hr1285": .nay],
+            voteStore: voteStore
+        )
+        let host = AccessibilityTreeText.Host(recordPage(record, voteStore: voteStore), size: Self.recordPageSize, settle: 0.3)
+        defer { host.close() }
+        let text = host.text()
+
+        typealias Copy = CongressMemberRecordCopy
+        XCTAssertEqual(
+            host.label(ofIdentifier: Copy.voteRowIdentifier(0)),
+            "House bill 1285, Funds grants for rural broadband. They voted Yea. You voted Nay."
+        )
+        XCTAssertEqual(host.label(ofIdentifier: Copy.voteRowIdentifier(1)), "House bill 900. Not voting.")
+        XCTAssertEqual(host.label(ofIdentifier: Copy.voteRowIdentifier(2)), "House bill 812, Names a post office. They voted Present.")
+        XCTAssertEqual(
+            host.label(ofIdentifier: Copy.voteRowIdentifier(3)),
+            "House bill 77, 118th Congress, Changes the rules for small farms. They voted Nay."
+        )
+        XCTAssertFalse(text.contains("You voted Yea"), "no vote, no You voted: \(text)")
+        XCTAssertNil(host.label(ofIdentifier: Copy.votedAlikeIdentifier), "one shared vote: no line")
+
+        XCTAssertEqual(
+            host.label(ofIdentifier: Copy.billRowIdentifier("BILLS-120hr12")),
+            "House bill 12, Extends a school meals program. New."
+        )
+        XCTAssertEqual(
+            host.label(ofIdentifier: Copy.billRowIdentifier("BILLS-119hr1285")),
+            "House bill 1285, Funds grants for rural broadband. Vetoed."
+        )
+        XCTAssertEqual(host.label(ofIdentifier: Copy.billRowIdentifier("BILLS-119hr404")), "House bill 404.")
+        let strings = host.strings()
+        let newer = try XCTUnwrap(strings.firstIndex(of: Copy.sponsoredSubhead(congress: 120)), text)
+        let older = try XCTUnwrap(strings.firstIndex(of: Copy.sponsoredSubhead(congress: 119)), text)
+        XCTAssertLessThan(newer, older, "newest Congress first")
+
+        for identifier in [Copy.voteRowIdentifier(0), Copy.billRowIdentifier("BILLS-120hr12")] {
+            let traits = try XCTUnwrap(host.traits(ofIdentifier: identifier), identifier)
+            XCTAssertTrue(traits.contains(.button), "\(identifier) is a link")
+        }
+
+        let destination = Mirror(reflecting: CongressMemberRecordSections.billDestination(guid: "BILLS-119hr1285"))
+        let fields = Dictionary(destination.children.compactMap { child in child.label.map { ($0, child.value) } }) { first, _ in first }
+        XCTAssertEqual(fields["openedBillID"] as? UUID, UUID.deterministic(from: "BILLS-119hr1285"))
+        XCTAssertEqual(fields["linkGUID"] as? String, "BILLS-119hr1285")
+    }
+
+    /// The UX-18 line at the head of How they voted: shown at 3 shared Yea or Nay votes, not at 2.
+    func testTheVotedAlikeLineShowsAtThreeSharedVotes() {
+        let votes = [
+            recordVote(1, title: "A", position: "Yea"),
+            recordVote(2, title: "B", position: "Nay"),
+            recordVote(3, title: "C", position: "Yea")
+        ]
+        for (yourVotes, line) in [
+            (["BILLS-119hr1": VoteType.yea, "BILLS-119hr2": .yea], nil as String?),
+            (["BILLS-119hr1": .yea, "BILLS-119hr2": .yea, "BILLS-119hr3": .yea], "You and Jordan Ellis voted alike on 2 of 3 bills.")
+        ] {
+            let voteStore = recordVoteStore()
+            let record = loadedRecord(votes: votes, bills: [], yourVotes: yourVotes, voteStore: voteStore)
+            let host = AccessibilityTreeText.Host(recordPage(record, voteStore: voteStore), size: Self.recordPageSize, settle: 0.3)
+            XCTAssertEqual(host.label(ofIdentifier: CongressMemberRecordCopy.votedAlikeIdentifier), line, host.text())
+            host.close()
+        }
+    }
+
+    /// The loading line, the empty lines, and COULDN'T LOAD with Try again, which reads the record.
+    func testTheRecordsLoadingEmptyAndErrorStates() {
+        typealias Copy = CongressMemberRecordCopy
+        let voteStore = recordVoteStore()
+
+        let loading = CongressMemberRecordModel(
+            bioguideId: "D000001",
+            service: FakeCongressService(),
+            votesService: FakeBillVotesService(),
+            cache: CongressMemberRecordCache()
+        )
+        var host = AccessibilityTreeText.Host(recordPage(loading, voteStore: voteStore), size: Self.recordPageSize, settle: 0.3)
+        XCTAssertTrue(host.strings().contains(Copy.loading), host.text())
+        XCTAssertFalse(host.strings().contains(Copy.theirBillsTitle), host.text())
+        host.close()
+
+        let empty = loadedRecord(votes: [], bills: [], voteStore: voteStore)
+        host = AccessibilityTreeText.Host(recordPage(empty, voteStore: voteStore), size: Self.recordPageSize, settle: 0.3)
+        XCTAssertTrue(host.strings().contains(Copy.noVotes), host.text())
+        XCTAssertTrue(host.strings().contains(Copy.noBills), host.text())
+        XCTAssertFalse(host.strings().contains(Copy.howTheyVotedCaption), host.text())
+        host.close()
+
+        let service = FakeCongressService()
+        service.recordError = URLError(.notConnectedToInternet)
+        let failed = loadedRecord(votes: [], bills: [], voteStore: voteStore, service: service)
+        XCTAssertEqual(failed.phase, .failed)
+        host = AccessibilityTreeText.Host(recordPage(failed, voteStore: voteStore), size: Self.recordPageSize, settle: 0.3)
+        defer { host.close() }
+        let text = host.text()
+        XCTAssertTrue(text.contains("Couldn't load. \(Copy.couldNotLoadTitle). \(Copy.couldNotLoadMessage)"), text)
+        XCTAssertFalse(host.strings().contains(Copy.theirBillsTitle), text)
+        XCTAssertEqual(host.label(ofIdentifier: Copy.retryIdentifier), Copy.tryAgain)
+
+        service.recordError = nil
+        service.recordPages = [UserAPIContractsV1.CongressMemberRecord(
+            bioguideId: "D000001",
+            votes: fixtureRecordVotes,
+            nextCursor: nil,
+            sponsoredBills: [],
+            sponsoredBillCount: 0,
+            sponsoredBillCounts: nil
+        )]
+        XCTAssertTrue(host.activate(identifier: Copy.retryIdentifier), host.text())
+        XCTAssertTrue(host.run(until: { host.label(ofIdentifier: Copy.voteRowIdentifier(0)) != nil }), host.text())
+        XCTAssertTrue(host.strings().contains(Copy.theirBillsTitle), host.text())
+        XCTAssertEqual(service.recordRequests.count, 2)
+    }
+
+    /// Ten rows, then ten more for each Show more, in both sections.
+    func testShowMoreAddsTenRowsAtATime() {
+        typealias Copy = CongressMemberRecordCopy
+        let voteStore = recordVoteStore()
+        let votes = (1...25).map { recordVote($0, title: "Bill \($0)", position: $0.isMultiple(of: 2) ? "Nay" : "Yea") }
+        let bills = (1...12).map { recordBill($0, congress: 119, title: "Bill \($0)", status: "New") }
+        let record = loadedRecord(votes: votes, bills: bills, voteStore: voteStore)
+        let sections = NavigationStack {
+            CongressMemberRecordSections(record: record, memberName: "Jordan Ellis")
+        }
+        .environmentObject(voteStore)
+        let host = AccessibilityTreeText.Host(sections, size: CGSize(width: 390, height: 4000), settle: 0.3)
+        defer { host.close() }
+
+        func billRows() -> Int { host.identifiers().filter { $0.hasPrefix("member.record.bill.") }.count }
+
+        XCTAssertNotNil(host.label(ofIdentifier: Copy.voteRowIdentifier(9)))
+        XCTAssertNil(host.label(ofIdentifier: Copy.voteRowIdentifier(10)))
+        XCTAssertEqual(billRows(), 10)
+
+        XCTAssertTrue(host.activate(identifier: Copy.moreVotesIdentifier))
+        XCTAssertTrue(host.run(until: { host.label(ofIdentifier: Copy.voteRowIdentifier(19)) != nil }), host.text())
+        XCTAssertNil(host.label(ofIdentifier: Copy.voteRowIdentifier(20)))
+        XCTAssertTrue(host.activate(identifier: Copy.moreVotesIdentifier))
+        XCTAssertTrue(host.run(until: { host.label(ofIdentifier: Copy.voteRowIdentifier(24)) != nil }), host.text())
+        XCTAssertFalse(host.identifiers().contains(Copy.moreVotesIdentifier), "every row shows")
+
+        XCTAssertTrue(host.activate(identifier: Copy.moreBillsIdentifier))
+        XCTAssertTrue(host.run(until: { billRows() == 12 }), host.text())
+        XCTAssertFalse(host.identifiers().contains(Copy.moreBillsIdentifier))
+    }
+
+    /// The record's sections in light and dark, at the default size, AX3 and AX5 (on the narrowest phone), with the
+    /// voted-alike line, a "You voted", all four positions, an older bill and two Congresses of bills.
+    func testTheRecordRendersInEveryVariant() throws {
+        let voteStore = recordVoteStore()
+        var votes = fixtureRecordVotes
+        votes.append(recordVote(5, title: "Sets a deadline", position: "Yea"))
+        votes.append(recordVote(6, title: "Moves a date", position: "Nay"))
+        let record = loadedRecord(
+            votes: votes,
+            bills: fixtureRecordBills,
+            yourVotes: ["BILLS-119hr1285": .nay, "BILLS-119hr5": .yea, "BILLS-119hr6": .nay, "BILLS-119hr812": .abstain],
+            voteStore: voteStore
+        )
+        XCTAssertNotNil(record.votedAlike(voteStore: voteStore))
+        for variant in Self.variants + [Self.ax5, Variant(scheme: .dark, size: .accessibility5)] {
+            let view = CongressMemberRecordSections(record: record, memberName: "Jordan Ellis")
+                .background(BillboardColors.document)
+                .environmentObject(voteStore)
+            let width = variant.size == .accessibility5 ? Self.narrowWidth : 390
+            let image = try render(view, variant: variant, width: width)
+            attach(image, name: "member-record-\(variant.name)")
+            XCTAssertGreaterThan(image.height, 700, variant.name)
+        }
+    }
+
+    /// The Civic Profile's Details no longer list the member's recent votes and bills: How they voted and Their bills
+    /// are the page's own sections now.
+    func testTheCivicProfileDetailsNoLongerListVotesAndBills() {
+        let evidence = CivicProfileEvidenceItem(
+            billGuid: "BILLS-119hr1285",
+            title: "Funds grants for rural broadband",
+            evidenceType: "voteYea",
+            votePosition: "Yea",
+            occurredAt: "2026-03-04T15:00:00Z",
+            weight: 1,
+            axes: ["localVsFederal"],
+            civicProfile: ["localVsFederal": 0.4]
+        )
+        let ready = readyProfile([0.7, 0.4, 0.62, 0.56, 0.34, 0.82])
+        let profile = CivicProfileResponse(
+            axes: ready.axes,
+            votesUsed: ready.votesUsed,
+            totalVotesWithProfile: ready.totalVotesWithProfile,
+            sponsoredBillsUsed: 3,
+            cosponsoredBillsUsed: 4,
+            minVotesRequired: 25,
+            isReady: true,
+            evidence: [evidence]
+        )
+        let host = AccessibilityTreeText.Host(
+            NavigationStack {
+                ScrollView {
+                    CongressMemberCivicProfileCard(mode: .profile(profile), memberName: "Jordan Ellis")
+                }
+            }
+            .environmentObject(CivicProfileStore(service: FakeCivicService())),
+            size: CGSize(width: 390, height: 2400),
+            settle: 0.3
+        )
+        defer { host.close() }
+        // The panel's heads are in the label role, set in capitals.
+        func shows(_ words: String) -> Bool {
+            host.strings().contains { $0.range(of: words, options: .caseInsensitive) != nil }
+        }
+        XCTAssertTrue(host.activate("Details"), host.text())
+        XCTAssertTrue(host.run(until: { shows("Data behind this chart") }), host.text())
+        XCTAssertFalse(shows("Recent votes and bills"), host.text())
+        XCTAssertFalse(shows("Funds grants for rural broadband"), host.text())
+        XCTAssertFalse(shows("Voted Yea"), host.text())
     }
 
     // MARK: - Parties and chamber pages (spec 4.58)
