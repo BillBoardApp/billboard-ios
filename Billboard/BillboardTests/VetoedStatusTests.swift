@@ -311,28 +311,11 @@ final class VetoedStatusTests: XCTestCase {
 
     // MARK: - Lists follow the status
 
-    private func feed(_ bills: [Bill]) -> UpdatesFeedSnapshot {
-        UpdatesDerivation.feedSnapshot(
-            bills: bills,
-            alerts: [],
-            dismissedBillIDs: [],
-            readBillAlertIDs: [],
-            userProfile: .placeholder(),
-            voteLookup: noVotes,
-            billLookup: { _ in nil },
-            companions: .empty
-        )
-    }
-
     func testAVetoedBillIsListedByItsStatus() {
         let passedVeto = bill("BILLS-119hr1", .passed, vetoed: true)
         let failedVeto = bill("BILLS-119hr2", .failed, vetoed: true)
         let open = bill("BILLS-119hr3", .new)
         let bills = [passedVeto, failedVeto, open]
-
-        let snapshot = feed(bills)
-        XCTAssertEqual(snapshot.passedBills.map(\.guid), ["BILLS-119hr1"], "the Updates badge counts it by its status")
-        XCTAssertEqual(snapshot.failedBills.map(\.guid), ["BILLS-119hr2"])
 
         let passedTile = BillBoardDerivedCollections.passedSubscribed(bills: bills, profile: .placeholder(), companions: .empty)
         XCTAssertEqual(passedTile.map(\.guid), ["BILLS-119hr1"], "Search's Passed tile")

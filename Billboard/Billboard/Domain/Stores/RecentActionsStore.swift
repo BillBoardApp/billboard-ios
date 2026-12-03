@@ -11,8 +11,10 @@ import os
 /// - Clear hides a row on this device only (`clear`): it never votes and never ends a watch (UX-47). Undo puts it
 ///   back. Rows are remembered by the server's opaque id, which a newer action changes, so a cleared bill comes back
 ///   with its next action.
-/// - Rows Updates has shown are remembered as seen (`markAllSeen`), for the Updates badge.
+/// - Rows Updates has shown are remembered as seen (`markAllSeen`), for the Updates badge (`unseenRowCount`).
 /// - Both remembered sets keep the latest 300 ids (`rememberedRowLimit`).
+/// - A bill push that reaches the app while it runs has the list read again once its burst is over
+///   (`refreshAfterBillPush`).
 @MainActor
 final class RecentActionsStore: ObservableObject {
     /// The last list, in the server's order, cleared rows included.
@@ -36,11 +38,26 @@ final class RecentActionsStore: ObservableObject {
     /// How many cleared, and how many seen, row ids are kept.
     nonisolated static let rememberedRowLimit = 300
 
+    /// After a bill push, the list waits this long for more pushes before it is read (`refreshAfterBillPush`).
+    static let pushQuietPeriod: Duration = .seconds(2)
+    /// Pushes that keep coming hold the read back no longer than this.
+    static let pushLongestWait: Duration = .seconds(10)
+
     private let scope: String
     private let defaults: UserDefaults
     private let service: any RecentActionsServicing
     private let now: () -> Date
+    /// Waits for a time to pass (`Task.sleep`; tests set it).
+    private let pause: @Sendable (Duration) async throws -> Void
+    /// The read out now; it clears itself when it ends.
     private var inFlight: Task<Void, Never>?
+    /// The bill pushes received, and how many of them had arrived when the latest read started: a read that starts
+    /// after a push answers for it.
+    private var pushesReceived = 0
+    private var pushesBeforeLatestRead = 0
+    /// Waits out a burst of pushes, then reads (`readForPushes`); nil when no push waits.
+    private var pushReads: Task<Void, Never>?
+    private var pushReadsNumber = 0
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "BillBoard", category: "recentActions")
 
     /// How many times each account's copy was cleared in this run of the app (`clearCache`: sign-out and account
@@ -50,17 +67,21 @@ final class RecentActionsStore: ObservableObject {
     private let clearCountAtInit: Int
     private let clearAllCountAtInit: Int
 
-    /// - Parameter now: the clock, which tests set.
+    /// - Parameters:
+    ///   - now: the clock, which tests set.
+    ///   - pause: waits for a time to pass, which tests set.
     init(
         scope: String,
         defaults: UserDefaults = .standard,
         service: any RecentActionsServicing = RecentActionsService.Live(),
-        now: @escaping () -> Date = { Date() }
+        now: @escaping () -> Date = { Date() },
+        pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
         self.scope = scope
         self.defaults = defaults
         self.service = service
         self.now = now
+        self.pause = pause
         self.clearCountAtInit = Self.clearCounts[scope, default: 0]
         self.clearAllCountAtInit = Self.clearAllCount
         if let saved = Self.loadList(scope: scope, defaults: defaults) {
@@ -80,7 +101,8 @@ final class RecentActionsStore: ObservableObject {
         return rows.filter { !cleared.contains($0.id) }
     }
 
-    /// The rows not cleared and not yet seen on Updates (D64 a), for the Updates badge.
+    /// The rows not cleared and not yet seen on Updates, for the Updates badge (UX-35, approved 2026-11-23): Updates
+    /// marks every row seen when it shows (`markAllSeen`), and a cleared row never counts.
     var unseenRowCount: Int {
         let seen = Set(seenRowIDs)
         return visibleRows.filter { !seen.contains($0.id) }.count
@@ -120,13 +142,19 @@ final class RecentActionsStore: ObservableObject {
             await running.value
             return
         }
+        await startRead().value
+    }
+
+    /// Starts a read, which answers for every bill push received so far and clears `inFlight` when it ends.
+    private func startRead() -> Task<Void, Never> {
+        pushesBeforeLatestRead = pushesReceived
         let running = Task { [weak self] in
             guard let self else { return }
             await self.load()
+            self.inFlight = nil
         }
         inFlight = running
-        await running.value
-        if inFlight == running { inFlight = nil }
+        return running
     }
 
     /// Reads the list when it is older than `maxAge` (`updatesRefreshAge` when Updates shows, `returnRefreshAge` on a
@@ -162,6 +190,92 @@ final class RecentActionsStore: ObservableObject {
             let offline = UserFacingLoadError.isConnectivityProblem(error)
             logger.error("Recent actions read failed: status=\(status, privacy: .public) offline=\(offline, privacy: .public)")
         }
+    }
+
+    // MARK: - Bill pushes
+
+    /// A bill push reached the app while it runs (`billboardBillDidChange`, `billboardBillAlertDidChange`; UX-35): the
+    /// list is read again, once for a burst.
+    /// - The read waits until no push has come for `pushQuietPeriod`, and no longer than `pushLongestWait`.
+    /// - A read that starts after the last push answers for it, so none more is made. A read already out when a push
+    ///   came may have missed it: the list is read again after it.
+    /// - It keeps Updates' 2-minute rule (`updatesRefreshAge`): a list read less than 2 minutes ago is read again when
+    ///   it turns 2 minutes old, and a read made during that wait starts the 2 minutes again. A push is never dropped.
+    /// - `cancelPushReads` stops the wait under way (the tabs went); a later push schedules a new read. Nothing is read
+    ///   for an account that has signed out (`clearCache`).
+    func refreshAfterBillPush() {
+        guard isAccountStillHere else { return }
+        pushesReceived += 1
+        guard pushReads == nil else { return }
+        pushReadsNumber += 1
+        let number = pushReadsNumber
+        pushReads = Task { [weak self] in
+            await self?.readForPushes(number: number)
+        }
+    }
+
+    /// Stops the wait under way to read for bill pushes: the tabs went, at sign-out. A push after this schedules a new
+    /// read, unless the account has signed out.
+    func cancelPushReads() {
+        pushReads?.cancel()
+        pushReads = nil
+    }
+
+    /// True while a push has come since the latest read started.
+    private var pushWaitsForARead: Bool {
+        pushesBeforeLatestRead < pushesReceived
+    }
+
+    /// Reads until a read has started after the last push. A push that comes while this runs is read by it; once it
+    /// returns, the task numbered `number` is done and the next push starts another.
+    private func readForPushes(number: Int) async {
+        defer {
+            if pushReadsNumber == number { pushReads = nil }
+        }
+        while pushWaitsForARead {
+            guard await waitForPushesToStop(), pushWaitsForARead else { return }
+            guard await waitForUpdatesRefreshAge(), pushWaitsForARead else { return }
+            guard isAccountStillHere, !Task.isCancelled else { return }
+            if let running = inFlight {
+                // It started before the last push, and may not have its news: it ends first, then the list is read.
+                await running.value
+                continue
+            }
+            await startRead().value
+        }
+    }
+
+    /// Waits until no push has come for `pushQuietPeriod`, or `pushLongestWait` has passed. False when cancelled.
+    private func waitForPushesToStop() async -> Bool {
+        var waited: Duration = .zero
+        while true {
+            let received = pushesReceived
+            do {
+                try await pause(Self.pushQuietPeriod)
+            } catch {
+                return false
+            }
+            guard !Task.isCancelled else { return false }
+            waited += Self.pushQuietPeriod
+            if pushesReceived == received || waited >= Self.pushLongestWait { return true }
+        }
+    }
+
+    /// Waits until the list is `updatesRefreshAge` old, as `refreshIfOlder` asks when Updates shows. The age is worked
+    /// out again after each pause, so a read that ended during it (pull to refresh, Updates showing) starts the wait
+    /// again. False when cancelled.
+    private func waitForUpdatesRefreshAge() async -> Bool {
+        while let lastLoadedAt {
+            let age = now().timeIntervalSince(lastLoadedAt)
+            guard age >= 0, age < Self.updatesRefreshAge else { break }
+            do {
+                try await pause(.seconds(Self.updatesRefreshAge - age))
+            } catch {
+                return false
+            }
+            guard !Task.isCancelled else { return false }
+        }
+        return !Task.isCancelled
     }
 
     // MARK: - Clear and seen

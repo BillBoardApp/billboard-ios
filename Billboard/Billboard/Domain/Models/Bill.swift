@@ -70,7 +70,7 @@ extension BillStatus {
     }
 
     /// Passed, or became law (`Finalized`): the outcomes listed with passed bills (the Passed tile in
-    /// Search bills and its count, the Updates badge until it counts Recent actions).
+    /// Search bills and its count).
     nonisolated var isPassedOutcome: Bool {
         self == .passed || self == .finalized
     }

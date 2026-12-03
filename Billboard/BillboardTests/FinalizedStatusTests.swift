@@ -2,9 +2,9 @@ import XCTest
 @testable import Billboard
 
 /// REL-44: the server marks a bill that became law `Finalized`. The app treats it as a decided outcome,
-/// like Passed: off the Bills list, stamped BECAME LAW on an Updates row (UX-35), counted in the Updates
-/// badge and the Passed list, a `.passed` item on Bills that opens with the vote bar (Civic Record project
-/// decision 1), and shown as "Became law", in the Weekly Brief too.
+/// like Passed: off the Bills list, stamped BECAME LAW on an Updates row (UX-35), whose row counts in the
+/// Updates badge like any other, in the Passed list, a `.passed` item on Bills that opens with the vote bar
+/// (Civic Record project decision 1), and shown as "Became law", in the Weekly Brief too.
 @MainActor
 final class FinalizedStatusTests: XCTestCase {
     private static let house = "BILLS-119hjres131"
@@ -113,21 +113,23 @@ final class FinalizedStatusTests: XCTestCase {
 
     // MARK: 3. The Updates badge
 
-    func testTheUpdatesBadgeCountsALaw() {
-        let bills = [bill("BILLS-119hr1", .finalized), bill("BILLS-119hr2", .passed), bill("BILLS-119hr3", .new)]
+    /// The Updates badge counts Recent actions' rows (UX-35): a row about a law counts like any other until Updates
+    /// shows it.
+    func testTheUpdatesBadgeCountsALawsRow() async throws {
+        let suite = "finalized-badge-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
+        let rows = [
+            RecentActionsStoreTests.row("r1", guid: "BILLS-119hr1", number: "H.R. 1", status: .finalized, actionText: "Became Public Law No: 119-58"),
+            RecentActionsStoreTests.row("r2", guid: "BILLS-119hr2", number: "H.R. 2", status: .passed),
+            RecentActionsStoreTests.row("r3", guid: "BILLS-119hr3", number: "H.R. 3", status: .new, actionText: "Referred to committee")
+        ]
+        let store = RecentActionsStore(scope: suite, defaults: defaults, service: FakeRecentActionsService(rows: rows))
+        await store.refresh()
+        XCTAssertEqual(store.unseenRowCount, 3)
 
-        let count = UpdatesDerivation.badgeCount(
-            bills: bills,
-            alerts: [],
-            dismissedBillIDs: [],
-            readBillAlertIDs: [],
-            userProfile: .placeholder(),
-            unreadDigestCount: 0,
-            voteLookup: noVotes,
-            billLookup: { _ in nil }
-        )
-
-        XCTAssertEqual(count, 2)
+        store.markAllSeen()
+        XCTAssertEqual(store.unseenRowCount, 0)
     }
 
     // MARK: 4. Passed in your subscriptions (Search bills' Passed list, a row in Your lists)
