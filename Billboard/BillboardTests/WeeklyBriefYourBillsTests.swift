@@ -423,6 +423,32 @@ final class WeeklyBriefYourBillsTests: XCTestCase {
 
     // MARK: - The reason line
 
+    /// The held-vote lookup reads a plain-guid index of the loaded bills: a plain guid asked for finds a vote held under
+    /// the loaded text-version bill's own guid, and a text version asked for finds it too, before and after the loaded
+    /// bills change.
+    func testTheHeldVoteLookupFindsAVoteHeldUnderTheLoadedBillsOwnGuid() async throws {
+        let textVersion = Bill(
+            id: UUID.deterministic(from: "BILLS-119hr204ih"),
+            title: "Clean Water Infrastructure Act",
+            category: "Environment",
+            soWhat: "",
+            billStatus: .new,
+            guid: "BILLS-119hr204ih",
+            congress: "119",
+            billType: "hr",
+            billID: "204",
+            userVoted: false
+        )
+        let (store, voteStore, _) = await makeCompanionStore(bills: [textVersion], groups: [pair])
+        await voteStore.setVote(billId: "BILLS-119hr204ih", vote: .nay)
+
+        XCTAssertEqual(store.heldVote(forBillGUID: "BILLS-119hr204"), VoteType.nay, "the plain guid finds the text version's row")
+        XCTAssertEqual(store.heldVote(forBillGUID: "BILLS-119hr204ih"), VoteType.nay, "the text version's own guid")
+        XCTAssertEqual(store.loadedBills(ofPlainGuid: "BILLS-119hr204").count, 1)
+        XCTAssertTrue(store.loadedBills(ofPlainGuid: "BILLS-119hr999").isEmpty)
+        XCTAssertNil(store.heldVote(forBillGUID: "BILLS-119hr999"))
+    }
+
     /// The reason line is the reader's own vote, looked up by companion group: a vote on H.R. 900 words the item that
     /// names S. 456. Yea, Nay and Abstain have their own words; a bill this device knows no vote on keeps the
     /// server's "You voted on this".

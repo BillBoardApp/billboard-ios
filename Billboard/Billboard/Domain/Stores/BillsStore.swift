@@ -48,6 +48,8 @@ final class BillsStore: ObservableObject {
     }
     /// The loaded bills of each group member (`loadedBills(ofMember:)`), for one `billsRevision`.
     private var companionMemberBillsCache: (revision: Int, byMember: [String: [Bill]])?
+    /// The loaded bills by plain guid, in `bills` order (`loadedBills(ofPlainGuid:)`), for one `billsRevision`.
+    private var billsByPlainGuidCache: (revision: Int, byPlainGuid: [String: [Bill]])?
     @Published private(set) var isLoading: Bool = false
     @Published private(set) var hasLoadedOnce: Bool = false
     @Published private(set) var hasFullManifestCoverage: Bool
@@ -866,6 +868,21 @@ extension BillsStore {
         }
         companionMemberBillsCache = (billsRevision, byMember)
         return byMember[member] ?? []
+    }
+
+    /// The loaded bills whose guid, text-version suffix dropped, is `plainGuid`, in `bills` order. One dictionary
+    /// read per call after the first for a `billsRevision`, since the Weekly Brief asks once per item on every redraw.
+    func loadedBills(ofPlainGuid plainGuid: String) -> [Bill] {
+        if let cache = billsByPlainGuidCache, cache.revision == billsRevision {
+            return cache.byPlainGuid[plainGuid] ?? []
+        }
+        var byPlainGuid: [String: [Bill]] = [:]
+        for bill in bills {
+            guard let billGuid = Self.trimmedOrNil(bill.guid) else { continue }
+            byPlainGuid[CompanionGroupIndex.plainGuid(billGuid) ?? billGuid, default: []].append(bill)
+        }
+        billsByPlainGuidCache = (billsRevision, byPlainGuid)
+        return byPlainGuid[plainGuid] ?? []
     }
 
     /// Every bill id a card stands for: `billID`, each member's id and the ids of the members' loaded

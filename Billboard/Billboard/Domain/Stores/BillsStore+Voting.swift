@@ -632,10 +632,8 @@ extension BillsStore {
         for candidate in plain == cleaned ? [cleaned] : [cleaned, plain] {
             if let vote = voteStore?.heldVote(for: candidate) { return vote }
         }
-        for bill in bills {
-            guard let billGuid = Self.trimmedOrNil(bill.guid), (CompanionGroupIndex.plainGuid(billGuid) ?? billGuid) == plain else {
-                continue
-            }
+        for bill in loadedBills(ofPlainGuid: plain) {
+            guard let billGuid = Self.trimmedOrNil(bill.guid) else { continue }
             if let vote = voteStore?.heldVote(for: billGuid) { return vote }
             if let userVote = bill.userVote { return Self.voteType(for: userVote) }
         }
