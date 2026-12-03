@@ -351,25 +351,21 @@ final class UpdatesSearchRenderTests: XCTestCase {
 
     // MARK: - Weekly Brief front page (spec 3.26)
 
-    /// The figures line is in the app's words, singular or plural by count, as frame 9 sets it: "2 need
-    /// attention · 1 member active · 3 worth a look". The server's "Reps active" never shows (the glossary
-    /// never says "reps"), nor the local brief's "1 Members active"; an unknown figure keeps its label.
-    func testTheFiguresLineIsInTheAppsWords() {
-        func stat(_ id: String, _ label: String, _ value: String) -> WeeklyDigestStat {
-            WeeklyDigestStat(id: id, label: label, value: value, accent: .neutral)
-        }
-        let server = [stat("attention", "Need attention", "2"), stat("representatives", "Reps active", "1"), stat("quicklook", "Worth a look", "3")]
-        XCTAssertEqual(WeeklyBriefFigures.text(server), "2 need attention\u{00A0}· 1 member active\u{00A0}· 3 worth a look")
-        XCTAssertEqual(WeeklyBriefFigures.spokenText(server), "2 need attention, 1 member active, 3 worth a look")
-        let local = [stat("attention", "Need attention", "1"), stat("representatives", "Members active", "2"), stat("quicklook", "Worth a look", "1")]
-        XCTAssertEqual(WeeklyBriefFigures.spokenText(local), "1 needs attention, 2 members active, 1 worth a look")
-        XCTAssertEqual(WeeklyBriefFigures.words(for: stat("representatives", "Reps active", "0")), "0 members active")
-        XCTAssertEqual(WeeklyBriefFigures.words(for: stat("moved", "Moved this week", "4")), "4 Moved this week", "an unknown figure keeps the server's label")
-
+    /// The front page names up to three of the brief's bills in page order (UX-28 C), member items skipped, and
+    /// reads them in one sentence; app 1.2's figures line ("2 NEED ATTENTION · 1 MEMBER ACTIVE") and its spoken
+    /// form are gone, and the server's "Reps active" never shows (the glossary never says "reps").
+    func testTheFrontPageNamesTheBriefsBillsInsteadOfFigures() {
         let frontPage = WeeklyBriefFrontPage(digest: digest)
-        XCTAssertTrue(frontPage.accessibilityText.contains("2 need attention, 1 member active, 0 worth a look."), frontPage.accessibilityText)
-        for text in [frontPage.accessibilityText, WeeklyBriefFigures.text(digest.stats) ?? "", AccessibilityTreeText.text(of: frontPage)] {
-            XCTAssertNil(text.range(of: "\\breps?\\b", options: [.regularExpression, .caseInsensitive]), "the members' figure never says reps: \(text)")
+        XCTAssertEqual(frontPage.titles, ["Rural Broadband Access Act of 2026", longTitle, "Grid Modernization Act"])
+        XCTAssertTrue(
+            frontPage.accessibilityText.contains("Includes Rural Broadband Access Act of 2026, \(longTitle), and Grid Modernization Act."),
+            frontPage.accessibilityText
+        )
+        for text in [frontPage.accessibilityText, AccessibilityTreeText.text(of: frontPage)] {
+            XCTAssertFalse(text.localizedCaseInsensitiveContains("need attention"), "no figures: \(text)")
+            XCTAssertFalse(text.localizedCaseInsensitiveContains("member active"), "no figures: \(text)")
+            XCTAssertFalse(text.contains("Tim Kaine"), "a member item is not named: \(text)")
+            XCTAssertNil(text.range(of: "\\breps?\\b", options: [.regularExpression, .caseInsensitive]), "never says reps: \(text)")
         }
     }
 
@@ -419,8 +415,8 @@ final class UpdatesSearchRenderTests: XCTestCase {
     /// 2 items" with the hint "Goes to the section"; the sections have sentence-case titles.
     func testTheContentsListTheSectionsWithItems() {
         let document = WeeklyBriefDocument(digest: digest)
-        XCTAssertEqual(document.sections.map(\.kind), [.needsAttention, .movedThisWeek, .representatives])
-        XCTAssertEqual(document.sections.map(\.displayTitle), ["Needs attention", "Moved this week", "Your representatives"])
+        XCTAssertEqual(document.sections.map(\.id), [.section(.needsAttention), .section(.movedThisWeek), .section(.representatives)])
+        XCTAssertEqual(document.sections.map(\.title), ["Needs attention", "Moved this week", "Your representatives"])
         let text = AccessibilityTreeText.text(of: NavigationStack { document })
         XCTAssertTrue(text.contains("Needs attention, 2 items"), text)
         XCTAssertTrue(text.contains("Moved this week, 1 item"), text)
@@ -457,13 +453,13 @@ final class UpdatesSearchRenderTests: XCTestCase {
 
     /// Tapping a contents row goes to its section.
     func testAContentsRowGoesToItsSection() {
-        var target: WeeklyDigestSection.Kind?
+        var target: WeeklyBriefPage.SectionID?
         let host = AccessibilityTreeText.Host(NavigationStack {
             WeeklyBriefDocument(digest: digest, scrollToSection: { target = $0 })
         })
         defer { host.close() }
         XCTAssertTrue(host.activate("Moved this week, 1 item"))
-        XCTAssertEqual(target, .movedThisWeek)
+        XCTAssertEqual(target, .section(.movedThisWeek))
     }
 
     /// Items read their docket line, the date named for what it is with its month in full (the page shows

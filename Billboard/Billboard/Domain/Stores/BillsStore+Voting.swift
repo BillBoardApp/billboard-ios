@@ -619,6 +619,29 @@ extension BillsStore {
         return nil
     }
 
+    /// The vote the user holds on the bill `guid` names, Abstain included, for a Weekly Brief reason line (UX-41
+    /// concept 4). For a bill in a companion group, the group's counted vote (`companionVote(for:)`), whichever member
+    /// `guid` names: the brief can name the pair's other bill. Otherwise the vote store's row under `guid` or its plain
+    /// guid, else a loaded bill of it (its row, then its cached vote). Nil when this device does not know the vote.
+    func heldVote(forBillGUID guid: String) -> VoteType? {
+        guard let cleaned = Self.trimmedOrNil(guid) else { return nil }
+        if let group = companionGroupIndex.group(forGUID: cleaned) {
+            return companionVote(for: group).effectiveVote
+        }
+        let plain = CompanionGroupIndex.plainGuid(cleaned) ?? cleaned
+        for candidate in plain == cleaned ? [cleaned] : [cleaned, plain] {
+            if let vote = voteStore?.heldVote(for: candidate) { return vote }
+        }
+        for bill in bills {
+            guard let billGuid = Self.trimmedOrNil(bill.guid), (CompanionGroupIndex.plainGuid(billGuid) ?? billGuid) == plain else {
+                continue
+            }
+            if let vote = voteStore?.heldVote(for: billGuid) { return vote }
+            if let userVote = bill.userVote { return Self.voteType(for: userVote) }
+        }
+        return nil
+    }
+
     nonisolated private static func voteType(for userVote: UserVote) -> VoteType {
         switch userVote {
         case .yea: return .yea

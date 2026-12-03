@@ -185,7 +185,7 @@ struct NotificationsView: View {
                         if digest.isRead {
                             WeeklyDigestCompactCard(digest: digest)
                         } else {
-                            WeeklyDigestPreviewCard(digest: digest)
+                            WeeklyDigestPreviewCard(digest: digest, companions: billsStore.companionGroupIndex)
                         }
                     }
                     .padding(.top, UpdatesLayout.headToContent)
