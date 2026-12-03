@@ -166,8 +166,9 @@ struct BillResultsArea: View {
     let billStatsError: String?
     let userStateCode: String
     let userDistrictValue: String
-    /// The shown bill's Congress (`Bill.congressNumber`), for the map's district lines (`BillResultsSection`).
-    var congress: Int? = nil
+    /// The shown bill's Congress (`Bill.congressNumber`), for the map's district lines (`BillResultsSection`). No
+    /// default, so a caller cannot leave it out and draw a 120th Congress bill on the 119th lines.
+    let congress: Int?
     /// A vote was made on this screen: Results show Opening until its stats arrive, and the bars grow once.
     var didVoteHere = false
     /// The user's vote, for the "You" marker and "You abstained." on the open sheet.
