@@ -57,7 +57,7 @@ final class AboutViewTests: XCTestCase {
         )
         XCTAssertEqual(
             ProductTutorial.steps[0].summary,
-            "Each card is a real bill, with a plain-English summary written with AI from the official text. Tap a card to read it."
+            "Each card is a real bill, with a plain-English summary written with AI from the official text. Tap one to read it, then choose Yea (for), Nay (against) or Abstain. Results appear after you vote."
         )
         XCTAssertEqual(
             LoginView.valueLine,

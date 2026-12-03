@@ -22,7 +22,7 @@ nonisolated enum GlassChrome {
     }
 }
 
-/// The floating capsule of the Undo toast, the sync capsule, Jump to top and the tour's swipe hint
+/// The floating capsule of the Undo toast, the sync capsule and Jump to top
 /// (Civic Record spec 2.9, 3.19): a Liquid Glass rim, 4 pt wide, around an opaque `sheet` capsule that
 /// carries the text. Text never sits on the glass itself: on raw dark glass ink falls to 2.87:1 over a
 /// white title, while ink on the sheet is 17.41:1 light and 14.80:1 dark (spec 2.2).
@@ -41,7 +41,7 @@ struct GlassCapsule<Content: View>: View {
     enum Size {
         /// 50 pt: the Undo toast.
         case regular
-        /// 44 pt: the sync capsule, Jump to top and the swipe hint.
+        /// 44 pt: the sync capsule and Jump to top.
         case compact
 
         var height: CGFloat {

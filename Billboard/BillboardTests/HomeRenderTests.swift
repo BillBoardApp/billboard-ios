@@ -747,8 +747,7 @@ final class HomeRenderTests: XCTestCase {
             let sheet = BillboardPalette.cardBackground.resolved(dark: dark).rgb
             let capsules: [(String, AnyView)] = [
                 ("sync", AnyView(BillBoardSyncCapsule(isShowingStaleQueue: false))),
-                ("jump", AnyView(JumpToTopButton(action: {}))),
-                ("swipe-hint", AnyView(TutorialSwipeHint(reduceMotion: true)))
+                ("jump", AnyView(JumpToTopButton(action: {})))
             ]
             let grounds: [(String, Color, (red: Double, green: Double, blue: Double))] = [
                 ("paper", BillboardColors.background, BillboardPalette.background.resolved(dark: dark).rgb),

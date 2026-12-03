@@ -56,8 +56,9 @@ enum ProductTutorialStorage {
     /// Set by App Settings' "Replay the tour".
     static let replayRequestedKey = "BillBoard.tutorial.replayRequested.v1"
     static let completedVersionKey = "BillBoard.tutorial.completedVersion"
-    /// 2 is the R2 three-step tour (spec D 2.5.5). Accounts that finished version 1 are not shown it
-    /// automatically: only setup's `pendingAutoShowKey` starts the tour.
+    /// 2 is the R2 tour (spec D 2.5.5): three steps until app 1.3, one since (UX-39i), still version 2 so whoever
+    /// finished it is not shown it again. Accounts that finished version 1 are not shown it automatically either:
+    /// only setup's `pendingAutoShowKey` starts the tour.
     static let currentVersion = 2
     static let coordinateSpaceName = "productTutorialSpace"
 #if DEBUG
