@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// "Map: verified voters": the Yea share of verified voters by state (national) or by district in
-/// the user's state. State and district rollups count verified voters only (spec D 2.2), and the
+/// the user's state, on the district lines of the bill's Congress (`congress`). State and district rollups count
+/// verified voters only (spec D 2.2), and the
 /// fill uses the plain `yeaPct`. Regions under the floor are hatched (spec D 2.3.5).
 ///
 /// Civic Record (spec 3.9): the sublabel in the `label` role, the National / state segmented control,
@@ -14,6 +15,10 @@ struct BillStatsHeatMapSection: View {
     let isLoadingStats: Bool
     let userStateCode: String
     let userDistrictValue: String
+    /// The shown bill's Congress (`Bill.congressNumber`), which picks the district map: the 120th Congress's
+    /// lines for its bills in the states that redrew them, the 119th's otherwise (REL-46, D82). Nil draws the
+    /// base maps.
+    let congress: Int?
 
     @State private var level: VoterMapLevel = .national
     @State private var geometry: VoterMapGeometry?
@@ -33,7 +38,13 @@ struct BillStatsHeatMapSection: View {
     }
 
     private var geometryLoadKey: String {
-        "\(level.rawValue)|\(normalizedUserState ?? "")"
+        Self.geometryLoadKey(level: level, stateCode: normalizedUserState, congress: congress)
+    }
+
+    /// What the map is loaded for: the level, the user's state and the bill's Congress, so a change in any of
+    /// them loads the map again.
+    static func geometryLoadKey(level: VoterMapLevel, stateCode: String?, congress: Int?) -> String {
+        "\(level.rawValue)|\(stateCode ?? "")|\(congress.map(String.init) ?? "")"
     }
 
     private var highlightedRegionIDs: Set<String> {
@@ -269,7 +280,7 @@ struct BillStatsHeatMapSection: View {
                     mapError = nil
                     return
                 }
-                geometry = try await VoterMapGeometryLoader.shared.districtGeometry(stateCode: normalizedUserState)
+                geometry = try await VoterMapGeometryLoader.shared.districtGeometry(stateCode: normalizedUserState, congress: congress)
             }
         } catch {
             geometry = nil

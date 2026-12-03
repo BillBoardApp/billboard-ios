@@ -73,4 +73,31 @@ final class VoterMapJoinTests: XCTestCase {
             "VA-11 · 56% Yea · 44% Nay · 9 verified votes"
         )
     }
+
+    // MARK: - The 120th Congress maps (REL-46 A7)
+
+    /// On each redrawn state's 120th Congress map, every district a rollup or the user's address can name ("7",
+    /// "07", "TX-07", "TX7") joins exactly one region, and every region is joined by its district, so each
+    /// district's verified votes land on the map and the user's own district is outlined.
+    func testEveryDistrictOfThe120thCongressMapsJoinsItsRegion() async throws {
+        let loader = VoterMapGeometryLoader()
+        for (state, seats) in VoterMapGeometryLoaderTests.redrawnDistrictCounts.sorted(by: { $0.key < $1.key }) {
+            let geometry = try await loader.districtGeometry(stateCode: state, congress: 120)
+            let regionIDs = Set(geometry.features.map(\.id))
+            XCTAssertEqual(regionIDs.count, seats, state)
+
+            var joined: Set<String> = []
+            for district in 1...seats {
+                let raws = [String(district), String(format: "%02d", district), String(format: "%@-%02d", state, district), "\(state)\(district)"]
+                let ids = Set(raws.compactMap { VoterMapStyling.canonicalDistrictRegionID(stateCode: state, rawDistrict: $0) })
+                XCTAssertEqual(ids.count, 1, "\(state) \(district): \(ids)")
+                let id = try XCTUnwrap(ids.first, "\(state) \(district)")
+                XCTAssertTrue(regionIDs.contains(id), "\(state) \(district): \(id) is a region of the 120th Congress map")
+                joined.insert(id)
+            }
+            XCTAssertEqual(joined, regionIDs, "\(state): every region is some district's")
+            let pastTheLastSeat = try XCTUnwrap(VoterMapStyling.canonicalDistrictRegionID(stateCode: state, rawDistrict: String(seats + 1)))
+            XCTAssertFalse(regionIDs.contains(pastTheLastSeat), "\(state): no region past the last seat")
+        }
+    }
 }

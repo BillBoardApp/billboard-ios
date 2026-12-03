@@ -10,7 +10,10 @@
   maps (AL, CA, FL, LA, NC, OH, TN, TX, UT). See [Redrawn states](#redrawn-states-120th-congress).
 
 The app reads them in `Services/Map/VoterMapGeometryLoader.swift` and draws them in
-`Features/Bills/VoterChoroplethView.swift`.
+`Features/Bills/VoterChoroplethView.swift`. A bill's map uses the district lines of the bill's own Congress:
+`districtGeometry(stateCode:congress:)` takes a state's `_120` file for a bill of the 120th Congress or later,
+and its base file otherwise or when it has no `_120` file. A Congress with maps of its own is listed in
+`VoterMapGeometryLoader.redrawnDistrictCongresses`.
 
 **History.** The original generator, written in March 2026, was not kept: only its output was committed. This
 generator was written in December 2026 to match those files. Its rules were worked out by comparing the

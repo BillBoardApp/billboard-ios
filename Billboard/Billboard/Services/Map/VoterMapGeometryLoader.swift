@@ -164,7 +164,19 @@ actor VoterMapGeometryLoader {
 
     static let shared = VoterMapGeometryLoader()
 
+    /// The Congresses that have district maps of their own, as `VoterMapDistricts_<ST>_<congress>.json`, for
+    /// the states that drew new lines for them (REL-46, D82). The base files (`VoterMapDistricts_<ST>.json`)
+    /// hold the 119th Congress's districts, which every other state keeps. A Congress's maps need its number
+    /// here as well as their files.
+    static let redrawnDistrictCongresses = [120]
+
+    static let districtSubdirectories: [String?] = ["VoterMap/Districts", "Resources/VoterMap/Districts", "Districts", nil]
+
+    /// Decoded files, by resource.
     private var cache: [String: VoterMapGeometry] = [:]
+    /// The district map chosen for a state and a Congress (`districtCacheKey`), so a state with no map of the
+    /// bill's Congress looks for one only once.
+    private var districtCache: [String: VoterMapGeometry] = [:]
 
     static func normalizedStateCode(_ raw: String) -> String? {
         let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
@@ -188,18 +200,57 @@ actor VoterMapGeometryLoader {
         )
     }
 
-    func districtGeometry(stateCode: String) throws -> VoterMapGeometry {
+    /// The districts of `stateCode` as drawn for a bill of `congress` (the bill's own Congress,
+    /// `Bill.congressNumber`, never the calendar's): from the 120th Congress on, the map of the latest
+    /// Congress in `redrawnDistrictCongresses` up to the bill's when the state has one, else the base file. A
+    /// bill of the 119th Congress, or of no known Congress, gets the base file.
+    func districtGeometry(stateCode: String, congress: Int? = nil) throws -> VoterMapGeometry {
         guard let stateCode = Self.normalizedStateCode(stateCode) else {
             throw LoadError.invalidStateCode
         }
-        return try load(
-            name: "VoterMapDistricts_\(stateCode)",
-            subdirectories: ["VoterMap/Districts", "Resources/VoterMap/Districts", "Districts", nil]
-        )
+        let key = Self.districtCacheKey(stateCode: stateCode, congress: congress)
+        if let cached = districtCache[key] {
+            return cached
+        }
+
+        let names = Self.districtResourceNames(stateCode: stateCode, congress: congress)
+        for name in names {
+            if let geometry = try loadIfPresent(name: name, subdirectories: Self.districtSubdirectories) {
+                districtCache[key] = geometry
+                return geometry
+            }
+        }
+        throw LoadError.missingResource(Self.resourceKey(name: names.last ?? key, subdirectories: Self.districtSubdirectories))
+    }
+
+    /// The district files to try for a bill of `congress`, in order: the maps of the redrawn Congresses up to
+    /// the bill's, latest first ("VoterMapDistricts_TX_120"), then the base file ("VoterMapDistricts_TX").
+    static func districtResourceNames(stateCode: String, congress: Int?) -> [String] {
+        let base = "VoterMapDistricts_\(stateCode)"
+        guard let congress else { return [base] }
+        let redrawn = redrawnDistrictCongresses.filter { $0 <= congress }.sorted(by: >)
+        return redrawn.map { "\(base)_\($0)" } + [base]
+    }
+
+    /// The district cache's key: the state and the bill's Congress ("TX|120"; "TX|-" for no Congress).
+    static func districtCacheKey(stateCode: String, congress: Int?) -> String {
+        "\(stateCode)|\(congress.map(String.init) ?? "-")"
+    }
+
+    private static func resourceKey(name: String, subdirectories: [String?]) -> String {
+        "\(name)|\(subdirectories.map { $0 ?? "<root>" }.joined(separator: ","))"
     }
 
     private func load(name: String, subdirectories: [String?]) throws -> VoterMapGeometry {
-        let cacheKey = "\(name)|\(subdirectories.map { $0 ?? "<root>" }.joined(separator: ","))"
+        guard let geometry = try loadIfPresent(name: name, subdirectories: subdirectories) else {
+            throw LoadError.missingResource(Self.resourceKey(name: name, subdirectories: subdirectories))
+        }
+        return geometry
+    }
+
+    /// The file `name` decoded, or nil when no bundle has it. A file that is there but does not decode throws.
+    private func loadIfPresent(name: String, subdirectories: [String?]) throws -> VoterMapGeometry? {
+        let cacheKey = Self.resourceKey(name: name, subdirectories: subdirectories)
         if let cached = cache[cacheKey] {
             return cached
         }
@@ -223,7 +274,7 @@ actor VoterMapGeometryLoader {
             }
         }
 
-        throw LoadError.missingResource(cacheKey)
+        return nil
     }
 }
 

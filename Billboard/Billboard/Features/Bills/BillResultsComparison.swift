@@ -21,6 +21,9 @@ struct BillResultsSection: View {
     let billStatsError: String?
     let userStateCode: String
     let userDistrictValue: String
+    /// The shown bill's Congress (`Bill.congressNumber`; for a companion group, the shown member's own), which
+    /// picks the map's district lines (`BillStatsHeatMapSection.congress`). Nil draws the base maps.
+    var congress: Int? = nil
     /// The user's vote, for the "You" marker (Yea or Nay) and "You abstained." (Abstain).
     var yourVote: VoteChoice? = nil
     /// The bars grow once when the first stats arrive after a vote on the page (spec 5.1).
@@ -76,7 +79,8 @@ struct BillResultsSection: View {
                             billStats: billStats,
                             isLoadingStats: isLoadingBillStats,
                             userStateCode: userStateCode,
-                            userDistrictValue: userDistrictValue
+                            userDistrictValue: userDistrictValue,
+                            congress: congress
                         )
                     }
                 }
