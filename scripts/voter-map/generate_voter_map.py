@@ -324,16 +324,15 @@ def outline_polygons(district_rings):
     the districts' own starting points that lie on them (a district ring whose first edge is on the outline), or
     at their westernmost point when there is none, and are listed by their westernmost point, east to west."""
     outline = dissolve_rings(district_rings)
-    boundary = set()
-    ring_of = {}
+    ring_of_edge = {}
     for k, ring in enumerate(outline):
         for i in range(len(ring) - 1):
-            boundary.add((ring[i], ring[i + 1]))
-            ring_of.setdefault(ring[i], k)
+            ring_of_edge[(ring[i], ring[i + 1])] = k
     starts = defaultdict(list)
     for ring in district_rings:
-        if (ring[0], ring[1]) in boundary:
-            starts[ring_of[ring[0]]].append(ring[0])
+        k = ring_of_edge.get((ring[0], ring[1]))
+        if k is not None:
+            starts[k].append(ring[0])
     rings = []
     for k, ring in enumerate(outline):
         start = min(starts[k]) if starts[k] else min(ring[:-1])
@@ -481,26 +480,39 @@ def feature_points(feature):
 
 
 def nearest_distances(points, others):
-    """For each point, the distance to the nearest of the other points (grid lookup, growing rings)."""
-    cell = 1.0
+    """For each point, the distance to the nearest of the other points: a grid of square cells, searched in
+    growing square rings around the point's cell until no unsearched cell can hold a nearer point."""
+    if len(others) <= 64:
+        return [min((math.hypot(p[0] - q[0], p[1] - q[1]) for q in others), default=math.inf) for p in points]
+    extent = max(max(q[0] for q in others) - min(q[0] for q in others),
+                 max(q[1] for q in others) - min(q[1] for q in others))
+    cell = max(1.0, extent / math.sqrt(len(others)))
     grid = defaultdict(list)
-    for p in others:
-        grid[(math.floor(p[0] / cell), math.floor(p[1] / cell))].append(p)
+    for q in others:
+        grid[(math.floor(q[0] / cell), math.floor(q[1] / cell))].append(q)
+    min_gx = min(gx for gx, _ in grid)
+    max_gx = max(gx for gx, _ in grid)
+    min_gy = min(gy for _, gy in grid)
+    max_gy = max(gy for _, gy in grid)
     out = []
     for p in points:
         cx, cy = math.floor(p[0] / cell), math.floor(p[1] / cell)
+        last = max(abs(cx - min_gx), abs(cx - max_gx), abs(cy - min_gy), abs(cy - max_gy))
+        first = max(0, min_gx - cx, cx - max_gx, min_gy - cy, cy - max_gy)  # rings inside this are empty
         best = math.inf
-        radius = 0
-        while radius < 2000:
-            for gx in range(cx - radius, cx + radius + 1):
-                for gy in range(cy - radius, cy + radius + 1):
-                    if max(abs(gx - cx), abs(gy - cy)) != radius:
-                        continue
-                    for q in grid.get((gx, gy), ()):
-                        best = min(best, math.hypot(p[0] - q[0], p[1] - q[1]))
+        for radius in range(first, last + 1):
+            if radius == 0:
+                cells = [(cx, cy)]
+            else:
+                cells = [(gx, cy - radius) for gx in range(cx - radius, cx + radius + 1)]
+                cells += [(gx, cy + radius) for gx in range(cx - radius, cx + radius + 1)]
+                cells += [(cx - radius, gy) for gy in range(cy - radius + 1, cy + radius)]
+                cells += [(cx + radius, gy) for gy in range(cy - radius + 1, cy + radius)]
+            for key in cells:
+                for q in grid.get(key, ()):
+                    best = min(best, math.hypot(p[0] - q[0], p[1] - q[1]))
             if best <= radius * cell:
                 break
-            radius += 1
         out.append(best)
     return out
 
@@ -515,8 +527,8 @@ def count_parts(document):
 
 def compare_documents(new_bytes, old_bytes):
     """Compare a regenerated file with the committed one. For each feature that differs: how many of its
-    polygons have no identical counterpart, whether only the polygon order differs, and the largest distance
-    from a vertex of either version to the nearest vertex of the other."""
+    polygons have no identical counterpart, whether the polygons they share are in a different order, and the
+    largest distance from a vertex of either version to the nearest vertex of the other."""
     new = json.loads(new_bytes)
     old = json.loads(old_bytes)
     report = {
