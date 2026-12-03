@@ -13,7 +13,8 @@ enum AppSettingsCopy {
     static let billTypesFooter = "Choose which kinds of bills appear on the Bills tab and in notifications. Keep at least one."
     static let historyPickerTitle = "Show bills from the last"
     static let replayTitle = "Replay the tour"
-    static let replaySubtitle = "A 3-step tour of voting in Billboard."
+    /// Under "Replay the tour": the tour has one step since app 1.3 (UX-39i), so it no longer says "3-step".
+    static let replaySubtitle = "A short tour of voting in Billboard."
 
     /// "1 week (Recommended)", "2 weeks".
     static func historyOptionTitle(_ window: BillboardHistoryWindow) -> String {
