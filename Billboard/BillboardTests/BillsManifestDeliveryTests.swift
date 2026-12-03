@@ -87,7 +87,7 @@ final class BillsManifestDeliveryTests: XCTestCase {
 
         // The pointer request, then the delta from the downloaded manifest's generatedAt minus 15 minutes.
         XCTAssertEqual(transport.requests.map(\.path), ["bills-manifest", "bills-manifest"])
-        XCTAssertEqual(transport.requests.map(\.queryParameters), [["delivery": "snapshot"], ["updatedAfter": "2026-09-20T11:50:00.000Z"]])
+        XCTAssertEqual(transport.requests.map(\.queryParameters), [["delivery": "snapshot", "facts": "1"], ["updatedAfter": "2026-09-20T11:50:00.000Z", "facts": "1"]])
         XCTAssertEqual(transport.requests.map(\.label), ["BillsService bills-manifest", "BillsService bills-manifest delta"])
         XCTAssertEqual(transport.requests.map(\.authMode), [.autoFetch, .autoFetch])
 
@@ -134,13 +134,13 @@ final class BillsManifestDeliveryTests: XCTestCase {
         XCTAssertEqual(fetched.source, "snapshot")
         XCTAssertEqual(fetched.items.map(\.guid), ["A", "B"])
         // Pointer and delta only: a failed delta does not fall back to the plain request.
-        XCTAssertEqual(transport.requests.map(\.queryParameters), [["delivery": "snapshot"], ["updatedAfter": "2026-09-20T11:45:00.000Z"]])
+        XCTAssertEqual(transport.requests.map(\.queryParameters), [["delivery": "snapshot", "facts": "1"], ["updatedAfter": "2026-09-20T11:45:00.000Z", "facts": "1"]])
     }
 
     // MARK: - Expiry, rejection and failure
 
-    private let snapshotQuery = ["delivery": "snapshot"]
-    private let deltaQuery = ["updatedAfter": "2026-09-20T11:45:00.000Z"]
+    private let snapshotQuery = ["delivery": "snapshot", "facts": "1"]
+    private let deltaQuery = ["updatedAfter": "2026-09-20T11:45:00.000Z", "facts": "1"]
 
     @MainActor
     func testPointerPastItsExpiryOnTheDeviceClockIsStillDownloaded() async throws {
@@ -357,7 +357,7 @@ final class BillsManifestDeliveryTests: XCTestCase {
 
         XCTAssertEqual(fetched.source, "full")
         XCTAssertEqual(fetched.items.map(\.guid), ["A", "B"])
-        XCTAssertEqual(transport.requests.map(\.queryParameters), [["delivery": "snapshot"]])
+        XCTAssertEqual(transport.requests.map(\.queryParameters), [["delivery": "snapshot", "facts": "1"]])
         XCTAssertTrue(StubURLProtocol.requests.isEmpty)
     }
 
@@ -378,7 +378,7 @@ final class BillsManifestDeliveryTests: XCTestCase {
                 APIClient.Request(
                     method: .get,
                     path: "bills-manifest",
-                    queryParameters: ["updatedAfter": "2026-09-17T08:30:00.000Z"],
+                    queryParameters: ["updatedAfter": "2026-09-17T08:30:00.000Z", "facts": "1"],
                     body: nil,
                     label: "BillsService bills-manifest",
                     authMode: .autoFetch,

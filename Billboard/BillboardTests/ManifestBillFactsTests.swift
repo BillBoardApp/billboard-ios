@@ -113,9 +113,7 @@ final class ManifestBillFactsTests: XCTestCase {
         XCTAssertFalse(written.contains("\"facts\""), "the facts are fields of the item, as the server sends them")
     }
 
-    /// The cache decoder only (`BillsManifestItem.init(from:)`): a manifest from the network or a snapshot is decoded
-    /// through the generated `UserAPIContractsV1.BillsManifest`, which fails on a value of the wrong type and relies on
-    /// the server's type guards.
+    /// The cache decoder (`BillsManifestItem.init(from:)`). The network and snapshot path is below.
     func testAFactOfTheWrongTypeNeverFailsACachedCopy() throws {
         let items = try JSONDecoder.convertingFromSnakeCase().decode(
             [BillsManifestItem].self,
@@ -165,6 +163,48 @@ final class ManifestBillFactsTests: XCTestCase {
         XCTAssertEqual(cache.coverage(), .full)
         let cached = try XCTUnwrap(cache.items())
         XCTAssertEqual(Dictionary(uniqueKeysWithValues: cached.map { ($0.guid, $0.facts) }), expected)
+    }
+
+    @MainActor
+    func testEveryManifestRequestAsksForTheFactsAndAWindowedRowKeepsThemInTheFullCopy() async throws {
+        let date = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-2 * 24 * 60 * 60))
+        XCTAssertEqual(cache.store([item(Self.house, updatedAt: date, facts: Self.passedFacts)], fetched: .full), .full)
+
+        let transport = RecordingTransport()
+        transport.responses = [try manifestData([row(Self.house, updatedAt: date, Self.passedFields)])]
+        let updatedAfter = Date().addingTimeInterval(-7 * 24 * 60 * 60)
+        _ = try await APIClient.$current.withValue(transport.client) {
+            try await BillsManifestCache.$current.withValue(cache) {
+                try await BillsService.getBillsManifest(updatedAfter: updatedAfter)
+            }
+        }
+
+        // The server adds the facts only to a request that asks, so without this the row would arrive bare.
+        XCTAssertEqual(transport.requests.map { $0.queryParameters?["facts"] }, ["1"])
+        XCTAssertEqual(cache.coverage(), .full)
+        XCTAssertEqual(cache.items()?.map(\.facts), [Self.passedFacts])
+
+        let full = RecordingTransport()
+        _ = try await APIClient.$current.withValue(full.client) {
+            try await BillsManifestCache.$current.withValue(cache) { try await BillsService.getBillsManifest(updatedAfter: nil) }
+        }
+        XCTAssertEqual(full.requests.map { $0.queryParameters?["facts"] }, ["1"])
+    }
+
+    @MainActor
+    func testAFactOfTheWrongTypeNeverFailsANetworkManifest() async throws {
+        let fetched = try await getFullManifest(try manifestData([
+            row(Self.house, Self.passedFields),
+            row(Self.resolution, ["isCommemorative": "yes", "introducedDate": 20_260_227, "latestAction": "Referred"]),
+            row("BILLS-119hr504", ["isCommemorative": 1, "passedHouseOn": ["2026-02-03"], "latestAction": ["text": "Referred"]]),
+            row("BILLS-119hr505", ["passedSenateOn": "2026-02-19", "latestAction": ["actionDate": "2026-02-19", "text": 5]])
+        ]))
+
+        XCTAssertEqual(fetched.map(\.guid), [Self.house, Self.resolution, "BILLS-119hr504", "BILLS-119hr505"], "every row decodes")
+        XCTAssertEqual(fetched.map(\.facts), [
+            Self.passedFacts, .empty, .empty,
+            .init(passedSenateOn: "2026-02-19", latestAction: .init(actionDate: "2026-02-19"))
+        ])
     }
 
     func testAWindowedRowOfTheSameDateBringsTheFactsIntoAFullCopyWrittenBeforeThem() throws {
