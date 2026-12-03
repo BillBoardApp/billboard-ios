@@ -138,15 +138,13 @@ struct BillBoardTab: View {
         isExpandingHistoryWindow = true
         defer { isExpandingHistoryWindow = false }
 
-        var historyWindow = selectedBillboardHistoryWindow
-        var shouldContinue = startFromNextWeek || computeQueueSnapshot(for: historyWindow).pendingBills.isEmpty
-
-        while shouldContinue, !Task.isCancelled, historyWindow.canExpandFurther() {
-            historyWindow = historyWindow.nextExpanded
-            appState.sessionBillboardHistoryWindow = historyWindow
-            await billsStore.load(forceRefresh: true, mode: .manifestOnly, historyWindow: historyWindow)
-            shouldContinue = computeQueueSnapshot(for: historyWindow).pendingBills.isEmpty
-        }
+        // Stops after a failed load; past 8 weeks the window is read from the snapshot (`BillsStore.widenHistoryWindow`).
+        await billsStore.widenHistoryWindow(
+            from: selectedBillboardHistoryWindow,
+            widenFirst: startFromNextWeek,
+            didWiden: { appState.sessionBillboardHistoryWindow = $0 },
+            hasPendingBills: { !computeQueueSnapshot(for: $0).pendingBills.isEmpty }
+        )
     }
 
     private var homeHydrationKey: String {

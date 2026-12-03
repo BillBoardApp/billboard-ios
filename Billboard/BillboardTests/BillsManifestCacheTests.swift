@@ -60,7 +60,7 @@ final class BillsManifestCacheTests: XCTestCase {
     func testWindowedFetchMergesIntoAFullCopy() async throws {
         _ = try await getManifest(manifest(bills(2_100)))
 
-        let since = Date(timeIntervalSince1970: 1_790_000_000)
+        let since = Date().addingTimeInterval(-7 * 86_400)
         _ = try await getManifest(manifest([("BILLS-119hr7", "Bill 7 updated"), ("BILLS-119hr9999", "New bill")]), updatedAfter: since)
 
         let items = try XCTUnwrap(cache.items())
@@ -72,7 +72,7 @@ final class BillsManifestCacheTests: XCTestCase {
 
     @MainActor
     func testWindowedFetchWithoutAFullCopyIsWindowedAndReplacesIt() async throws {
-        let since = Date(timeIntervalSince1970: 1_790_000_000)
+        let since = Date().addingTimeInterval(-7 * 86_400)
         _ = try await getManifest(manifest([("BILLS-119hr1", "One"), ("BILLS-119hr2", "Two")]), updatedAfter: since)
 
         XCTAssertEqual(cache.coverage(), .windowed)
@@ -338,7 +338,7 @@ final class BillsManifestCacheTests: XCTestCase {
 
     @MainActor
     func testAResponseWithoutTheFieldKeepsTheCachedGroupsAndAnEmptyListClearsThem() async throws {
-        let since = Date(timeIntervalSince1970: 1_790_000_000)
+        let since = Date().addingTimeInterval(-7 * 86_400)
         _ = try await getManifest(manifest(bills(2), groups: [("BILLS-119hr1", "BILLS-119s1")]))
 
         _ = try await getManifest(manifest([("BILLS-119hr3", "Three")], groups: nil), updatedAfter: since)

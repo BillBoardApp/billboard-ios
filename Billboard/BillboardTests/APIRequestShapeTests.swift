@@ -155,10 +155,14 @@ final class APIRequestShapeTests: XCTestCase {
     func testBillsManifestRequestsArePublicAndTraced() async throws {
         let transport = RecordingTransport()
         let since = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-09-17T08:30:00Z"))
+        // Three days later: a window an inline answer may cover (`BillsService.ManifestWindow`).
+        let now = since.addingTimeInterval(3 * 24 * 60 * 60)
 
         // Empty payloads return before the manifest cache is written.
         let full = try await run(transport) { try await BillsService.getBillsManifest(updatedAfter: nil) }
-        let windowed = try await run(transport) { try await BillsService.getBillsManifest(updatedAfter: since) }
+        let windowed = try await run(transport) {
+            try await BillsService.ManifestWindow.$clock.withValue({ now }) { try await BillsService.getBillsManifest(updatedAfter: since) }
+        }
 
         XCTAssertEqual(full, [])
         XCTAssertEqual(windowed, [])
@@ -167,8 +171,8 @@ final class APIRequestShapeTests: XCTestCase {
         XCTAssertEqual(transport.requests.map(\.authMode), [.autoFetch, .autoFetch])
         XCTAssertEqual(transport.requests.map(\.traceTimeline), [true, true])
         XCTAssertEqual(transport.requests.map(\.label), ["BillsService bills-manifest", "BillsService bills-manifest"])
-        // The full manifest asks for snapshot delivery (CAP-01); a windowed one asks for updatedAfter; both ask for the facts (facts=1).
-        XCTAssertEqual(transport.requests[0].queryParameters, ["delivery": "snapshot", "facts": "1"])
+        // The full manifest asks for snapshot delivery (CAP-01); a windowed one asks for updatedAfter and the facts (facts=1).
+        XCTAssertEqual(transport.requests[0].queryParameters, ["delivery": "snapshot"])
         XCTAssertEqual(transport.requests[1].queryParameters, ["updatedAfter": "2026-09-17T08:30:00.000Z", "facts": "1"])
     }
 

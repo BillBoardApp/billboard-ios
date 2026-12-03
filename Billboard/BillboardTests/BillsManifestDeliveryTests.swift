@@ -53,15 +53,22 @@ final class BillsManifestDeliveryTests: XCTestCase {
         StubURLProtocol.Stub(body: body)
     }
 
+    /// The time these tests fetch at: half an hour after the fixtures' snapshot, so its delta and the windows
+    /// below are well within the 8 weeks an inline answer may cover (`BillsService.ManifestWindow`).
+    private static let now = Date(timeIntervalSince1970: 1_789_907_400) // 2026-09-20T12:30:00Z
+
     @MainActor
     private func fetch(
         _ transport: RecordingTransport,
         updatedAfter: Date? = nil
     ) async throws -> BillsService.FetchedManifest? {
         let snapshotClient = BillsManifestSnapshotClient(session: StubURLProtocol.session())
+        let now = Self.now
         return try await APIClient.$current.withValue(transport.client) {
             try await BillsManifestSnapshotClient.$current.withValue(snapshotClient) {
-                try await BillsService.fetchBillsManifest(updatedAfter: updatedAfter)
+                try await BillsService.ManifestWindow.$clock.withValue({ now }) {
+                    try await BillsService.fetchBillsManifest(updatedAfter: updatedAfter)
+                }
             }
         }
     }
@@ -85,9 +92,11 @@ final class BillsManifestDeliveryTests: XCTestCase {
         XCTAssertEqual(fetched.items.map(\.guid), ["A", "B", "C", "D"])
         XCTAssertEqual(fetched.items.map(\.title), ["A", "B updated", "C", "D new"])
 
-        // The pointer request, then the delta from the downloaded manifest's generatedAt minus 15 minutes.
+        // The pointer request, then the delta from the downloaded manifest's generatedAt minus 15 minutes. Only the
+        // delta asks for the facts: the snapshot carries them, and an inline answer to the pointer request is the
+        // whole manifest.
         XCTAssertEqual(transport.requests.map(\.path), ["bills-manifest", "bills-manifest"])
-        XCTAssertEqual(transport.requests.map(\.queryParameters), [["delivery": "snapshot", "facts": "1"], ["updatedAfter": "2026-09-20T11:50:00.000Z", "facts": "1"]])
+        XCTAssertEqual(transport.requests.map(\.queryParameters), [["delivery": "snapshot"], ["updatedAfter": "2026-09-20T11:50:00.000Z", "facts": "1"]])
         XCTAssertEqual(transport.requests.map(\.label), ["BillsService bills-manifest", "BillsService bills-manifest delta"])
         XCTAssertEqual(transport.requests.map(\.authMode), [.autoFetch, .autoFetch])
 
@@ -134,12 +143,12 @@ final class BillsManifestDeliveryTests: XCTestCase {
         XCTAssertEqual(fetched.source, "snapshot")
         XCTAssertEqual(fetched.items.map(\.guid), ["A", "B"])
         // Pointer and delta only: a failed delta does not fall back to the plain request.
-        XCTAssertEqual(transport.requests.map(\.queryParameters), [["delivery": "snapshot", "facts": "1"], ["updatedAfter": "2026-09-20T11:45:00.000Z", "facts": "1"]])
+        XCTAssertEqual(transport.requests.map(\.queryParameters), [["delivery": "snapshot"], ["updatedAfter": "2026-09-20T11:45:00.000Z", "facts": "1"]])
     }
 
     // MARK: - Expiry, rejection and failure
 
-    private let snapshotQuery = ["delivery": "snapshot", "facts": "1"]
+    private let snapshotQuery = ["delivery": "snapshot"]
     private let deltaQuery = ["updatedAfter": "2026-09-20T11:45:00.000Z", "facts": "1"]
 
     @MainActor
@@ -357,7 +366,7 @@ final class BillsManifestDeliveryTests: XCTestCase {
 
         XCTAssertEqual(fetched.source, "full")
         XCTAssertEqual(fetched.items.map(\.guid), ["A", "B"])
-        XCTAssertEqual(transport.requests.map(\.queryParameters), [["delivery": "snapshot", "facts": "1"]])
+        XCTAssertEqual(transport.requests.map(\.queryParameters), [["delivery": "snapshot"]])
         XCTAssertTrue(StubURLProtocol.requests.isEmpty)
     }
 
