@@ -285,7 +285,7 @@ final class ProfileModelTests: XCTestCase {
         XCTAssertEqual(AppSettingsCopy.billTypesFooter, "Choose which kinds of bills appear on the Bills tab and in notifications. Keep at least one.")
         XCTAssertEqual(AppSettingsCopy.historyPickerTitle, "Show bills from the last")
         XCTAssertEqual(AppSettingsCopy.replayTitle, "Replay the tour")
-        XCTAssertEqual(AppSettingsCopy.replaySubtitle, "A 3-step tour of voting in Billboard.")
+        XCTAssertEqual(AppSettingsCopy.replaySubtitle, "A short tour of voting in Billboard.")
         XCTAssertEqual(AppSettingsCopy.historyOptionTitle(.oneWeek), "1 week (Recommended)")
         XCTAssertEqual(AppSettingsCopy.historyOptionTitle(.threeWeeks), "3 weeks")
         XCTAssertEqual(AppSettingsCopy.billTypeTitle(.jointResolutions), "Joint resolutions")
