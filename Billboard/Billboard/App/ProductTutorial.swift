@@ -1,15 +1,18 @@
 import SwiftUI
 
-/// The product tour's content (spec D 2.5.5): three steps on the Bills tab that end in a vote.
+/// The product tour's content (spec D 2.5.5): one step on the Bills tab that ends in a vote (UX-39i, approved
+/// 2026-11-23; until app 1.3 it had three, with "Bills in Congress" and a swipe-to-skip step before it).
 /// `ProductTutorialPresenter` runs the tour and `ProductTutorialOverlay` draws it.
 ///
-/// Every step spotlights the first card on Bills (`TutorialAnchor.billsFirstCard`, attached by the
-/// Bills list). The last step's button ends the tour and opens that card; with an empty list it
-/// reads "Got it" instead.
+/// The step spotlights the first card on Bills (`TutorialAnchor.billsFirstCard`, attached by the Bills
+/// list). Its button ends the tour and opens that card; with an empty list it reads "Got it" instead.
+/// The tour stays at version 2 (`ProductTutorialStorage.currentVersion`), so whoever finished the
+/// three-step tour is not shown this one.
 enum ProductTutorial {
     struct Step: Identifiable, Equatable {
         enum PrimaryAction: Equatable {
-            /// Goes to the next step.
+            /// Goes to the next step ("Next"), in a tour of more than one step. The one-step tour (UX-39i) has no
+            /// step that uses it.
             case next
             /// Ends the tour and opens the spotlighted card ("Open this bill"), or only ends it when
             /// the list is empty ("Got it").
@@ -22,34 +25,18 @@ enum ProductTutorial {
         /// The step's title carries the step: the card draws no symbol (Civic Record spec 4.17).
         let title: String
         let summary: String
-        /// Draws the swipe hint under the spotlighted slip (`TutorialSwipeHint`; still with Reduce Motion).
-        let showsSwipeHint: Bool
         let primaryAction: PrimaryAction
     }
 
+    /// The tour: one step. Its text keeps the AI disclosure and the glossary's "Yea (for)" and "Nay (against)".
+    /// The swipe-to-skip step and its swipe hint are gone: swiping a card left still skips it, and VoiceOver
+    /// offers Skip as an action.
     static let steps: [Step] = [
         Step(
             id: 0,
             anchor: .billsFirstCard,
-            title: "Bills in Congress",
-            summary: "Each card is a real bill, with a plain-English summary written with AI from the official text. Tap a card to read it.",
-            showsSwipeHint: false,
-            primaryAction: .next
-        ),
-        Step(
-            id: 1,
-            anchor: .billsFirstCard,
-            title: "Skip what you don't care about",
-            summary: "Swipe left to skip a bill. Skipping is never a vote, and you can undo it.",
-            showsSwipeHint: true,
-            primaryAction: .next
-        ),
-        Step(
-            id: 2,
-            anchor: .billsFirstCard,
             title: "Cast your first vote",
-            summary: "Open a bill and choose Yea (for), Nay (against) or Abstain. Results appear after you vote.",
-            showsSwipeHint: false,
+            summary: "Each card is a real bill, with a plain-English summary written with AI from the official text. Tap one to read it, then choose Yea (for), Nay (against) or Abstain. Results appear after you vote.",
             primaryAction: .openFirstBill
         )
     ]
@@ -59,8 +46,10 @@ enum ProductTutorial {
         let title: String
         let summary: String
         let primaryTitle: String
-        /// "Back" from the second step on; nil on the first.
+        /// "Back" from the second step on; nil on the first, and so always in the one-step tour.
         let backTitle: String?
+        /// Whether the card shows the progress (segments and figure): only in a tour of more than one step.
+        let showsProgress: Bool
         /// "Step 2 of 3", what VoiceOver reads for the progress.
         let progressLabel: String
         /// "2 of 3", the progress figure in the docket face (capitals by style).
@@ -85,7 +74,8 @@ enum ProductTutorial {
                 ? "When bills show up on your Bills tab, open one and choose Yea (for), Nay (against) or Abstain. Results appear after you vote."
                 : step.summary,
             primaryTitle: primaryTitle,
-            backTitle: index > 0 ? "Back" : nil,
+            backTitle: index > 0 && totalSteps > 1 ? "Back" : nil,
+            showsProgress: totalSteps > 1,
             progressLabel: "Step \(index + 1) of \(totalSteps)",
             progressFigure: "\(index + 1) of \(totalSteps)"
         )

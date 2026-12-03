@@ -4,62 +4,85 @@ import UIKit
 import XCTest
 @testable import Billboard
 
-/// The R2 tour (spec D 2.5.5): three steps on Bills that end in a vote, version 2, started only by
-/// setup or "Replay the tour" once the tabs are usable. Also the tab shell's copy and symbols
+/// The tour (spec D 2.5.5): one step on Bills that ends in a vote (UX-39i, approved 2026-11-23; three steps
+/// before), version 2, started only by setup or "Replay the tour" once the tabs are usable. Also the tab shell's copy and symbols
 /// (spec D 2.4.2: the Bills tab, the history window titles).
 @MainActor
 final class ProductTutorialTests: XCTestCase {
     // MARK: - Steps
 
-    func testThreeStepsOnTheFirstBillsCard() {
+    func testOneStepOnTheFirstBillsCard() {
         let steps = ProductTutorial.steps
-        XCTAssertEqual(steps.count, 3)
-        XCTAssertEqual(steps.map(\.id), [0, 1, 2])
-        XCTAssertEqual(steps.map(\.anchor), [.billsFirstCard, .billsFirstCard, .billsFirstCard])
+        XCTAssertEqual(steps.count, 1)
+        XCTAssertEqual(steps.map(\.id), [0])
+        XCTAssertEqual(steps.map(\.anchor), [.billsFirstCard])
         XCTAssertEqual(TutorialAnchor.billsFirstCard.ownerTab, .home, "the tour stays on Bills")
-        XCTAssertEqual(steps.map(\.primaryAction), [.next, .next, .openFirstBill])
-        XCTAssertEqual(steps.map(\.showsSwipeHint), [false, true, false])
+        XCTAssertEqual(steps.map(\.primaryAction), [.openFirstBill], "no Next: the step opens the first bill")
     }
 
     func testStepCopy() {
-        let steps = ProductTutorial.steps
-        XCTAssertEqual(steps[0].title, "Bills in Congress")
-        XCTAssertEqual(steps[0].summary, "Each card is a real bill, with a plain-English summary written with AI from the official text. Tap a card to read it.")
-        XCTAssertEqual(steps[1].title, "Skip what you don't care about")
-        XCTAssertEqual(steps[1].summary, "Swipe left to skip a bill. Skipping is never a vote, and you can undo it.")
-        XCTAssertEqual(steps[2].title, "Cast your first vote")
-        XCTAssertEqual(steps[2].summary, "Open a bill and choose Yea (for), Nay (against) or Abstain. Results appear after you vote.")
+        let step = ProductTutorial.steps[0]
+        XCTAssertEqual(step.title, "Cast your first vote")
+        XCTAssertEqual(
+            step.summary,
+            "Each card is a real bill, with a plain-English summary written with AI from the official text. Tap one to read it, then choose Yea (for), Nay (against) or Abstain. Results appear after you vote."
+        )
         XCTAssertEqual(ProductTutorial.headerTitle, "Tour")
         XCTAssertEqual(ProductTutorial.skipTitle, "Skip tour")
     }
 
-    func testButtonsPerStep() {
-        let steps = ProductTutorial.steps
-        let first = ProductTutorial.presentation(for: steps[0], index: 0, hasFirstCard: true)
-        XCTAssertEqual(first.primaryTitle, "Next")
-        XCTAssertNil(first.backTitle)
-        XCTAssertEqual(first.progressLabel, "Step 1 of 3")
-        XCTAssertEqual(first.progressFigure, "1 of 3")
+    /// One step: Open this bill, with no Back and no progress. A tour of more than one step would still get both,
+    /// and a step that goes on reads "Next".
+    func testTheStepHasOpenThisBillAndNoBackOrProgress() {
+        let shown = ProductTutorial.presentation(for: ProductTutorial.steps[0], index: 0, hasFirstCard: true)
+        XCTAssertEqual(shown.title, "Cast your first vote")
+        XCTAssertEqual(shown.primaryTitle, "Open this bill")
+        XCTAssertNil(shown.backTitle)
+        XCTAssertFalse(shown.showsProgress)
 
-        let second = ProductTutorial.presentation(for: steps[1], index: 1, hasFirstCard: true)
-        XCTAssertEqual(second.primaryTitle, "Next")
-        XCTAssertEqual(second.backTitle, "Back")
+        let firstOfTwo = ProductTutorial.presentation(for: Self.nextStep, index: 0, totalSteps: 2, hasFirstCard: true)
+        XCTAssertEqual(firstOfTwo.title, Self.nextStep.title)
+        XCTAssertEqual(firstOfTwo.primaryTitle, "Next")
+        XCTAssertNil(firstOfTwo.backTitle, "no Back on the first step")
+        XCTAssertTrue(firstOfTwo.showsProgress)
+        XCTAssertEqual(firstOfTwo.progressLabel, "Step 1 of 2")
+        XCTAssertEqual(firstOfTwo.progressFigure, "1 of 2")
+        XCTAssertEqual(
+            ProductTutorial.presentation(for: Self.nextStep, index: 0, totalSteps: 2, hasFirstCard: false).primaryTitle,
+            "Next",
+            "only the step that opens the bill turns into Got it"
+        )
 
-        let third = ProductTutorial.presentation(for: steps[2], index: 2, hasFirstCard: true)
-        XCTAssertEqual(third.primaryTitle, "Open this bill")
-        XCTAssertEqual(third.backTitle, "Back")
-        XCTAssertEqual(third.title, "Cast your first vote")
+        let laterStep = ProductTutorial.presentation(for: ProductTutorial.steps[0], index: 1, totalSteps: 2, hasFirstCard: true)
+        XCTAssertEqual(laterStep.primaryTitle, "Open this bill")
+        XCTAssertEqual(laterStep.backTitle, "Back")
+        XCTAssertTrue(laterStep.showsProgress)
+        XCTAssertEqual(laterStep.progressLabel, "Step 2 of 2")
+        XCTAssertEqual(laterStep.progressFigure, "2 of 2")
     }
+
+    /// A step that goes on to another ("Next"), for a tour of more than one step: the tour's one step does not.
+    static let nextStep = ProductTutorial.Step(
+        id: 0,
+        anchor: .billsFirstCard,
+        title: "A step before the last",
+        summary: "A step that goes on to the next.",
+        primaryAction: .next
+    )
 
     func testEmptyListEndsWithGotIt() {
-        let third = ProductTutorial.presentation(for: ProductTutorial.steps[2], index: 2, hasFirstCard: false)
-        XCTAssertEqual(third.title, "Open any bill to vote")
-        XCTAssertEqual(third.primaryTitle, "Got it")
-        XCTAssertTrue(third.summary.contains("Yea (for), Nay (against) or Abstain"))
-        // The other steps do not change with an empty list.
-        XCTAssertEqual(ProductTutorial.presentation(for: ProductTutorial.steps[0], index: 0, hasFirstCard: false).title, "Bills in Congress")
+        let shown = ProductTutorial.presentation(for: ProductTutorial.steps[0], index: 0, hasFirstCard: false)
+        XCTAssertEqual(shown.title, "Open any bill to vote")
+        XCTAssertEqual(
+            shown.summary,
+            "When bills show up on your Bills tab, open one and choose Yea (for), Nay (against) or Abstain. Results appear after you vote."
+        )
+        XCTAssertEqual(shown.primaryTitle, "Got it")
+        XCTAssertNil(shown.backTitle)
+        XCTAssertFalse(shown.showsProgress)
     }
 
+    /// The step's words follow the glossary (spec D 2.4.1), keep the AI disclosure and gloss Yea and Nay.
     func testCopyUsesTheGlossary() {
         let banned = ["Home", "queue", "Alert", "Dismiss", "Subscri", "Quick Tour", "BillBoard", "Abstain on"]
         for (index, step) in ProductTutorial.steps.enumerated() {
@@ -70,7 +93,40 @@ final class ProductTutorialTests: XCTestCase {
                         XCTAssertFalse(text.contains(word), "\(word) in \(text)")
                     }
                 }
+                XCTAssertTrue(shown.summary.contains("Yea (for), Nay (against) or Abstain"), shown.summary)
             }
+        }
+        XCTAssertTrue(ProductTutorial.steps[0].summary.contains("written with AI from the official text"))
+    }
+
+    /// The one-step card (spec 4.17): "Skip tour", the title, the text and Open this bill (Got it with an empty
+    /// list), with no progress and no Back in what VoiceOver reads.
+    func testTheCardHasNoProgressOrBack() {
+        for hasCard in [true, false] {
+            let presentation = ProductTutorial.presentation(for: ProductTutorial.steps[0], index: 0, hasFirstCard: hasCard)
+            let host = AccessibilityTreeText.Host(
+                ProductTutorialOverlay(
+                    step: ProductTutorial.steps[0],
+                    stepIndex: 0,
+                    totalSteps: ProductTutorial.steps.count,
+                    highlightRects: hasCard ? [CGRect(x: 16, y: 160, width: 358, height: 170)] : [],
+                    hasFirstCard: hasCard,
+                    onBack: {},
+                    onPrimary: {},
+                    onSkip: {}
+                ),
+                size: CGSize(width: 390, height: 844),
+                settle: 0.3
+            )
+            let text = host.text()
+            XCTAssertTrue(text.contains(presentation.title), text)
+            XCTAssertTrue(text.contains(presentation.summary), text)
+            XCTAssertEqual(host.label(ofIdentifier: "tour.skip"), "Skip tour", text)
+            XCTAssertEqual(host.label(ofIdentifier: "tour.primary"), hasCard ? "Open this bill" : "Got it", text)
+            XCTAssertNil(host.label(ofIdentifier: "tour.back"), text)
+            XCTAssertFalse(text.contains("1 of 1"), text)
+            XCTAssertFalse(text.contains("Back"), text)
+            host.close()
         }
     }
 
@@ -107,7 +163,7 @@ final class ProductTutorialTests: XCTestCase {
         XCTAssertEqual(TabCapsuleLayout.fallbackTourBottomInset, 98)
     }
 
-    // MARK: - Spotlight and swipe hint (Civic Record spec 4.17)
+    // MARK: - Spotlight (Civic Record spec 4.17)
 
     @MainActor
     private final class AnchorFrames {
@@ -182,23 +238,20 @@ final class ProductTutorialTests: XCTestCase {
 
     /// The spotlight (spec 4.17) around the first slip where the list really puts it, on the 16 pt gutter
     /// (`testTheTourAnchorIsTheFirstSlip`): the same padding on every side, so its corners are concentric
-    /// with the slip's (16 + the padding), and a 2 pt white outline with no glow; the swipe hint nudges
-    /// 12 pt every 1.2 s. Drawn at 2x over paper: on the outline the pixel is white, in the spotlight's
-    /// rounded corner it is still the scrim, inside the cut-out it is the paper, and just outside the
-    /// outline it is plain scrim.
+    /// with the slip's (16 + the padding), and a 2 pt white outline with no glow. Drawn at 2x over paper: on the
+    /// outline the pixel is white, in the spotlight's rounded corner it is still the scrim, inside the cut-out it
+    /// is the paper, and just outside the outline it is plain scrim.
     func testTheSpotlightIsConcentricWithTheSlipAndOutlinedInWhite() throws {
         let padding = ProductTutorialOverlay.spotlightPadding
         XCTAssertEqual(ProductTutorialOverlay.spotlightCornerRadius, BillboardStyle.Radius.slip + padding)
         XCTAssertEqual(ProductTutorialOverlay.spotlightOutlineWidth, 2)
-        XCTAssertEqual(TutorialSwipeHint.nudge, 12)
-        XCTAssertEqual(TutorialSwipeHint.period, 1.2)
 
         // The first slip on a 390 pt screen, 16 pt in, where the tour's scroll leaves it under the bar
         // (the tour card then sits low, clear of the spotlight).
         let slip = CGRect(x: 16, y: 128, width: 390 - 32, height: 180)
         let spotlight = slip.insetBy(dx: -padding, dy: -padding)
         for scheme in [ColorScheme.light, .dark] {
-            let image = try renderOverlay(step: 1, slip: slip, scheme: scheme, size: CGSize(width: 390, height: 844), scale: 2)
+            let image = try renderOverlay(slip: slip, scheme: scheme, size: CGSize(width: 390, height: 844), scale: 2)
             let attachment = XCTAttachment(image: UIImage(cgImage: image))
             attachment.name = "tour-spotlight-\(scheme == .dark ? "dark" : "light")"
             attachment.lifetime = .keepAlways
@@ -247,82 +300,12 @@ final class ProductTutorialTests: XCTestCase {
         }
     }
 
-    /// The swipe hint (spec 4.17) sits under the spotlighted slip, so the slip the step points at stays
-    /// readable: its docket line and title (the top half) show through the cut-out untouched, and the
-    /// hint's opaque sheet is drawn lower down. At the default size the hint has room under the spotlight;
-    /// at AX3 the slip is 412 pt tall and the tour card leaves none, so it rides over the slip's foot.
-    func testTheSwipeHintLeavesTheSlipsTitleReadable() throws {
-        let screen = CGSize(width: 402, height: 874)
-        // The slip where the tour's scroll leaves it, under a 116 pt bar; the last value is where to stop
-        // looking for the hint, above the tour card.
-        let cases: [(DynamicTypeSize, CGFloat, CGFloat)] = [(.large, 162, 430), (.accessibility3, 412, 560)]
-        for (size, height, searchEnd) in cases {
-            let slip = CGRect(x: 16, y: 128, width: screen.width - 32, height: height)
-            for scheme in [ColorScheme.light, .dark] {
-                let name = "\(size == .large ? "default" : "AX3") \(scheme)"
-                let image = try renderOverlay(step: 1, slip: slip, scheme: scheme, size: screen, scale: 2, dynamicTypeSize: size)
-                let attachment = XCTAttachment(image: UIImage(cgImage: image))
-                attachment.name = "tour-swipe-hint-\(size == .large ? "default" : "AX3")-\(scheme == .dark ? "dark" : "light")"
-                attachment.lifetime = .keepAlways
-                add(attachment)
-
-                let dark = scheme == .dark
-                let paper = BillboardPalette.background.resolved(dark: dark).rgb
-                let sheet = BillboardPalette.cardBackground.resolved(dark: dark).rgb
-                func matches(_ sample: BillboardColorMath.RGB, _ expected: BillboardColorMath.RGB) -> Bool {
-                    abs(sample.red - expected.red) + abs(sample.green - expected.green) + abs(sample.blue - expected.blue) < 0.03
-                }
-                // The slip's top half is the paper under the cut-out, every few points across.
-                var covered: [String] = []
-                for y in stride(from: slip.minY + 4, to: slip.midY, by: 4) {
-                    for x in stride(from: slip.minX + 2, to: slip.maxX - 2, by: 3) {
-                        let sample = try SlipPixels.pixel(of: image, x: Int(x * 2), y: Int(y * 2))
-                        if !matches(sample, paper) { covered.append("(\(Int(x)), \(Int(y)))") }
-                    }
-                }
-                XCTAssertTrue(covered.isEmpty, "\(name): the hint covers the slip's title at \(covered.prefix(5))")
-
-                // The hint is drawn below the middle: a run of 20 pt of its sheet on some row.
-                var found = false
-                for y in stride(from: slip.midY, to: searchEnd, by: 2) where !found {
-                    var run = 0
-                    for x in stride(from: 0, to: screen.width, by: 1) {
-                        let sample = try SlipPixels.pixel(of: image, x: Int(x * 2), y: Int(y * 2))
-                        run = matches(sample, sheet) ? run + 1 : 0
-                        if run >= 20 { found = true; break }
-                    }
-                }
-                XCTAssertTrue(found, "\(name): the hint's sheet under the title")
-            }
-        }
-    }
-
-    /// Where the swipe hint goes (`TutorialSwipeHintLayout`): 12 pt under the spotlight when it fits above
-    /// the card; else 12 pt above the card, over the slip's foot; never above the spotlight's top.
-    func testTheSwipeHintSitsUnderTheSpotlightOrJustAboveTheCard() {
-        let spotlight = CGRect(x: 8, y: 120, width: 386, height: 178)
-        XCTAssertEqual(TutorialSwipeHintLayout.gap, 12)
-        XCTAssertEqual(TutorialSwipeHintLayout.hintTop(spotlight: spotlight, hintHeight: 44, floor: 439), 310, "room under the spotlight")
-        XCTAssertEqual(TutorialSwipeHintLayout.hintTop(spotlight: spotlight, hintHeight: 44, floor: 360), 304, "the card is close: just above it")
-        let tall = CGRect(x: 8, y: 120, width: 386, height: 428)
-        XCTAssertEqual(TutorialSwipeHintLayout.hintTop(spotlight: tall, hintHeight: 55, floor: 566), 499, "AX3: over the slip's foot")
-        XCTAssertEqual(TutorialSwipeHintLayout.hintTop(spotlight: tall, hintHeight: 55, floor: 100), 120, "never above the spotlight")
-    }
-
-    /// The tour's overlay over paper, with `slip` as the spotlighted frame (screen coordinates), drawn still
-    /// (Reduce Motion), as `ImageRenderer` draws it: no safe area, so the spotlight is clamped only 8 pt in
-    /// from the edges.
-    private func renderOverlay(
-        step: Int,
-        slip: CGRect,
-        scheme: ColorScheme,
-        size: CGSize,
-        scale: CGFloat,
-        dynamicTypeSize: DynamicTypeSize = .large
-    ) throws -> CGImage {
+    /// The tour's overlay for its one step over paper, with `slip` as the spotlighted frame (screen coordinates), as
+    /// `ImageRenderer` draws it: no safe area, so the spotlight is clamped only 8 pt in from the edges.
+    private func renderOverlay(slip: CGRect, scheme: ColorScheme, size: CGSize, scale: CGFloat) throws -> CGImage {
         let overlay = ProductTutorialOverlay(
-            step: ProductTutorial.steps[step],
-            stepIndex: step,
+            step: ProductTutorial.steps[0],
+            stepIndex: 0,
             totalSteps: ProductTutorial.steps.count,
             highlightRects: [slip],
             hasFirstCard: true,
@@ -333,8 +316,6 @@ final class ProductTutorialTests: XCTestCase {
         .frame(width: size.width, height: size.height)
         .background(BillboardColors.background)
         .environment(\.colorScheme, scheme)
-        .environment(\.dynamicTypeSize, dynamicTypeSize)
-        .environment(\._accessibilityReduceMotion, true)
         let renderer = ImageRenderer(content: overlay)
         renderer.scale = scale
         renderer.proposedSize = ProposedViewSize(size)
@@ -453,8 +434,8 @@ final class ProductTutorialTests: XCTestCase {
     }
 
     /// The tour card at AX3 and AX5 in a real window on the test host's screen, over a first slip as tall as it
-    /// is at those sizes (412 and 597 pt), scrolled under the bar: on every step "Skip tour", the step's title,
-    /// the progress and the primary button are inside the card, in that order, without overlapping. Before,
+    /// is at those sizes (412 and 597 pt), scrolled under the bar: "Skip tour", the step's title and the primary
+    /// button are inside the card, in that order, without overlapping, and there is no progress. Before,
     /// the card was squeezed to 190 pt: at AX3 it showed only the title, and at AX5 the title and text were
     /// laid out under the footer and Skip tour was cut off at the card's top.
     func testTheTourCardKeepsSkipAndTheTitleInViewAtAccessibilitySizes() throws {
@@ -486,15 +467,14 @@ final class ProductTutorialTests: XCTestCase {
                 let card = try XCTUnwrap(host.frame(ofIdentifier: "tour.card"), name)
                 let skip = try XCTUnwrap(host.frame(ofIdentifier: "tour.skip"), name)
                 let title = try XCTUnwrap(host.frame(of: presentation.title), "\(name): \(host.text())")
-                let progress = try XCTUnwrap(host.frame(of: presentation.progressLabel), name)
+                XCTAssertNil(host.frame(of: presentation.progressLabel), "\(name): no progress in a one-step tour")
                 let primary = try XCTUnwrap(host.frame(ofIdentifier: "tour.primary"), name)
                 let inCard = card.insetBy(dx: -0.5, dy: -0.5)
-                for (part, frame) in [("Skip tour", skip), ("the title", title), ("the progress", progress), ("the primary button", primary)] {
+                for (part, frame) in [("Skip tour", skip), ("the title", title), ("the primary button", primary)] {
                     XCTAssertTrue(inCard.contains(frame), "\(name): \(part) \(frame) inside the card \(card)")
                 }
                 XCTAssertLessThanOrEqual(skip.maxY, title.minY + 0.5, "\(name): Skip tour above the title")
-                XCTAssertLessThanOrEqual(title.maxY, progress.minY + 0.5, "\(name): the title \(title) above the footer \(progress)")
-                XCTAssertLessThanOrEqual(progress.maxY, primary.minY + 0.5, "\(name): the progress above the buttons")
+                XCTAssertLessThanOrEqual(title.maxY, primary.minY + 0.5, "\(name): the title \(title) above the button \(primary)")
                 XCTAssertGreaterThanOrEqual(card.minY, scene.windows.first.map { $0.safeAreaInsets.top } ?? 0, "\(name): the card under the status bar")
                 XCTAssertLessThanOrEqual(card.maxY, screen.height - 88 - 9.5, "\(name): the card above the capsule")
 
@@ -593,14 +573,6 @@ final class ProductTutorialTests: XCTestCase {
             host.run(until: { (box.frames[.billsFirstCard]?.minY ?? .infinity) < 200 })
             let slip = try XCTUnwrap(box.frames[.billsFirstCard], "the first slip is measured: \(host.text())")
             XCTAssertLessThan(slip.minY, 200, "the first slip at the top, under the bar: \(slip)")
-        }
-    }
-
-    /// The tour draws one symbol: the swipe hint's `arrow.left`. The step symbols went with the card's
-    /// redraw (spec 4.17) and the hint's `hand.point.left.fill` with its glass capsule (spec 3.19).
-    func testTheSwipeHintsSymbolExists() {
-        for symbol in ["arrow.left"] {
-            XCTAssertNotNil(UIImage(systemName: symbol), symbol)
         }
     }
 

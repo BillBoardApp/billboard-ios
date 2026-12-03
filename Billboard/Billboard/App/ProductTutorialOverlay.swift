@@ -6,7 +6,7 @@ struct ProductTutorialOverlay: View {
     let stepIndex: Int
     let totalSteps: Int
     let highlightRects: [CGRect]
-    /// The Bills list has a card to open (step 3 reads "Open this bill" rather than "Got it").
+    /// The Bills list has a card to open (the step reads "Open this bill" rather than "Got it").
     let hasFirstCard: Bool
     /// The tab capsule's frame in window coordinates (`TutorialAnchor.tabBar`), when measured.
     var tabBarFrame: CGRect? = nil
@@ -14,7 +14,6 @@ struct ProductTutorialOverlay: View {
     let onPrimary: () -> Void
     let onSkip: () -> Void
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The measured heights of the card's scrolling text and its fixed footer (progress and
     /// buttons), so the card can be as tall as its content where the screen has room.
     @State private var textHeight: CGFloat = 0
@@ -193,8 +192,6 @@ struct ProductTutorialOverlay: View {
             let spotlightRects = layout.spotlights
             let placeCardAtTop = layout.placeCardAtTop
             let cardHeight = layout.cardHeight
-            // The swipe hint stays above this: the card's top when the card sits low, else the capsule's.
-            let hintFloor = placeCardAtTop ? screenHeight - bottomInset : layout.cardTop
 
             ZStack {
                 // Scrim with the spotlight cut out. The scrim takes taps, so the list underneath
@@ -220,13 +217,6 @@ struct ProductTutorialOverlay: View {
                             .position(x: spotlight.midX, y: spotlight.midY)
                             .allowsHitTesting(false)
                     }
-
-                    if step.showsSwipeHint, let spotlight = spotlightRects.first {
-                        TutorialSwipeHintLayout(spotlight: spotlight, floor: hintFloor) {
-                            TutorialSwipeHint(reduceMotion: reduceMotion)
-                        }
-                        .allowsHitTesting(false)
-                    }
                 }
                 .ignoresSafeArea()
                 .accessibilityHidden(true)
@@ -251,10 +241,10 @@ struct ProductTutorialOverlay: View {
     }
 
     /// The step's text and buttons (spec 4.17): "Tour" in the docket face with "Skip tour" beside it, the step's
-    /// title in the `name` role and its text in `body` `ink2`, then the progress as three 6 pt square
-    /// segments (`controlOn` done, `well` to do) with "1 of 3", and Back (secondary) and Next, Open this bill
-    /// or Got it (primary). No step symbols: the title carries the step. VoiceOver stays inside the card
-    /// while the tour runs.
+    /// title in the `name` role and its text in `body` `ink2`, then Open this bill or Got it (primary). A tour
+    /// of more than one step also shows its progress as 6 pt square segments (`controlOn` done, `well` to do)
+    /// with "1 of 3", Back (secondary) and Next; the one-step tour (UX-39i) shows neither progress nor Back.
+    /// No step symbols: the title carries the step. VoiceOver stays inside the card while the tour runs.
     private var card: some View {
         VStack(spacing: 0) {
             ScrollView(showsIndicators: true) {
@@ -301,15 +291,17 @@ struct ProductTutorialOverlay: View {
             .scrollIndicatorsFlash(onAppear: true)
 
             VStack(alignment: .leading, spacing: BillboardStyle.Space.l) {
-                HStack(alignment: .center, spacing: BillboardStyle.Space.m) {
-                    TourProgressSegments(stepIndex: stepIndex, totalSteps: totalSteps)
-                    Text(presentation.progressFigure)
-                        .textRole(.docket)
-                        .foregroundStyle(BillboardColors.dimText)
-                        .fixedSize()
+                if presentation.showsProgress {
+                    HStack(alignment: .center, spacing: BillboardStyle.Space.m) {
+                        TourProgressSegments(stepIndex: stepIndex, totalSteps: totalSteps)
+                        Text(presentation.progressFigure)
+                            .textRole(.docket)
+                            .foregroundStyle(BillboardColors.dimText)
+                            .fixedSize()
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(presentation.progressLabel)
                 }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(presentation.progressLabel)
 
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: BillboardStyle.Space.m) {
@@ -337,7 +329,8 @@ struct ProductTutorialOverlay: View {
     private static let cardTextSpace = "tour.card.text"
 
     /// Back is the secondary capsule at its own 44 pt (spec 3.16), centred beside the 50 pt primary: stretched
-    /// to 50 pt, its 22 pt corners would be flatter than a capsule's, unlike Next beside it.
+    /// to 50 pt, its 22 pt corners would be flatter than a capsule's, unlike Next beside it. Never in the
+    /// one-step tour (`Presentation.backTitle`).
     @ViewBuilder
     private var backButton: some View {
         if let backTitle = presentation.backTitle {
@@ -382,79 +375,5 @@ struct TutorialSpotlightOutline: View {
     var body: some View {
         RoundedRectangle(cornerRadius: ProductTutorialOverlay.spotlightCornerRadius, style: .continuous)
             .stroke(BillboardColors.textOnNavy, lineWidth: ProductTutorialOverlay.spotlightOutlineWidth)
-    }
-}
-
-/// The tour's swipe hint under the spotlighted slip (Civic Record spec 4.17, 3.19): `arrow.left` and
-/// "Swipe left to skip" in `caption` ink on the opaque sheet of a `GlassCapsule`, nudging 12 pt left and
-/// back every 1.2 s; still with Reduce Motion. Decoration: the step's text says the same.
-/// `TutorialSwipeHintLayout` places it.
-struct TutorialSwipeHint: View {
-    let reduceMotion: Bool
-
-    /// How far the hint nudges left.
-    static let nudge: CGFloat = 12
-    /// One nudge, out and back.
-    static let period: TimeInterval = 1.2
-
-    @State private var isNudged = false
-    @ScaledMetric(relativeTo: .footnote) private var glyphSize: CGFloat = 13
-
-    var body: some View {
-        GlassCapsule(size: .compact) {
-            HStack(spacing: 7) {
-                Image(systemName: "arrow.left")
-                    .font(TextRole.Face.text.font(size: glyphSize, weight: .semibold))
-                Text("Swipe left to skip")
-                    .textRole(.caption)
-            }
-        }
-        .fixedSize()
-        .offset(x: reduceMotion || !isNudged ? 0 : -Self.nudge)
-        .onAppear {
-            guard !reduceMotion else { return }
-            withAnimation(.easeInOut(duration: Self.period / 2).repeatForever(autoreverses: true)) {
-                isNudged = true
-            }
-        }
-    }
-}
-
-/// Places the tour's swipe hint where it hides none of the spotlighted slip's title (Civic Record spec
-/// 4.17): centred under the slip, `gap` below the spotlight; or, where the tour card leaves no room there
-/// (the accessibility sizes, a short screen), `gap` above the card, over the foot of the slip (its stub),
-/// and never higher than the spotlight's top. Centred on the slip, the hint's words covered the end of
-/// the title at the default size and its whole second line at AX3.
-struct TutorialSwipeHintLayout: Layout {
-    /// The spotlight, in the overlay's (the screen's) coordinates.
-    let spotlight: CGRect
-    /// The lowest the hint may reach: the tour card's top when the card sits below the spotlight, else the
-    /// top of the room above the tab capsule.
-    let floor: CGFloat
-
-    /// The space between the hint and the spotlight, or the card.
-    static let gap: CGFloat = 12
-
-    /// The hint's top edge for a hint `hintHeight` tall.
-    static func hintTop(spotlight: CGRect, hintHeight: CGFloat, floor: CGFloat) -> CGFloat {
-        let underSpotlight = spotlight.maxY + gap
-        let overFloor = floor - gap - hintHeight
-        return max(spotlight.minY, min(underSpotlight, overFloor))
-    }
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        proposal.replacingUnspecifiedDimensions()
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            let top = Self.hintTop(spotlight: spotlight, hintHeight: size.height, floor: floor)
-            subview.place(
-                at: CGPoint(x: bounds.minX + spotlight.midX, y: bounds.minY + top),
-                anchor: .top,
-                proposal: ProposedViewSize(size)
-            )
-        }
     }
 }

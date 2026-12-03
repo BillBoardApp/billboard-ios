@@ -18,8 +18,8 @@ nonisolated enum FeatureFlags {
     static let voteBarCoachMark = true
 
     /// Civic Record's custom Liquid Glass (spec 2.9): the tab capsule, the vote panel, the Undo
-    /// toast, the sync capsule, Jump to top and the tour swipe hint. Off: those six views draw their
-    /// Reduce Transparency fallback (solid fills) for everyone, so a hotfix build can turn custom
-    /// glass off if a device problem shows up after release. System bars are not affected.
+    /// toast, the sync capsule and Jump to top. Off: those five views draw their Reduce Transparency
+    /// fallback (solid fills) for everyone, so a hotfix build can turn custom glass off if a device
+    /// problem shows up after release. System bars are not affected.
     static let glassChrome = true
 }

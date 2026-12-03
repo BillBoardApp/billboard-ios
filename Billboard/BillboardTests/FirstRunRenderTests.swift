@@ -514,28 +514,28 @@ final class FirstRunRenderTests: XCTestCase {
                 attach(try render(overlay, variant: variant), name: "tour-step\(index + 1)-\(variant.name)")
             }
         }
-        // Step 3 with an empty list.
+        // The step with an empty list ("Got it").
         let empty = ProductTutorialOverlay(
-            step: ProductTutorial.steps[2],
-            stepIndex: 2,
-            totalSteps: 3,
+            step: ProductTutorial.steps[0],
+            stepIndex: 0,
+            totalSteps: ProductTutorial.steps.count,
             highlightRects: [],
             hasFirstCard: false,
             onBack: {},
             onPrimary: {},
             onSkip: {}
         )
-        attach(try render(empty, variant: Self.variants[0]), name: "tour-step3-empty-light-default")
+        attach(try render(empty, variant: Self.variants[0]), name: "tour-step1-empty-light-default")
     }
 
-    /// The tour card (spec 4.17): ink on sheet with no teal, the step's title carrying the step (no symbol),
-    /// "1 of 3" read as "Step 1 of 3", and the buttons and ids kept.
-    func testTourCardIsInkOnSheetWithItsProgressInWords() throws {
+    /// The tour card (spec 4.17): ink on sheet with no teal, the step's title carrying the step (no symbol), and
+    /// the buttons and ids kept. One step (UX-39i): no progress ("Step 1 of 1") and no Back.
+    func testTourCardIsInkOnSheetWithNoProgressOrBack() throws {
         let card = CGRect(x: 20, y: 160, width: 350, height: 170)
         let overlay = ProductTutorialOverlay(
-            step: ProductTutorial.steps[1],
-            stepIndex: 1,
-            totalSteps: 3,
+            step: ProductTutorial.steps[0],
+            stepIndex: 0,
+            totalSteps: ProductTutorial.steps.count,
             highlightRects: [card],
             hasFirstCard: true,
             onBack: {},
@@ -545,7 +545,61 @@ final class FirstRunRenderTests: XCTestCase {
         .background(BillboardColors.background)
         for variant in [Self.variants[0], Self.variants[1]] {
             let image = try render(overlay, variant: variant)
-            // Below the spotlight (its stroke and the swipe hint are drawn there): the card holds no teal.
+            // Below the spotlight (its stroke is drawn there): the card holds no teal.
+            let teal = BillboardPalette.brandTeal.light
+            XCTAssertFalse(try contains(image, teal, fromY: 420), "\(variant.name): teal in the tour card")
+        }
+
+        let host = AccessibilityTreeText.Host(overlay, size: CGSize(width: 390, height: 844))
+        defer { host.close() }
+        let text = host.text()
+        XCTAssertTrue(text.contains("Cast your first vote"), text)
+        XCTAssertFalse(text.contains("1 of 1"), text)
+        XCTAssertEqual(host.identifier(of: "Skip tour"), "tour.skip")
+        XCTAssertEqual(host.identifier(of: "Open this bill"), "tour.primary")
+        XCTAssertNil(host.identifier(of: "Back"), text)
+        XCTAssertNil(host.identifier(of: "Next"), text)
+    }
+
+    /// The tour's one button, Open this bill, is the 50 pt primary capsule, with no Back beside it (UX-39i).
+    func testTourPrimaryIsTheFullHeightCapsuleWithNoBack() throws {
+        let overlay = ProductTutorialOverlay(
+            step: ProductTutorial.steps[0],
+            stepIndex: 0,
+            totalSteps: ProductTutorial.steps.count,
+            highlightRects: [CGRect(x: 20, y: 160, width: 350, height: 170)],
+            hasFirstCard: true,
+            onBack: {},
+            onPrimary: {},
+            onSkip: {}
+        )
+        let host = AccessibilityTreeText.Host(overlay, size: CGSize(width: 390, height: 844))
+        defer { host.close() }
+        let open = try XCTUnwrap(host.frame(of: "Open this bill"), host.text())
+        XCTAssertEqual(open.height, BillboardButtonKind.primary.capsuleHeight, accuracy: 0.5)
+        XCTAssertNil(host.frame(of: "Back"), host.text())
+    }
+
+    /// A tour of more than one step still gets what the one-step tour leaves out (spec 4.17), drawn with a step that
+    /// goes on (`ProductTutorialTests.nextStep`) as the second of three: "2 of 3", read as "Step 2 of 3", with the
+    /// segments for the steps reached in `controlOn`, and Back, the secondary capsule at its own 44 pt (spec 3.16)
+    /// centred beside the 50 pt Next: stretched to 50 pt its corners (22 pt) would be flatter than a capsule's.
+    func testAMultiStepTourKeepsItsProgressAndBack() throws {
+        let overlay = ProductTutorialOverlay(
+            step: ProductTutorialTests.nextStep,
+            stepIndex: 1,
+            totalSteps: 3,
+            highlightRects: [CGRect(x: 20, y: 160, width: 350, height: 170)],
+            hasFirstCard: true,
+            onBack: {},
+            onPrimary: {},
+            onSkip: {}
+        )
+        .background(BillboardColors.background)
+        for variant in [Self.variants[0], Self.variants[1]] {
+            let image = try render(overlay, variant: variant)
+            attach(image, name: "tour-step2-of-3-\(variant.name)")
+            // Below the spotlight (its stroke is drawn there): the card holds no teal, and the progress is controlOn.
             let teal = BillboardPalette.brandTeal.light
             XCTAssertFalse(try contains(image, teal, fromY: 420), "\(variant.name): teal in the tour card")
             XCTAssertTrue(
@@ -558,29 +612,11 @@ final class FirstRunRenderTests: XCTestCase {
         defer { host.close() }
         let text = host.text()
         XCTAssertTrue(text.contains("Step 2 of 3"), text)
-        XCTAssertTrue(text.contains("Skip what you don't care about"), text)
         XCTAssertEqual(host.identifier(of: "Skip tour"), "tour.skip")
         XCTAssertEqual(host.identifier(of: "Back"), "tour.back")
         XCTAssertEqual(host.identifier(of: "Next"), "tour.primary")
-    }
-
-    /// The tour's Back is the secondary capsule at its own 44 pt (spec 3.16, 4.17), centred beside the 50 pt
-    /// primary: stretched to 50 pt its corners (22 pt) would be flatter than a capsule's, unlike Next beside it.
-    func testTourBackIsACapsuleAtTheSecondaryHeight() throws {
-        let overlay = ProductTutorialOverlay(
-            step: ProductTutorial.steps[1],
-            stepIndex: 1,
-            totalSteps: 3,
-            highlightRects: [CGRect(x: 20, y: 160, width: 350, height: 170)],
-            hasFirstCard: true,
-            onBack: {},
-            onPrimary: {},
-            onSkip: {}
-        )
-        let host = AccessibilityTreeText.Host(overlay, size: CGSize(width: 390, height: 844))
-        defer { host.close() }
-        let back = try XCTUnwrap(host.frame(of: "Back"), host.text())
-        let next = try XCTUnwrap(host.frame(of: "Next"), host.text())
+        let back = try XCTUnwrap(host.frame(of: "Back"), text)
+        let next = try XCTUnwrap(host.frame(of: "Next"), text)
         XCTAssertEqual(back.height, BillboardButtonKind.secondary.capsuleHeight, accuracy: 0.5)
         XCTAssertLessThanOrEqual(back.height, 2 * BillboardButtonKind.secondary.cornerRadius + 0.5, "Back is a capsule")
         XCTAssertEqual(next.height, BillboardButtonKind.primary.capsuleHeight, accuracy: 0.5)
