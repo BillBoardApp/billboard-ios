@@ -8,7 +8,9 @@ enum BillsService {
     /// Fetches the bills manifest and caches it in `BillsManifestCache.current`.
     /// - Parameter updatedAfter: When provided, only bills updated after this date are returned (windowed).
     ///   When nil, the full manifest is returned, through the snapshot delivery when the API offers one
-    ///   (see `fetchBillsManifest(updatedAfter:)`).
+    ///   (see `fetchBillsManifest(updatedAfter:)`). A window wider than an inline answer may cover
+    ///   (`ManifestWindow.maxInline`, 8 weeks) is read from the whole manifest, which is cached as a full
+    ///   copy; only its bills updated at or after `updatedAfter` are returned, as the server would answer.
     ///
     /// Runs off the main actor (`@concurrent`): the full manifest runs to tens of thousands of items, and
     /// decoding, merging and caching them on the main actor stalled the UI. Only the API request itself
@@ -18,8 +20,10 @@ enum BillsService {
     nonisolated static func getBillsManifest(updatedAfter: Date? = nil) async throws -> [BillsManifestItem] {
         guard let fetched = try await fetchBillsManifest(updatedAfter: updatedAfter) else { return [] }
 
+        // An answer to a request that did not ask for the facts has none: its rows keep the cached ones.
+        let items = fetched.carriesFacts ? fetched.items : BillsManifestCache.current.keepingCachedFacts(in: fetched.items)
         // A windowed fetch keeps a full copy full only when its window reaches back to the copy's last write.
-        BillsManifestCache.current.store(fetched.items, fetched: updatedAfter.map { .windowed(updatedAfter: $0) } ?? .full)
+        BillsManifestCache.current.store(items, fetched: fetched.coverage)
         // Companion groups (APPF-23): every response lists all of them, so its list replaces the cached
         // one (`[]` clears it); a response without the field keeps the cached list.
         if let groups = fetched.companionGroups {
@@ -27,9 +31,22 @@ enum BillsService {
         }
         HomePerfTimeline.mark(
             "manifest_cache_write_completed",
-            detail: "source=\(fetched.source) count=\(fetched.items.count)"
+            detail: "source=\(fetched.source) count=\(items.count)"
         )
-        return fetched.items
+        if let updatedAfter, fetched.coverage == .full {
+            return itemsUpdated(atOrAfter: updatedAfter, in: items)
+        }
+        return items
+    }
+
+    /// The items of `items` whose `updatedAt` is `date` or later: the window a windowed answer would have
+    /// held (the server keeps the rows whose sort key, `<updatedAt>#<guid>`, follows `updatedAfter`). An
+    /// item without a readable date is left out.
+    nonisolated static func itemsUpdated(atOrAfter date: Date, in items: [BillsManifestItem]) -> [BillsManifestItem] {
+        items.filter { item in
+            guard let updatedAt = FlexibleISO8601.parse(item.updatedAt) else { return false }
+            return updatedAt >= date
+        }
     }
 
     nonisolated static func cachedBillsManifest() -> [BillsManifestItem]? {

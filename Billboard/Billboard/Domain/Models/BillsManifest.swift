@@ -154,6 +154,30 @@ nonisolated struct BillsManifestItem: Codable, Hashable, Sendable {
         self.civicProfile = civicProfile
     }
 
+    /// This item with `facts` in place of its own.
+    func replacingFacts(_ facts: Facts) -> BillsManifestItem {
+        BillsManifestItem(
+            guid: guid,
+            congress: congress,
+            billType: billType,
+            billID: billID,
+            updatedAt: updatedAt,
+            subCategories: subCategories,
+            lifeAreas: lifeAreas,
+            sponsors: sponsors,
+            cosponsors: cosponsors,
+            isPriority: isPriority,
+            priorityRank: priorityRank,
+            priorityReason: priorityReason,
+            priorityExpiresAt: priorityExpiresAt,
+            title: title,
+            billStatus: billStatus,
+            vetoed: vetoed,
+            facts: facts,
+            civicProfile: civicProfile
+        )
+    }
+
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: DecodingKeys.self)
 
