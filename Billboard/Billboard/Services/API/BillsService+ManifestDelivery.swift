@@ -13,10 +13,55 @@ extension BillsService {
         static let delivery = "delivery"
         static let snapshotDelivery = "snapshot"
         /// Asks for each bill's facts in an inline answer (a snapshot always carries them). The server adds
-        /// them only to a request that asks, and only this app version asks, so a row without them would
-        /// replace the cached row that has them.
+        /// them only to a request that asks, and only this app version asks. Sent only with an `updatedAfter`
+        /// no more than `ManifestWindow.maxInline` ago: the windowed request and the snapshot's delta. The
+        /// full request (`delivery=snapshot`) leaves it out, so the whole manifest it gets inline when no
+        /// snapshot can be offered is the answer apps 1.1 and 1.2 get, no larger.
         static let facts = "facts"
         static let factsRequested = "1"
+    }
+
+    /// How wide a window an inline answer may cover, and the clock it is measured by (the project's decision
+    /// of 2026-11-26).
+    ///
+    /// With the bill facts (`facts=1`), an inline windowed answer passes Lambda's 6 MiB response limit at
+    /// about 13 to 14 weeks, and each answer that does is a FetchBillsManifest error, which counts against its
+    /// `prod` alias's rollback alarm. So the app asks inline for at most 8 weeks:
+    /// - a windowed fetch of 8 weeks or less is one `GET /bills-manifest?updatedAfter=…&facts=1`;
+    /// - a wider window (the Bills list widened past 8 weeks, `BillsStore.loadMore`) is read from the whole
+    ///   manifest: the snapshot (pointer, S3, then its delta), which carries the facts, cached as a full copy
+    ///   and filtered to the window on the device (`getBillsManifest`);
+    /// - the snapshot's delta starts `snapshotDeltaOverlap` before the snapshot's `generatedAt`, but never more
+    ///   than 8 weeks before now (`snapshotDeltaStart`).
+    nonisolated enum ManifestWindow {
+        /// 8 weeks.
+        static let maxInline: TimeInterval = 8 * 7 * 24 * 60 * 60
+
+        /// Room for the moments between a caller's reading the clock for its window and the check here, so a
+        /// window of exactly 8 weeks (the Bills list widened to 8 weeks) is still asked inline. A load never
+        /// takes that long to get here; the size limit is weeks away.
+        static let slack: TimeInterval = 5 * 60
+
+        /// The device's clock. Tests pin it for one call tree with `ManifestWindow.$clock.withValue`.
+        @TaskLocal static var clock: @Sendable () -> Date = { Date() }
+
+        /// Whether a window from `updatedAfter` may be asked inline at `now`.
+        static func fitsInline(updatedAfter: Date, now: Date) -> Bool {
+            now.timeIntervalSince(updatedAfter) <= maxInline + slack
+        }
+
+        /// Where the delta after a snapshot generated at `generatedAt` starts: `snapshotDeltaOverlap` before it,
+        /// but never more than `maxInline` before `now`.
+        ///
+        /// PublishBillsManifest runs every 10 minutes and rewrites the snapshot whenever the manifest changed,
+        /// keeping the older `generatedAt` only while nothing did, so its delta is minutes wide. A snapshot
+        /// generated more than 8 weeks ago therefore holds every row as it is now, except a row written since
+        /// the last run, which the 8-week delta brings unless its date is older than that. Only a publisher
+        /// stopped for 8 weeks (its alarm pages after 2.5 hours) would leave rows that changed before then as
+        /// the snapshot has them, until the next full fetch.
+        static func snapshotDeltaStart(generatedAt: Date, now: Date) -> Date {
+            max(generatedAt.addingTimeInterval(-BillsService.snapshotDeltaOverlap), now.addingTimeInterval(-maxInline))
+        }
     }
 
     nonisolated private enum ManifestLabel {
@@ -51,16 +96,26 @@ extension BillsService {
         /// Every companion group (APPF-23); `[]` for none. Nil when no response carried the field (a
         /// server that predates companion groups), which keeps the cached list.
         var companionGroups: [BillCompanionGroup]?
+        /// What `items` cover, as the cache records it: `.full` for the whole manifest, also when a window
+        /// wider than `ManifestWindow.maxInline` was asked for; else the window asked for.
+        var coverage: BillsManifestCache.Fetch
+        /// Whether `items` carry the bill facts: true for a windowed answer and the snapshot's delta (both ask
+        /// with `facts=1`) and for the snapshot. False only for the whole manifest inline, the answer to the
+        /// full request when no snapshot can be offered, which does not ask; its rows then keep the facts the
+        /// cache holds (`BillsManifestCache.keepingCachedFacts(in:)`).
+        var carriesFacts: Bool
     }
 
     /// Fetches the manifest without touching the cache. Nil when the API returned an empty payload,
     /// which leaves the cache as it is.
     ///
-    /// A windowed fetch (`updatedAfter` set) is one `GET /bills-manifest?updatedAfter=`. A full fetch
-    /// asks for `delivery=snapshot` (CAP-01): the API answers with a `BillsManifestSnapshotPointer`, or
-    /// with the whole manifest inline while no snapshot exists. For a pointer the snapshot is downloaded
-    /// without the API's auth (`BillsManifestSnapshotClient`) and the bills updated since shortly before
-    /// it was generated are merged over it.
+    /// A windowed fetch (`updatedAfter` set) of at most 8 weeks (`ManifestWindow`) is one
+    /// `GET /bills-manifest?updatedAfter=&facts=1`. A full fetch, and a wider window, asks for
+    /// `delivery=snapshot` (CAP-01): the API answers with a `BillsManifestSnapshotPointer`, or with the
+    /// whole manifest inline while no snapshot exists. For a pointer the snapshot is downloaded without
+    /// the API's auth (`BillsManifestSnapshotClient`) and the bills updated since shortly before it was
+    /// generated are merged over it. The result of a wider window is the whole manifest (`coverage` is
+    /// `.full`); `getBillsManifest` hands back only the window.
     ///
     /// There is no fallback to the plain full request: at production size its response is over the
     /// 6 MB Lambda response limit, and `APIRequest` retries a GET that fails with a 5xx, so every
@@ -73,6 +128,11 @@ extension BillsService {
     @concurrent
     nonisolated static func fetchBillsManifest(updatedAfter: Date?) async throws -> FetchedManifest? {
         guard let updatedAfter else { return try await fetchFullBillsManifest() }
+        guard ManifestWindow.fitsInline(updatedAfter: updatedAfter, now: ManifestWindow.clock()) else {
+            AppLog.api.info("[\(ManifestLabel.request, privacy: .public)] window wider than 8 weeks; reading the snapshot")
+            HomePerfTimeline.mark("manifest_window_from_snapshot")
+            return try await fetchFullBillsManifest()
+        }
 
         let source = "windowed"
         let data = try await requestManifestPayload(
@@ -82,7 +142,13 @@ extension BillsService {
         )
         guard !data.isEmpty else { return nil }
         let manifest = try decodeManifest(from: data, label: ManifestLabel.request, source: source)
-        return FetchedManifest(items: manifest.items, source: source, companionGroups: manifest.companionGroups)
+        return FetchedManifest(
+            items: manifest.items,
+            source: source,
+            companionGroups: manifest.companionGroups,
+            coverage: .windowed(updatedAfter: updatedAfter),
+            carriesFacts: true
+        )
     }
 
     /// One `GET /bills-manifest` through the API client (Cognito ID token when signed in). A cancelled
@@ -195,8 +261,9 @@ extension BillsService {
     nonisolated private static func fetchFullBillsManifest() async throws -> FetchedManifest? {
         for attempt in 1...maxPointerRequests {
             let isRetry = attempt > 1
+            // No facts=1: an inline answer to this request is the whole manifest (ManifestQuery.facts).
             let data = try await requestManifestPayload(
-                query: [ManifestQuery.delivery: ManifestQuery.snapshotDelivery, ManifestQuery.facts: ManifestQuery.factsRequested],
+                query: [ManifestQuery.delivery: ManifestQuery.snapshotDelivery],
                 label: ManifestLabel.request,
                 source: isRetry ? "full_retry" : "full"
             )
@@ -205,7 +272,13 @@ extension BillsService {
             guard isSnapshotPointer(data) else {
                 let manifest = try decodeManifest(from: data, label: ManifestLabel.request, source: "full")
                 AppLog.api.info("[\(ManifestLabel.request, privacy: .public)] full manifest delivered inline count=\(manifest.items.count)")
-                return FetchedManifest(items: manifest.items, source: "full", companionGroups: manifest.companionGroups)
+                return FetchedManifest(
+                    items: manifest.items,
+                    source: "full",
+                    companionGroups: manifest.companionGroups,
+                    coverage: .full,
+                    carriesFacts: false
+                )
             }
 
             let snapshot: DecodedManifest
@@ -229,7 +302,9 @@ extension BillsService {
             return FetchedManifest(
                 items: merged.items,
                 source: isRetry ? "snapshot_retry" : "snapshot",
-                companionGroups: merged.companionGroups
+                companionGroups: merged.companionGroups,
+                coverage: .full,
+                carriesFacts: true
             )
         }
         // Not reached: the last attempt returns or throws.
@@ -286,8 +361,9 @@ extension BillsService {
     }
 
     /// The snapshot with the bills updated since `snapshotDeltaOverlap` before it was generated merged
-    /// over it. The snapshot's `generatedAt` is the downloaded manifest's own. When the delta cannot be
-    /// fetched the snapshot is used as it is; a cancelled delta throws `CancellationError`.
+    /// over it, asked with `facts=1` for at most 8 weeks (`ManifestWindow.snapshotDeltaStart`). The
+    /// snapshot's `generatedAt` is the downloaded manifest's own. When the delta cannot be fetched the
+    /// snapshot is used as it is; a cancelled delta throws `CancellationError`.
     ///
     /// Companion groups: each response carries the complete list, so the delta's list (newer) wins; a
     /// delta without the field keeps the snapshot's list, and a delta's `[]` clears it.
@@ -300,11 +376,16 @@ extension BillsService {
             return (snapshot.items, snapshot.companionGroups)
         }
 
+        let deltaStart = ManifestWindow.snapshotDeltaStart(generatedAt: generated, now: ManifestWindow.clock())
+        if deltaStart > generated.addingTimeInterval(-snapshotDeltaOverlap) {
+            AppLog.api.info("[\(label, privacy: .public)] snapshot generatedAt=\(snapshot.generatedAt, privacy: .public) is over 8 weeks old; the delta covers the last 8 weeks")
+        }
+
         let delta: DecodedManifest?
         do {
             let data = try await requestManifestPayload(
                 query: [
-                    ManifestQuery.updatedAfter: manifestQueryDate(generated.addingTimeInterval(-snapshotDeltaOverlap)),
+                    ManifestQuery.updatedAfter: manifestQueryDate(deltaStart),
                     ManifestQuery.facts: ManifestQuery.factsRequested
                 ],
                 label: label,

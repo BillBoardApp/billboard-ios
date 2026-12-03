@@ -36,8 +36,9 @@ import os
 /// without them, since a windowed fetch brings only the rows inside it and Search and topic pages trust a full copy.
 /// The first App Store build that reads `data.v6` therefore ships only after both: the REL-56 clean-up, and S1's
 /// replay finished with its canary checked. Every 1.2 device then drops its copy and makes one full fetch, which
-/// brings every bill with its facts (the request asks for them with `facts=1`, as every manifest request does, since
-/// the server adds them only to a request that asks), and the copy keeps them. Bump again (v7, with the v6 keys in the legacy lists,
+/// brings every bill with its facts (from the snapshot, which always carries them; the windowed fetches that keep the
+/// copy current ask for them with `facts=1`, since the server adds them only to a request that asks, and ask inline for
+/// at most 8 weeks: `BillsService.ManifestWindow`), and the copy keeps them. Bump again (v7, with the v6 keys in the legacy lists,
 /// and decide whether `BillsStore.vetoedFlagFullLoadKeyBase` moves too) if a build reading v6 reaches the App Store
 /// before either. A copy written without the facts still decodes, with none; TestFlight devices that already hold a
 /// v6 full copy keep it so until a full fetch replaces it.
@@ -130,6 +131,28 @@ nonisolated struct BillsManifestCache: Sendable {
             UserDefaults.standard.removeObject(forKey: coverageKey)
         }
         return nil
+    }
+
+    /// `items` with each item that has no bill facts given the facts the copy holds for its guid; items with
+    /// facts, and items the copy has none for, are unchanged, and without a readable copy `items` is returned
+    /// as it is.
+    ///
+    /// For the answer to a request that did not ask for the facts (`BillsService.FetchedManifest.carriesFacts`:
+    /// the whole manifest inline). Its rows have none because none were asked for, so they must not wipe the
+    /// copy's when they are stored. The facts may then be older than the row until an answer with the facts
+    /// replaces them. An answer with the facts replaces a row's facts as one set, none included.
+    func keepingCachedFacts(in items: [BillsManifestItem]) -> [BillsManifestItem] {
+        guard let cached = self.items() else { return items }
+        var factsByGuid: [String: BillsManifestItem.Facts] = [:]
+        for item in cached where item.facts != .empty && factsByGuid[item.guid] == nil {
+            factsByGuid[item.guid] = item.facts
+        }
+        guard !factsByGuid.isEmpty else { return items }
+        return items.map { item in
+            guard item.facts.canonical == .empty,
+                  let facts = factsByGuid[item.guid.trimmingCharacters(in: .whitespacesAndNewlines)] else { return item }
+            return item.replacingFacts(facts)
+        }
     }
 
     /// True when the copy was written at most `maxAge` seconds ago.

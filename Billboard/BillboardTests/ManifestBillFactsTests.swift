@@ -15,10 +15,12 @@ final class ManifestBillFactsTests: XCTestCase {
     override func setUp() {
         super.setUp()
         cache = BillsManifestCache(namespace: "manifest-bill-facts-tests-\(UUID().uuidString)")
+        StubURLProtocol.reset()
     }
 
     override func tearDown() {
         cache.clear()
+        StubURLProtocol.reset()
         super.tearDown()
     }
 
@@ -47,8 +49,25 @@ final class ManifestBillFactsTests: XCTestCase {
         "latestAction": ["actionDate": "2026-02-19", "text": "Passed/agreed to in Senate."]
     ]
 
-    private func manifestData(_ rows: [[String: Any]]) throws -> Data {
-        try JSONSerialization.data(withJSONObject: ["generatedAt": "2026-11-22T12:00:00.000Z", "count": rows.count, "bills": rows])
+    private func manifestData(_ rows: [[String: Any]], generatedAt: String = "2026-11-22T12:00:00.000Z") throws -> Data {
+        try JSONSerialization.data(withJSONObject: ["generatedAt": generatedAt, "count": rows.count, "bills": rows])
+    }
+
+    /// A snapshot pointer to `StubURLProtocol`'s session.
+    private func pointer(generatedAt: String) -> Data {
+        Data(#"{"snapshotUrl":"https://snapshots.example.test/bills-manifest.v1.json.gz","generatedAt":"\#(generatedAt)","count":3,"expiresAt":"2999-01-01T00:00:00.000Z"}"#.utf8)
+    }
+
+    private static func daysAgo(_ days: Double) -> Date {
+        Date().addingTimeInterval(-days * 24 * 60 * 60)
+    }
+
+    private static func timestamp(daysAgo days: Double) -> String {
+        ISO8601DateFormatter().string(from: daysAgo(days))
+    }
+
+    private func factsByGuid(_ items: [BillsManifestItem]?) -> [String: BillsManifestItem.Facts] {
+        Dictionary((items ?? []).map { ($0.guid, $0.facts) }) { first, _ in first }
     }
 
     private func item(
@@ -138,67 +157,122 @@ final class ManifestBillFactsTests: XCTestCase {
 
     // MARK: - The cache
 
-    /// One `getBillsManifest` call answered with `payload`, inline, as a full fetch.
+    /// One `getBillsManifest` call: the API answers with `responses` in turn, and S3 with `snapshot` (none: no
+    /// download).
     @MainActor
-    private func getFullManifest(_ payload: Data) async throws -> [BillsManifestItem] {
+    private func getManifest(
+        updatedAfter: Date? = nil,
+        responses: [Data],
+        snapshot: Data? = nil
+    ) async throws -> (items: [BillsManifestItem], requests: [APIClient.Request]) {
         let transport = RecordingTransport()
-        transport.responses = [payload]
-        return try await APIClient.$current.withValue(transport.client) {
-            try await BillsManifestCache.$current.withValue(cache) {
-                try await BillsService.getBillsManifest(updatedAfter: nil)
+        transport.responses = responses
+        StubURLProtocol.reset(snapshot.map { [StubURLProtocol.Stub(body: $0)] } ?? [])
+        let snapshotClient = BillsManifestSnapshotClient(session: StubURLProtocol.session())
+        let items = try await APIClient.$current.withValue(transport.client) {
+            try await BillsManifestSnapshotClient.$current.withValue(snapshotClient) {
+                try await BillsManifestCache.$current.withValue(cache) {
+                    try await BillsService.getBillsManifest(updatedAfter: updatedAfter)
+                }
             }
         }
+        return (items, transport.requests)
     }
 
     @MainActor
-    func testTheFullFetchAfterTheUpdateBringsTheFactsAndTheCopyKeepsThem() async throws {
-        let fetched = try await getFullManifest(try manifestData([
-            row(Self.house, Self.passedFields), row(Self.resolution, ["isCommemorative": true]), row("BILLS-119hr504")
-        ]))
+    func testTheFullFetchAfterTheUpdateBringsTheFactsFromTheSnapshotAndTheCopyKeepsThem() async throws {
+        let generatedAt = Self.timestamp(daysAgo: 0.05)
+        let fetched = try await getManifest(
+            responses: [pointer(generatedAt: generatedAt), Data()],
+            snapshot: try manifestData(
+                [row(Self.house, Self.passedFields), row(Self.resolution, ["isCommemorative": true]), row("BILLS-119hr504")],
+                generatedAt: generatedAt
+            )
+        )
 
         let expected: [String: BillsManifestItem.Facts] = [
             Self.house: Self.passedFacts, Self.resolution: .init(isCommemorative: true), "BILLS-119hr504": .empty
         ]
-        XCTAssertEqual(Dictionary(uniqueKeysWithValues: fetched.map { ($0.guid, $0.facts) }), expected)
+        XCTAssertEqual(factsByGuid(fetched.items), expected)
+        // The pointer request does not ask for the facts (the snapshot carries them); its delta does.
+        XCTAssertEqual(fetched.requests.map { $0.queryParameters?["delivery"] }, ["snapshot", nil])
+        XCTAssertEqual(fetched.requests.map { $0.queryParameters?["facts"] }, [nil, "1"])
         XCTAssertEqual(cache.coverage(), .full)
-        let cached = try XCTUnwrap(cache.items())
-        XCTAssertEqual(Dictionary(uniqueKeysWithValues: cached.map { ($0.guid, $0.facts) }), expected)
+        XCTAssertEqual(factsByGuid(cache.items()), expected)
     }
 
     @MainActor
-    func testEveryManifestRequestAsksForTheFactsAndAWindowedRowKeepsThemInTheFullCopy() async throws {
-        let date = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-2 * 24 * 60 * 60))
+    func testTheWindowedRequestAsksForTheFactsAndItsRowKeepsThemInTheFullCopy() async throws {
+        let date = Self.timestamp(daysAgo: 2)
         XCTAssertEqual(cache.store([item(Self.house, updatedAt: date, facts: Self.passedFacts)], fetched: .full), .full)
 
-        let transport = RecordingTransport()
-        transport.responses = [try manifestData([row(Self.house, updatedAt: date, Self.passedFields)])]
-        let updatedAfter = Date().addingTimeInterval(-7 * 24 * 60 * 60)
-        _ = try await APIClient.$current.withValue(transport.client) {
-            try await BillsManifestCache.$current.withValue(cache) {
-                try await BillsService.getBillsManifest(updatedAfter: updatedAfter)
-            }
-        }
+        let windowed = try await getManifest(
+            updatedAfter: Self.daysAgo(7),
+            responses: [try manifestData([row(Self.house, updatedAt: date, Self.passedFields)])]
+        )
 
         // The server adds the facts only to a request that asks, so without this the row would arrive bare.
-        XCTAssertEqual(transport.requests.map { $0.queryParameters?["facts"] }, ["1"])
+        XCTAssertEqual(windowed.requests.map { $0.queryParameters?["facts"] }, ["1"])
         XCTAssertEqual(cache.coverage(), .full)
         XCTAssertEqual(cache.items()?.map(\.facts), [Self.passedFacts])
+    }
 
-        let full = RecordingTransport()
-        _ = try await APIClient.$current.withValue(full.client) {
-            try await BillsManifestCache.$current.withValue(cache) { try await BillsService.getBillsManifest(updatedAfter: nil) }
-        }
-        XCTAssertEqual(full.requests.map { $0.queryParameters?["facts"] }, ["1"])
+    /// The whole manifest inline: the answer to the full request when no snapshot can be offered. That request does
+    /// not ask for the facts, so its rows have none, and they keep the copy's, in the copy and in what the fetch
+    /// returns; a row the copy has no facts for stays without.
+    @MainActor
+    func testTheWholeManifestInlineKeepsTheCopysFacts() async throws {
+        let date = Self.timestamp(daysAgo: 2)
+        let newer = Self.timestamp(daysAgo: 1)
+        cache.store(
+            [item(Self.house, updatedAt: date, facts: Self.passedFacts), item(Self.resolution, updatedAt: date, facts: .init(isCommemorative: true))],
+            fetched: .full
+        )
+
+        let full = try await getManifest(responses: [try manifestData([
+            row(Self.house, updatedAt: newer), row(Self.resolution, updatedAt: date), row("BILLS-119hr504")
+        ])])
+
+        XCTAssertEqual(full.requests.map(\.queryParameters), [["delivery": "snapshot"]])
+        let expected: [String: BillsManifestItem.Facts] = [
+            Self.house: Self.passedFacts, Self.resolution: .init(isCommemorative: true), "BILLS-119hr504": .empty
+        ]
+        XCTAssertEqual(factsByGuid(full.items), expected)
+        XCTAssertEqual(cache.coverage(), .full)
+        XCTAssertEqual(factsByGuid(cache.items()), expected)
+        XCTAssertEqual(cache.items()?.first { $0.guid == Self.house }?.updatedAt, newer, "the row itself is the answer's")
+    }
+
+    /// The rule itself, for a windowed row without facts too (every windowed request asks for them today).
+    func testARowWithoutFactsFromARequestThatDidNotAskKeepsTheCachedFacts() throws {
+        let date = Self.timestamp(daysAgo: 2)
+        XCTAssertEqual(cache.store([item(Self.house, updatedAt: date, facts: Self.passedFacts), item(Self.resolution, updatedAt: date)], fetched: .full), .full)
+
+        let bare = [item(Self.house, updatedAt: Self.timestamp(daysAgo: 1)), item(Self.resolution, updatedAt: date)]
+        let kept = cache.keepingCachedFacts(in: bare)
+        XCTAssertEqual(kept.map(\.facts), [Self.passedFacts, .empty])
+        XCTAssertEqual(cache.store(kept, fetched: .windowed(updatedAfter: Self.daysAgo(7))), .full)
+        XCTAssertEqual(factsByGuid(cache.items()), [Self.house: Self.passedFacts, Self.resolution: .empty])
+
+        // A row with facts keeps its own, and an answer with the facts replaces them as one set, none included.
+        let own = BillsManifestItem.Facts(introducedDate: "2026-01-12")
+        XCTAssertEqual(cache.keepingCachedFacts(in: [item(Self.house, facts: own)]).map(\.facts), [own])
+        XCTAssertEqual(cache.store([item(Self.house, updatedAt: Self.timestamp(daysAgo: 0.5))], fetched: .windowed(updatedAfter: Self.daysAgo(7))), .full)
+        XCTAssertEqual(factsByGuid(cache.items())[Self.house], .empty)
+
+        // No copy: the items as they are.
+        cache.clear()
+        XCTAssertEqual(cache.keepingCachedFacts(in: bare), bare)
     }
 
     @MainActor
     func testAFactOfTheWrongTypeNeverFailsANetworkManifest() async throws {
-        let fetched = try await getFullManifest(try manifestData([
+        let fetched = try await getManifest(updatedAfter: Self.daysAgo(7), responses: [try manifestData([
             row(Self.house, Self.passedFields),
             row(Self.resolution, ["isCommemorative": "yes", "introducedDate": 20_260_227, "latestAction": "Referred"]),
             row("BILLS-119hr504", ["isCommemorative": 1, "passedHouseOn": ["2026-02-03"], "latestAction": ["text": "Referred"]]),
             row("BILLS-119hr505", ["passedSenateOn": "2026-02-19", "latestAction": ["actionDate": "2026-02-19", "text": 5]])
-        ]))
+        ])]).items
 
         XCTAssertEqual(fetched.map(\.guid), [Self.house, Self.resolution, "BILLS-119hr504", "BILLS-119hr505"], "every row decodes")
         XCTAssertEqual(fetched.map(\.facts), [

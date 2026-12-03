@@ -298,6 +298,23 @@ final class BillsStore: ObservableObject {
         loadFullManifest: Bool = false,
         historyWindow: BillboardHistoryWindow? = nil
     ) async {
+        _ = await loadReportingSuccess(
+            forceRefresh: forceRefresh,
+            mode: mode,
+            loadFullManifest: loadFullManifest,
+            historyWindow: historyWindow
+        )
+    }
+
+    /// `load`, saying whether the manifest for `historyWindow` (the whole manifest with `loadFullManifest`)
+    /// was loaded and applied: false when the load failed (the error messages say so), was cancelled, or was
+    /// skipped because a load was already running (`widenHistoryWindow` stops then).
+    func loadReportingSuccess(
+        forceRefresh: Bool = false,
+        mode: LoadMode = .manifestOnly,
+        loadFullManifest: Bool = false,
+        historyWindow: BillboardHistoryWindow? = nil
+    ) async -> Bool {
         activeManifestHistoryWindow = historyWindow ?? .current
         let historyWindow = activeManifestHistoryWindow
         HomePerfTimeline.mark(
@@ -309,7 +326,7 @@ final class BillsStore: ObservableObject {
         await yieldVetoedFlagFullLoad()
         if isLoading {
             HomePerfTimeline.mark("bills_load_skipped_already_loading")
-            return
+            return false
         }
 
         isLoading = true
@@ -330,14 +347,16 @@ final class BillsStore: ObservableObject {
                 loadFullManifest: loadFullManifest,
                 historyWindow: historyWindow
             )
+            return true
         } catch {
             // Amplify reports a cancelled request as an `APIError` wrapping `URLError.cancelled`.
-            if APIErrorResponse.isCancellation(error) { return }
+            if APIErrorResponse.isCancellation(error) { return false }
             errorMessage = Self.loadFailedBanner
             loadErrorMessage = UserFacingLoadError.message(for: error, loading: "your bills")
             #if DEBUG
             print("[BillsStore] load() failed: \(APIErrorDebug.debugString(for: error))")
             #endif
+            return false
         }
     }
 
@@ -390,7 +409,9 @@ final class BillsStore: ObservableObject {
             fullManifestCoverage = true
         } else {
             // Use updatedAfter to fetch only bills updated within the selected Home history window.
-            // This reduces payload size since the API now returns DDB table items directly.
+            // This reduces payload size since the API now returns DDB table items directly. A window
+            // wider than 8 weeks is read from the snapshot and cached as a full copy, which the branch
+            // below then uses (`BillsService.ManifestWindow`).
             let updatedAfter = Date(timeIntervalSinceNow: -Self.updatedAfterInterval(for: historyWindow))
             HomePerfTimeline.mark(
                 "manifest_request_started",
@@ -735,7 +756,8 @@ final class BillsStore: ObservableObject {
     }
 
     /// Load older bills by extending the date range further back.
-    /// Each call extends by another selected Home history window.
+    /// Each call extends by another selected Home history window. Once that reaches back more than 8 weeks,
+    /// `BillsService.getBillsManifest` reads it from the snapshot and returns only the window.
     @Published private(set) var isLoadingMore: Bool = false
 
     func loadMore() async {
