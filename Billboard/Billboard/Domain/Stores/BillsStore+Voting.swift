@@ -640,12 +640,16 @@ extension BillsStore {
         return nil
     }
 
-    /// Whether the vote `heldVote(forBillGUID:)` finds is one this device has not had confirmed: its write is still out,
-    /// or it is marked not saved yet (APPF-30 step 2), on any guid the bill's vote can sit on (every member of its
-    /// companion group, the group's vote target and counted row; else the bill's guid, its plain guid and its loaded
-    /// bills' guids). An Updates row then shows the vote without the day and the timing the server sent, which describe
-    /// the server's saved vote (UX-41 concept 2). False when this device holds no such vote.
-    func heldVoteIsUnsaved(forBillGUID guid: String) -> Bool {
+    /// Whether the vote `heldVote(forBillGUID:)` finds is not saved as far as a Recent actions list read at
+    /// `listLoadedAt` knows, on any guid the bill's vote can sit on (every member of its companion group, the group's
+    /// vote target and counted row; else the bill's guid, its plain guid and its loaded bills' guids): its write is still
+    /// out, it is marked not saved yet (APPF-30 step 2), or this device holds a vote row there cast after the list was
+    /// read (a change, or the same vote saved again, since then: the server now holds a later day and may send no
+    /// timing). An Updates row then shows the vote without the day and the timing the server sent, which describe the
+    /// server's saved vote as the list read it (UX-41 concept 2: when unsure, leave the line out). It compares two times
+    /// and counts no days. Without `listLoadedAt`, only a write out or a vote not saved yet counts. False when this
+    /// device holds no such vote.
+    func heldVoteIsUnsaved(forBillGUID guid: String, listLoadedAt: Date? = nil) -> Bool {
         guard let voteStore, let cleaned = Self.trimmedOrNil(guid) else { return false }
         let guids: [String]
         if let group = companionGroupIndex.group(forGUID: cleaned) {
@@ -655,7 +659,11 @@ extension BillsStore {
             let plain = CompanionGroupIndex.plainGuid(cleaned) ?? cleaned
             guids = [cleaned, plain] + loadedBills(ofPlainGuid: plain).compactMap { Self.trimmedOrNil($0.guid) }
         }
-        return guids.contains { voteStore.unsavedVote(for: $0) != nil } || voteStore.voteWriteOut(onAnyOf: guids) != nil
+        if guids.contains(where: { voteStore.unsavedVote(for: $0) != nil }) || voteStore.voteWriteOut(onAnyOf: guids) != nil {
+            return true
+        }
+        guard let listLoadedAt else { return false }
+        return guids.contains { guid in voteStore.heldVoteDate(for: guid).map { $0 > listLoadedAt } ?? false }
     }
 
     nonisolated private static func voteType(for userVote: UserVote) -> VoteType {

@@ -208,13 +208,14 @@ final class RecentActionsRenderTests: XCTestCase {
     }
 
     /// The caption: the ballot stamp's words, "Watching", or both with a middle dot; nothing with neither. Without a
-    /// day of the vote it reads as #29 made it.
+    /// day of the vote it reads as #29 made it; the space before the dot does not break, so a wrapped caption never
+    /// starts a line with it.
     func testTheCaption() {
         XCTAssertEqual(UpdatesBillRow.caption(vote: .yea, isWatched: false)?.printed, "You voted Yea")
         XCTAssertEqual(UpdatesBillRow.caption(vote: .nay, isWatched: false)?.printed, "You voted Nay")
         XCTAssertEqual(UpdatesBillRow.caption(vote: .abstain, isWatched: false)?.printed, "You abstained")
         XCTAssertEqual(UpdatesBillRow.caption(vote: nil, isWatched: true)?.printed, "Watching")
-        XCTAssertEqual(UpdatesBillRow.caption(vote: .yea, isWatched: true)?.printed, "You voted Yea · Watching")
+        XCTAssertEqual(UpdatesBillRow.caption(vote: .yea, isWatched: true)?.printed, "You voted Yea\u{00A0}· Watching")
         XCTAssertEqual(UpdatesBillRow.caption(vote: .yea, isWatched: true)?.spoken, "You voted Yea. Watching.")
         XCTAssertNil(UpdatesBillRow.caption(vote: nil, isWatched: false))
     }
@@ -292,7 +293,8 @@ final class RecentActionsRenderTests: XCTestCase {
     }
 
     /// Through the real Updates tab: the row prints the server's day and timing for the vote it holds, and leaves them
-    /// out once this device holds that vote unsaved (the write timed out), so the row says only "You voted Yea."
+    /// out once this device holds that vote unsaved (the write timed out), so the row says only "You voted Yea." The
+    /// list is read again after the vote, so only its not being saved leaves them out.
     func testUpdatesLeavesTheDayAndTimingOutForAVoteNotSavedYet() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let size = CGSize(width: scene.screen.bounds.width, height: 1200)
@@ -301,21 +303,50 @@ final class RecentActionsRenderTests: XCTestCase {
         let (billsStore, voteStore, billsScope) = await makeCompanionStore(bills: [], groups: [], votes: votes)
 
         // The tab's clock is the device's, so the day may carry its year: the checks leave it out.
-        let saved = AccessibilityTreeText.Host(updatesTab(store, bills: (billsStore, voteStore)), size: size, settle: 0.5, scene: scene)
-        let savedText = saved.text()
-        saved.close()
+        let savedText = updatesText(store, bills: (billsStore, voteStore), size: size, scene: scene)
         XCTAssertTrue(savedText.contains("You voted Yea on October 26"), savedText)
         XCTAssertTrue(savedText.contains("Watching. You voted 24 days before the House did."), savedText)
 
         votes.setFeedbackError = URLError(.timedOut)
         await voteStore.setVote(billId: "BILLS-119hr77", vote: .yea)
         XCTAssertEqual(voteStore.unsavedVote(for: "BILLS-119hr77"), .yea, "precondition: the same Yea, not saved yet")
-        let unsaved = AccessibilityTreeText.Host(updatesTab(store, bills: (billsStore, voteStore)), size: size, settle: 0.5, scene: scene)
-        let unsavedText = unsaved.text()
-        unsaved.close()
+        await store.refresh()
+        let listRead = try XCTUnwrap(store.lastLoadedAt)
+        let votedAt = try XCTUnwrap(voteStore.heldVoteDate(for: "BILLS-119hr77"))
+        XCTAssertGreaterThan(listRead, votedAt, "precondition: the list was read after the vote")
+        let unsavedText = updatesText(store, bills: (billsStore, voteStore), size: size, scene: scene)
         XCTAssertTrue(unsavedText.contains("You voted Yea. Watching."), unsavedText)
         XCTAssertFalse(unsavedText.contains("October 26"), unsavedText)
         XCTAssertFalse(unsavedText.contains("before the House did"), unsavedText)
+        await settleBillsCache(scope: billsScope)
+    }
+
+    /// Through the real Updates tab: a vote saved on this device after the list was read leaves the day and the timing
+    /// out, even when it is the list's vote again (Nay by mistake, then Yea, both stored): the server now holds a later
+    /// day and may send no timing. Once the list is read again, the row prints what the server sends.
+    func testUpdatesLeavesTheDayAndTimingOutForAVoteSavedAfterTheListWasRead() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let size = CGSize(width: scene.screen.bounds.width, height: 1200)
+        let store = try await recentActions(.rows).store
+        let (billsStore, voteStore, billsScope) = await makeCompanionStore(bills: [], groups: [], votes: FakeBillVotesService())
+
+        await voteStore.setVote(billId: "BILLS-119hr77", vote: .nay)
+        await voteStore.setVote(billId: "BILLS-119hr77", vote: .yea)
+        XCTAssertEqual(billsStore.heldVote(forBillGUID: "BILLS-119hr77"), .yea, "precondition: the list's vote again")
+        XCTAssertNil(voteStore.unsavedVote(for: "BILLS-119hr77"), "precondition: stored")
+        XCTAssertNil(voteStore.voteWriteOut(onAnyOf: ["BILLS-119hr77"]), "precondition: no write out")
+        let listRead = try XCTUnwrap(store.lastLoadedAt)
+        let votedAt = try XCTUnwrap(voteStore.heldVoteDate(for: "BILLS-119hr77"))
+        XCTAssertLessThan(listRead, votedAt, "precondition: the vote was saved after the list was read")
+        let changedText = updatesText(store, bills: (billsStore, voteStore), size: size, scene: scene)
+        XCTAssertTrue(changedText.contains("You voted Yea. Watching."), changedText)
+        XCTAssertFalse(changedText.contains("October 26"), changedText)
+        XCTAssertFalse(changedText.contains("before the House did"), changedText)
+
+        await store.refresh()
+        let readAgainText = updatesText(store, bills: (billsStore, voteStore), size: size, scene: scene)
+        XCTAssertTrue(readAgainText.contains("You voted Yea on October 26"), readAgainText)
+        XCTAssertTrue(readAgainText.contains("Watching. You voted 24 days before the House did."), readAgainText)
         await settleBillsCache(scope: billsScope)
     }
 
@@ -565,6 +596,18 @@ final class RecentActionsRenderTests: XCTestCase {
             .environmentObject(CivicScoreStore(scope: scope, userDefaults: defaults, service: FakeCivicService()))
             .environmentObject(WeeklyDigestStore(scope: scope, defaults: defaults, digestService: EmptyWeeklyDigestService()))
             .environmentObject(store)
+    }
+
+    /// The accessibility text of the Updates tab around `store` and `bills`, hosted in a window and closed.
+    private func updatesText(
+        _ store: RecentActionsStore,
+        bills: (store: BillsStore, votes: BillVoteStore),
+        size: CGSize,
+        scene: UIWindowScene
+    ) -> String {
+        let host = AccessibilityTreeText.Host(updatesTab(store, bills: bills), size: size, settle: 0.5, scene: scene)
+        defer { host.close() }
+        return host.text()
     }
 
     /// Hosts the tab in a window, draws it light and dark for review, and checks its accessibility text and ids.

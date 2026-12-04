@@ -17,8 +17,8 @@ struct NotificationsView: View {
     @EnvironmentObject private var billsStore: BillsStore
     @EnvironmentObject private var userStore: UserStore
     @EnvironmentObject private var civicScoreStore: CivicScoreStore
-    // Read through `billsStore.heldVote(forBillGUID:)` and `heldVoteIsUnsaved(forBillGUID:)`; observed so a row's vote,
-    // and whether it may print the day and timing of the server's vote, follow a vote made elsewhere.
+    // Read through `billsStore.heldVote(forBillGUID:)` and `heldVoteIsUnsaved(forBillGUID:listLoadedAt:)`; observed so a
+    // row's vote, and whether it may print the day and timing of the server's vote, follow a vote made elsewhere.
     @EnvironmentObject private var voteStore: BillVoteStore
     @EnvironmentObject private var weeklyDigestStore: WeeklyDigestStore
     @EnvironmentObject private var recentActionsStore: RecentActionsStore
@@ -102,7 +102,7 @@ struct NotificationsView: View {
             UpdatesBillRow(
                 item: row,
                 vote: shown.vote,
-                isVoteUnsaved: billsStore.heldVoteIsUnsaved(forBillGUID: row.billGuid),
+                isVoteUnsaved: billsStore.heldVoteIsUnsaved(forBillGUID: row.billGuid, listLoadedAt: recentActionsStore.lastLoadedAt),
                 isWatched: shown.isWatched
             )
         }
