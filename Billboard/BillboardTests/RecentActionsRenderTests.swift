@@ -5,8 +5,9 @@ import XCTest
 
 /// Updates' Recent actions (UX-35) as drawn: `UpdatesBillRow` at the default size, in dark and at AX5 on a 375 pt
 /// phone; its docket line (an older bill's Congress, the outcome stamps and the ended stamp, never NEW or UPDATED);
-/// the action on the other member of a companion pair; the caption with the reader's vote and Watching; one VoiceOver
-/// element with the full text; the section's loading, NOTHING YET and COULDN'T LOAD states in the real
+/// the action on the other member of a companion pair; the caption with the reader's vote, the day they voted and
+/// Watching, and the line saying how long before the roll call they voted (UX-41 concept 2), in ink 2 for every vote;
+/// one VoiceOver element with the full text; the section's loading, NOTHING YET and COULDN'T LOAD states in the real
 /// `NotificationsView`; and Clear, Clear all and the seen rows run through it. Each image is attached for review. No
 /// network, no credentials, no baselines.
 @MainActor
@@ -48,7 +49,10 @@ final class RecentActionsRenderTests: XCTestCase {
         date: String = "2026-11-19",
         text: String = "Passed the House",
         actionGuid: String? = nil,
-        actionNumber: String? = nil
+        actionNumber: String? = nil,
+        vote: VoteType? = nil,
+        votedOn: String? = nil,
+        timing: RecentAction.VoteTiming? = nil
     ) -> RecentAction {
         RecentAction(
             id: id,
@@ -60,9 +64,9 @@ final class RecentActionsRenderTests: XCTestCase {
             billStatus: status,
             vetoed: vetoed,
             action: .init(date: date, text: text, billGuid: actionGuid ?? guid, officialNumber: actionNumber ?? number),
-            yourVote: nil,
-            votedOn: nil,
-            voteTiming: nil,
+            yourVote: vote,
+            votedOn: votedOn,
+            voteTiming: timing,
             watched: false
         )
     }
@@ -159,16 +163,23 @@ final class RecentActionsRenderTests: XCTestCase {
     }
 
     /// VoiceOver reads the row as one element: the title, the docket line, what happened with its date, then the
-    /// reader's vote and Watching.
+    /// reader's vote with the day they voted, Watching, and how long before the roll call they voted (UX-41 concept 2).
     func testTheVoiceOverLabel() throws {
         let fixture = try RecentActionsStoreTests.decodedFixture()
         XCTAssertEqual(
             UpdatesBillRow(item: fixture[0], vote: .yea, isWatched: false, now: Self.november).accessibilityText,
-            "Rural Broadband Access Act. House bill 77. Passed. Passed the House, November 19. You voted Yea."
+            "Rural Broadband Access Act. House bill 77. Passed. Passed the House, November 19. You voted Yea on October 26. "
+                + "You voted 24 days before the House did."
         )
         XCTAssertEqual(
             UpdatesBillRow(item: fixture[0], vote: .yea, isWatched: true, now: Self.november).accessibilityText,
-            "Rural Broadband Access Act. House bill 77. Passed. Passed the House, November 19. You voted Yea. Watching."
+            "Rural Broadband Access Act. House bill 77. Passed. Passed the House, November 19. You voted Yea on October 26. "
+                + "Watching. You voted 24 days before the House did."
+        )
+        XCTAssertEqual(
+            UpdatesBillRow(item: fixture[0], vote: .yea, isVoteUnsaved: true, isWatched: true, now: Self.november).accessibilityText,
+            "Rural Broadband Access Act. House bill 77. Passed. Passed the House, November 19. You voted Yea. Watching.",
+            "a vote not saved yet shows alone"
         )
         XCTAssertEqual(
             UpdatesBillRow(item: fixture[1], vote: nil, isWatched: true, now: Self.november).accessibilityText,
@@ -176,7 +187,8 @@ final class RecentActionsRenderTests: XCTestCase {
         )
         XCTAssertEqual(
             UpdatesBillRow(item: fixture[2], vote: .abstain, isWatched: false, now: Self.november).accessibilityText,
-            "Ends a Federal Rule on Water Permits. House joint resolution 140. Vetoed. Vetoed by President, November 5. You abstained."
+            "Ends a Federal Rule on Water Permits. House joint resolution 140. Vetoed. Vetoed by President, November 5. You abstained "
+                + "on October 30."
         )
 
         let host = AccessibilityTreeText.Host(VStack { UpdatesBillRow(item: fixture[0], vote: .nay, isWatched: true, now: Self.november) })
@@ -195,7 +207,8 @@ final class RecentActionsRenderTests: XCTestCase {
         XCTAssertTrue(spoken.contains(Self.longText), spoken)
     }
 
-    /// The caption: the ballot stamp's words, "Watching", or both with a middle dot; nothing with neither.
+    /// The caption: the ballot stamp's words, "Watching", or both with a middle dot; nothing with neither. Without a
+    /// day of the vote it reads as #29 made it.
     func testTheCaption() {
         XCTAssertEqual(UpdatesBillRow.caption(vote: .yea, isWatched: false)?.printed, "You voted Yea")
         XCTAssertEqual(UpdatesBillRow.caption(vote: .nay, isWatched: false)?.printed, "You voted Nay")
@@ -204,6 +217,106 @@ final class RecentActionsRenderTests: XCTestCase {
         XCTAssertEqual(UpdatesBillRow.caption(vote: .yea, isWatched: true)?.printed, "You voted Yea · Watching")
         XCTAssertEqual(UpdatesBillRow.caption(vote: .yea, isWatched: true)?.spoken, "You voted Yea. Watching.")
         XCTAssertNil(UpdatesBillRow.caption(vote: nil, isWatched: false))
+    }
+
+    // MARK: - Closing the loop (UX-41 concept 2)
+
+    /// A row with a vote and the timing, with a vote and no timing, with a vote the server does not hold (no day, no
+    /// timing), with a vote not saved yet, and watched only, as they stack at the default size, in dark and at AX5. The
+    /// day and the timing are printed under the action in the caption's face; VoiceOver reads each row as one element,
+    /// the timing last.
+    func testTheVoteLoopRowsWithAndWithoutAVoteAndTiming() throws {
+        let timing = RecentAction.VoteTiming(chamber: "House", rollCallDate: "2026-11-19", daysBefore: 24)
+        let withTiming = row("t", vote: .yea, votedOn: "2026-10-26", timing: timing)
+        let oneDay = row(
+            "d", guid: "BILLS-119s88", number: "S. 88", type: "s", status: .failed, text: "Failed of passage in the Senate",
+            vote: .nay, votedOn: "2026-11-18", timing: .init(chamber: "Senate", rollCallDate: "2026-11-19", daysBefore: 1)
+        )
+        let noTiming = row("n", guid: "BILLS-119hjres140", number: "H.J.Res. 140", type: "hjres", vote: .abstain, votedOn: "2025-12-30")
+        let watchedOnly = row("w", guid: "BILLS-119s570", number: "S. 570", type: "s", status: .new)
+        let rows: [(RecentAction, VoteType?, Bool, Bool, String)] = [
+            (withTiming, .yea, false, true, "You voted Yea on October 26. Watching. You voted 24 days before the House did."),
+            (oneDay, .nay, false, false, "You voted Nay on November 18. You voted 1 day before the Senate did."),
+            (noTiming, .abstain, false, false, "You abstained on December 30, 2025."),
+            (withTiming, .nay, false, false, "Passed the House, November 19. You voted Nay."),
+            (withTiming, .yea, true, false, "Passed the House, November 19. You voted Yea."),
+            (watchedOnly, nil, false, true, "Passed the House, November 19. Watching.")
+        ]
+        for (item, vote, unsaved, watched, ending) in rows {
+            let view = UpdatesBillRow(item: item, vote: vote, isVoteUnsaved: unsaved, isWatched: watched, now: Self.november)
+            XCTAssertTrue(view.accessibilityText.hasSuffix(ending), "\(view.accessibilityText) ends: \(ending)")
+            let host = AccessibilityTreeText.Host(VStack { view })
+            let elements = host.elements()
+            host.close()
+            XCTAssertEqual(elements.count, 1, "one element: \(elements.map(\.label))")
+            XCTAssertEqual(elements.first?.label, view.accessibilityText)
+        }
+
+        for variant in Self.variants {
+            let view = VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(rows.enumerated()), id: \.offset) { _, entry in
+                    UpdatesBillRow(item: entry.0, vote: entry.1, isVoteUnsaved: entry.2, isWatched: entry.3, now: Self.november)
+                }
+            }
+            let image = try render(listPage(view), variant: variant)
+            attach(image, name: "recent-actions-vote-loop-\(variant.name)")
+            XCTAssertGreaterThan(image.height, 500, variant.name)
+        }
+
+        // The day and the timing add lines under the action: a row with both is taller than the same row without.
+        let width = 375 - 2 * UpdatesLayout.gutter
+        for size in [DynamicTypeSize.large, .accessibility5] {
+            let full = try height(of: UpdatesBillRow(item: withTiming, vote: .yea, now: Self.november), width: width, size: size)
+            let alone = try height(of: UpdatesBillRow(item: withTiming, vote: .nay, now: Self.november), width: width, size: size)
+            XCTAssertGreaterThan(full, alone, "the timing line at \(size)")
+        }
+    }
+
+    /// The same look for every vote and every outcome: the caption and the timing line are ink 2, so no pixel of a row
+    /// takes a vote colour, whether the reader voted Yea or Nay and whether the bill passed or failed.
+    func testTheVoteLoopLinesTakeNoVoteColour() throws {
+        let timing = RecentAction.VoteTiming(chamber: "House", rollCallDate: "2026-11-19", daysBefore: 24)
+        for variant in Self.variants {
+            let dark = variant.scheme == .dark
+            let voteColours = [BillboardPalette.voteYea, BillboardPalette.voteNay].map { $0.resolved(dark: dark) }
+            for vote in [VoteType.yea, .nay] {
+                for status in [BillStatus.updated, .new] {
+                    // No outcome stamp on the docket line, whose stamps carry their own colours.
+                    let item = row(status: status, text: "Failed of passage in the House", vote: vote, votedOn: "2026-10-26", timing: timing)
+                    let image = try render(listPage(UpdatesBillRow(item: item, vote: vote, isWatched: true, now: Self.november)), variant: variant)
+                    let closest = try closestDistance(in: image, to: voteColours.map { ($0.red, $0.green, $0.blue) })
+                    XCTAssertGreaterThan(closest, 0.12, "a vote colour in the \(vote) row (\(status), \(variant.name))")
+                }
+            }
+        }
+    }
+
+    /// Through the real Updates tab: the row prints the server's day and timing for the vote it holds, and leaves them
+    /// out once this device holds that vote unsaved (the write timed out), so the row says only "You voted Yea."
+    func testUpdatesLeavesTheDayAndTimingOutForAVoteNotSavedYet() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let size = CGSize(width: scene.screen.bounds.width, height: 1200)
+        let store = try await recentActions(.rows).store
+        let votes = FakeBillVotesService()
+        let (billsStore, voteStore, billsScope) = await makeCompanionStore(bills: [], groups: [], votes: votes)
+
+        // The tab's clock is the device's, so the day may carry its year: the checks leave it out.
+        let saved = AccessibilityTreeText.Host(updatesTab(store, bills: (billsStore, voteStore)), size: size, settle: 0.5, scene: scene)
+        let savedText = saved.text()
+        saved.close()
+        XCTAssertTrue(savedText.contains("You voted Yea on October 26"), savedText)
+        XCTAssertTrue(savedText.contains("Watching. You voted 24 days before the House did."), savedText)
+
+        votes.setFeedbackError = URLError(.timedOut)
+        await voteStore.setVote(billId: "BILLS-119hr77", vote: .yea)
+        XCTAssertEqual(voteStore.unsavedVote(for: "BILLS-119hr77"), .yea, "precondition: the same Yea, not saved yet")
+        let unsaved = AccessibilityTreeText.Host(updatesTab(store, bills: (billsStore, voteStore)), size: size, settle: 0.5, scene: scene)
+        let unsavedText = unsaved.text()
+        unsaved.close()
+        XCTAssertTrue(unsavedText.contains("You voted Yea. Watching."), unsavedText)
+        XCTAssertFalse(unsavedText.contains("October 26"), unsavedText)
+        XCTAssertFalse(unsavedText.contains("before the House did"), unsavedText)
+        await settleBillsCache(scope: billsScope)
     }
 
     /// Only the reader's own vote: no count, tally or percentage anywhere in a row (INT-11).
@@ -525,5 +638,37 @@ final class RecentActionsRenderTests: XCTestCase {
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+
+    /// The least distance (the largest channel difference, 0 to 1) between any pixel of `image` in sRGB and any of
+    /// `colours`.
+    private func closestDistance(in image: CGImage, to colours: [(Double, Double, Double)]) throws -> Double {
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let width = image.width
+        let height = image.height
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        let drawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(
+                data: buffer.baseAddress,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: width * 4,
+                space: space,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        XCTAssertTrue(drawn, "bitmap context")
+        var closest = 1.0
+        for index in stride(from: 0, to: bytes.count, by: 4) {
+            let pixel = (Double(bytes[index]) / 255, Double(bytes[index + 1]) / 255, Double(bytes[index + 2]) / 255)
+            for colour in colours {
+                let distance = max(abs(pixel.0 - colour.0), abs(pixel.1 - colour.1), abs(pixel.2 - colour.2))
+                closest = min(closest, distance)
+            }
+        }
+        return closest
     }
 }

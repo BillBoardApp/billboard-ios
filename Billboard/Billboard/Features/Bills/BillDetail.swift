@@ -1426,11 +1426,13 @@ private struct BillDetailContent: View {
                     doneButton
                 }
 
-                // The official roll calls: never sealed (INT-11 seals only other users' votes).
+                // The official roll calls: never sealed (INT-11 seals only other users' votes). The user's own vote,
+                // from this device's vote store by companion group, captions each chamber's list (UX-41 concept 2).
                 BillOfficialVotesSection(
                     bill: bill,
                     userStateCode: userStateCode,
-                    userDistrictValue: userDistrictValue
+                    userDistrictValue: userDistrictValue,
+                    yourVote: billGuid.flatMap { billsStore.heldVote(forBillGUID: $0) }
                 )
 
                 // Committees (summary + activities)
