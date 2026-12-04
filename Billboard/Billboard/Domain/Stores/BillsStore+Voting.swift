@@ -640,6 +640,24 @@ extension BillsStore {
         return nil
     }
 
+    /// Whether the vote `heldVote(forBillGUID:)` finds is one this device has not had confirmed: its write is still out,
+    /// or it is marked not saved yet (APPF-30 step 2), on any guid the bill's vote can sit on (every member of its
+    /// companion group, the group's vote target and counted row; else the bill's guid, its plain guid and its loaded
+    /// bills' guids). An Updates row then shows the vote without the day and the timing the server sent, which describe
+    /// the server's saved vote (UX-41 concept 2). False when this device holds no such vote.
+    func heldVoteIsUnsaved(forBillGUID guid: String) -> Bool {
+        guard let voteStore, let cleaned = Self.trimmedOrNil(guid) else { return false }
+        let guids: [String]
+        if let group = companionGroupIndex.group(forGUID: cleaned) {
+            let resolution = companionVote(for: group)
+            guids = group.memberGuids + [resolution.targetGuid] + [resolution.countedRow?.guid].compactMap { $0 }
+        } else {
+            let plain = CompanionGroupIndex.plainGuid(cleaned) ?? cleaned
+            guids = [cleaned, plain] + loadedBills(ofPlainGuid: plain).compactMap { Self.trimmedOrNil($0.guid) }
+        }
+        return guids.contains { voteStore.unsavedVote(for: $0) != nil } || voteStore.voteWriteOut(onAnyOf: guids) != nil
+    }
+
     nonisolated private static func voteType(for userVote: UserVote) -> VoteType {
         switch userVote {
         case .yea: return .yea

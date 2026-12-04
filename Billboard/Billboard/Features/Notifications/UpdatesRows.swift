@@ -42,14 +42,20 @@ struct UpdatesActionDate: Equatable {
 
 /// A Recent actions row (UX-35, spec 4.53): one bill the reader voted on or watches, as the server lists it. The
 /// docket line (the number, an older bill's Congress, the outcome or ended stamp, and the action's date at the
-/// trailing edge), the title (`name`, 2 lines), what happened (`body`, `ink2`, 3 lines) and the caption with the
-/// reader's vote and Watching (`caption`, `ink2`: no vote colour), over a hairline. No line limits at accessibility
-/// sizes. One VoiceOver element: "Rural Broadband Access Act. House bill 77. Passed. Passed the House, November 19. You
-/// voted Yea." It opens the bill with the vote panel (`NotificationsView`).
+/// trailing edge), the title (`name`, 2 lines), what happened (`body`, `ink2`, 3 lines), the caption with the
+/// reader's vote, the day they voted and Watching, and the line saying how long before the chamber's roll call they
+/// voted (UX-41 concept 2; both `caption`, `ink2`: no vote colour, the same for every vote and every outcome), over a
+/// hairline. No line limits at accessibility sizes. One VoiceOver element: "Rural Broadband Access Act. House bill 77.
+/// Passed. Passed the House, November 19. You voted Yea on October 26. You voted 24 days before the House did." It
+/// opens the bill with the vote panel (`NotificationsView`).
 struct UpdatesBillRow: View {
     let item: RecentAction
     /// The vote the row shows (`RecentActionsStore.shown`): this device's, else the server's.
     var vote: VoteType?
+    /// The vote the row shows is one this device holds unsaved: its write is still out, or it is marked not saved yet
+    /// (`BillsStore.heldVoteIsUnsaved(forBillGUID:)`). The row then leaves out the day and the timing, which describe
+    /// the server's saved vote.
+    var isVoteUnsaved = false
     /// Whether the row says Watching (`RecentActionsStore.shown`).
     var isWatched = false
     /// Decides the older-Congress tag, the ended stamp (REL-46) and whether the date needs its year. The past-Congress
@@ -68,13 +74,36 @@ struct UpdatesBillRow: View {
     }
 
     /// The caption: "You voted Yea", "You voted Nay" or "You abstained" (the ballot stamp's words), "Watching", or
-    /// "You voted Yea · Watching"; read "You voted Yea. Watching." Nil with neither.
-    static func caption(vote: VoteType?, isWatched: Bool) -> (printed: String, spoken: String)? {
-        var parts: [String] = []
-        if let vote { parts.append(VoteChoice(vote).confirmationMessage) }
-        if isWatched { parts.append(watchingWord) }
-        guard !parts.isEmpty else { return nil }
-        return (parts.joined(separator: " · "), SpokenSentences.join(parts))
+    /// "You voted Yea · Watching", read "You voted Yea. Watching."; with the day of the vote when the row may print it
+    /// (`voteDay`), "You voted Yea · Oct 3" or "You voted Yea · Oct 3 · Watching", read "You voted Yea on October 3.
+    /// Watching." (UX-41, approved 2026-11-23 and 2026-11-26). Nil with neither a vote nor a watch.
+    static func caption(
+        vote: VoteType?,
+        isWatched: Bool,
+        voteDay: VoteTimingFormatting.Line? = nil
+    ) -> (printed: String, spoken: String)? {
+        VoteTimingFormatting.caption(vote: vote, day: voteDay, isWatched: isWatched, watchingWord: watchingWord)
+            .map { (printed: $0.printed, spoken: $0.spoken) }
+    }
+
+    /// The row's vote is the server's `yourVote`, saved, so the day and the timing the server sent describe it
+    /// (`VoteTimingFormatting.describesServerVote`).
+    private var describesServerVote: Bool {
+        VoteTimingFormatting.describesServerVote(shown: vote, serverVote: item.yourVote, shownIsUnsaved: isVoteUnsaved)
+    }
+
+    /// The day the vote was last saved ("Oct 26"; the year when it is not this year in Eastern time), only for the
+    /// server's saved vote; nil otherwise or when the server sent no day.
+    var voteDay: VoteTimingFormatting.Line? {
+        guard describesServerVote else { return nil }
+        return VoteTimingFormatting.voteDay(item.votedOn, now: now)
+    }
+
+    /// "You voted 24 days before the House did.", only for the server's saved vote and when the server sent the timing;
+    /// nil otherwise.
+    var timingLine: String? {
+        guard describesServerVote, let timing = item.voteTiming else { return nil }
+        return VoteTimingFormatting.timingLine(chamber: timing.chamber, daysBefore: timing.daysBefore)
     }
 
     /// The docket line: the number, an older bill's Congress and only an outcome's stamp (Passed, Failed, Became law,
@@ -105,17 +134,19 @@ struct UpdatesBillRow: View {
     }
 
     private var caption: (printed: String, spoken: String)? {
-        Self.caption(vote: vote, isWatched: isWatched)
+        Self.caption(vote: vote, isWatched: isWatched, voteDay: voteDay)
     }
 
-    /// "Rural Broadband Access Act. House bill 77. Passed. Passed the House, November 19. You voted Yea."
+    /// "Rural Broadband Access Act. House bill 77. Passed. Passed the House, November 19. You voted Yea on October 26.
+    /// Watching. You voted 24 days before the House did."
     var accessibilityText: String {
         let action = actionText.spoken
         return SpokenSentences.join([
             item.title,
             docketLine.accessibilityText,
             date.map { "\(action), \($0.spoken)" } ?? action,
-            caption?.spoken
+            caption?.spoken,
+            timingLine
         ])
     }
 
@@ -135,6 +166,10 @@ struct UpdatesBillRow: View {
                 if let caption {
                     UpdatesRowCaption(text: caption.printed)
                         .padding(.top, 6)
+                }
+                if let timingLine {
+                    UpdatesRowCaption(text: timingLine)
+                        .padding(.top, 2)
                 }
             }
             .padding(.vertical, UpdatesLayout.rowVertical)
@@ -198,7 +233,8 @@ private struct UpdatesRowText: View {
     }
 }
 
-/// A row's caption, the reader's vote and Watching: `caption`, `ink2`, never a vote colour.
+/// A row's caption (the reader's vote, its day and Watching) and its timing line: `caption`, `ink2`, never a vote
+/// colour.
 private struct UpdatesRowCaption: View {
     let text: String
 
