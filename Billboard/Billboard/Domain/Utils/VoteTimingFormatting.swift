@@ -15,12 +15,14 @@ nonisolated enum VoteTimingFormatting {
         let spoken: String
     }
 
-    /// The separator between the caption's parts: "You voted Yea · Oct 3 · Watching".
-    static let separator = " · "
+    /// The separator between the caption's parts: "You voted Yea · Oct 3 · Watching". Its first space does not break,
+    /// so a wrapped caption never starts a line with the dot (as the tally line under How Congress voted).
+    static let separator = "\u{00A0}· "
 
     /// Whether a row may print the vote's day and timing: the vote it shows (`shown`) is the server's `yourVote`
-    /// (`serverVote`) and is not a vote this device holds unsaved (`shownIsUnsaved`: its write is still out, or it is
-    /// marked not saved yet). The day and the timing describe the server's saved vote and no other.
+    /// (`serverVote`) and is not a vote this device holds unsaved (`shownIsUnsaved`: its write is still out, it is
+    /// marked not saved yet, or it was saved after the list was read). The day and the timing describe the server's
+    /// saved vote, as the list read it, and no other.
     static func describesServerVote(shown: VoteType?, serverVote: VoteType?, shownIsUnsaved: Bool) -> Bool {
         guard let shown, let serverVote, !shownIsUnsaved else { return false }
         return shown == serverVote
@@ -37,11 +39,13 @@ nonisolated enum VoteTimingFormatting {
     }
 
     /// The reader's vote as the ballot stamp words it ("You voted Yea", "You voted Nay", "You abstained"), with its day
-    /// when known: "You voted Yea · Oct 3", read "You voted Yea on October 3".
+    /// when known: "You voted Yea · Oct 3", read "You voted Yea on October 3". The printed day's spaces do not break, so
+    /// "Oct 26" and "Dec 30, 2025" stay on one line at the largest sizes.
     static func votePhrase(_ vote: VoteType, day: Line?) -> Line {
         let words = VoteChoice(vote).confirmationMessage
         guard let day else { return Line(printed: words, spoken: words) }
-        return Line(printed: words + separator + day.printed, spoken: "\(words) on \(day.spoken)")
+        let printedDay = day.printed.replacingOccurrences(of: " ", with: "\u{00A0}")
+        return Line(printed: words + separator + printedDay, spoken: "\(words) on \(day.spoken)")
     }
 
     /// An Updates row's caption: the vote with its day (`votePhrase`), then `watchingWord` for a watched bill.

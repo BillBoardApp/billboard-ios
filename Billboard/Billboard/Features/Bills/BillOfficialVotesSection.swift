@@ -15,8 +15,9 @@ import SwiftUI
 ///
 /// When the user holds a vote on the bill, a caption above each chamber's member list says it: "Your vote on
 /// Billboard: Yea" (UX-41 concept 2, approved 2026-11-23). It is the user's own vote from this device's vote store
-/// (`yourVote`), never anything from the roll call, and a dotted rule sets it apart from the official list. The same
-/// look for every vote and every outcome: `caption` in ink 2, no vote colour, no symbol. Nothing without a vote.
+/// (`yourVote`), never anything from the roll call, in a band of its own between dotted rules, apart from the tally
+/// above and the official list below. The same look for every vote and every outcome: `caption` in ink 2, no vote
+/// colour, no symbol. Nothing without a vote.
 struct BillOfficialVotesSection: View {
     let bill: Bill
     let userStateCode: String
@@ -208,20 +209,22 @@ struct BillOfficialVotesSection: View {
 }
 
 /// The user's own Billboard vote above a chamber's member list (UX-41 concept 2): "Your vote on Billboard: Yea" in
-/// `caption`, ink 2, then a dotted rule that sets it apart from the official roll call under it. No vote colour and no
-/// symbol, so it looks the same whatever the vote and whatever Congress did. VoiceOver reads it as printed.
+/// `caption`, ink 2, in its own band between two dotted rules, which set it apart from the official roll call on both
+/// sides: the chamber's tally and result above, its member list below. No vote colour and no symbol, so it looks the
+/// same whatever the vote and whatever Congress did. VoiceOver reads it as printed.
 struct YourBillboardVoteCaption: View {
     let text: String
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            DottedRule()
             Text(text)
                 .textRole(.caption)
                 .foregroundStyle(BillboardColors.secondaryText)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.bottom, BillboardStyle.Space.s)
+                .padding(.vertical, BillboardStyle.Space.s)
             DottedRule()
         }
     }

@@ -52,9 +52,9 @@ struct UpdatesBillRow: View {
     let item: RecentAction
     /// The vote the row shows (`RecentActionsStore.shown`): this device's, else the server's.
     var vote: VoteType?
-    /// The vote the row shows is one this device holds unsaved: its write is still out, or it is marked not saved yet
-    /// (`BillsStore.heldVoteIsUnsaved(forBillGUID:)`). The row then leaves out the day and the timing, which describe
-    /// the server's saved vote.
+    /// The vote the row shows is not saved as far as the list knows: its write is still out, it is marked not saved
+    /// yet, or this device saved it after the list was read (`BillsStore.heldVoteIsUnsaved(forBillGUID:listLoadedAt:)`).
+    /// The row then leaves out the day and the timing, which describe the server's saved vote as the list read it.
     var isVoteUnsaved = false
     /// Whether the row says Watching (`RecentActionsStore.shown`).
     var isWatched = false

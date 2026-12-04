@@ -150,29 +150,115 @@ final class VoteTimingFormattingTests: XCTestCase {
         await settleBillsCache(scope: pairScope)
     }
 
+    /// A vote whose write is still out is unsaved too, before the server answers (`BillVoteStore.voteWriteOut`): while
+    /// it is out it is not yet marked not saved, so the write is the only reason. Found on the member it went to and on
+    /// the other member of its companion pair; saved once the server stores it.
+    func testAVoteWhoseWriteIsStillOutIsUnsaved() async throws {
+        let house = "BILLS-119hr900"
+        let senate = "BILLS-119s456"
+        let group = BillCompanionGroup(primaryGuid: house, memberGuids: [house, senate], relationship: "identical")
+        let votes = FakeBillVotesService()
+        let gate = Gate()
+        votes.holdSetFeedback = gate
+        let started = expectation(description: "the write started")
+        votes.onSetFeedback = { _ in started.fulfill() }
+        let (store, voteStore, scope) = await makeCompanionStore(
+            bills: [companionTestBill(house), companionTestBill(senate, status: .passed)],
+            groups: [group],
+            votes: votes
+        )
+
+        let write = Task { await voteStore.setVote(billId: house, vote: .yea) }
+        await fulfillment(of: [started], timeout: 5)
+        XCTAssertNotNil(voteStore.voteWriteOut(onAnyOf: [house]), "precondition: the write is out")
+        XCTAssertNil(voteStore.unsavedVote(for: house), "precondition: not marked not saved while it is out")
+        XCTAssertEqual(store.heldVote(forBillGUID: senate), .yea, "precondition: the pair's vote")
+        XCTAssertTrue(store.heldVoteIsUnsaved(forBillGUID: house), "the member it went to")
+        XCTAssertTrue(store.heldVoteIsUnsaved(forBillGUID: senate), "the pair's other member")
+
+        gate.open()
+        _ = await write.value
+        XCTAssertNil(voteStore.voteWriteOut(onAnyOf: [house]))
+        XCTAssertFalse(store.heldVoteIsUnsaved(forBillGUID: house), "the server stored it")
+        XCTAssertFalse(store.heldVoteIsUnsaved(forBillGUID: senate))
+        await settleBillsCache(scope: scope)
+    }
+
+    /// A vote this device saved after the list was read is unsaved for that list (`listLoadedAt`): the server now holds
+    /// a later day for it and may send no timing, so the list's day and timing no longer describe it, even when it is the
+    /// list's vote again (changed and changed back). A vote saved before the list was read is the list's. The two
+    /// times are compared; no days are counted.
+    func testAVoteSavedAfterTheListWasReadIsUnsavedForThatList() async throws {
+        let votes = FakeBillVotesService()
+        let (billsStore, voteStore, scope) = await makeCompanionStore(bills: [], groups: [], votes: votes)
+        let listRead = Date().addingTimeInterval(-1)
+        await voteStore.setVote(billId: "BILLS-119hr77", vote: .nay)
+        await voteStore.setVote(billId: "BILLS-119hr77", vote: .yea)
+        XCTAssertNil(voteStore.unsavedVote(for: "BILLS-119hr77"), "precondition: the server stored both")
+        XCTAssertNil(voteStore.voteWriteOut(onAnyOf: ["BILLS-119hr77"]), "precondition: no write out")
+        XCTAssertFalse(billsStore.heldVoteIsUnsaved(forBillGUID: "BILLS-119hr77"), "saved, with no list to compare")
+        XCTAssertTrue(billsStore.heldVoteIsUnsaved(forBillGUID: "BILLS-119hr77", listLoadedAt: listRead), "saved after the list")
+        XCTAssertTrue(billsStore.heldVoteIsUnsaved(forBillGUID: "BILLS-119hr77ih", listLoadedAt: listRead), "a text-version guid")
+        let listReadAgain = Date().addingTimeInterval(1)
+        XCTAssertFalse(billsStore.heldVoteIsUnsaved(forBillGUID: "BILLS-119hr77", listLoadedAt: listReadAgain), "saved before the list")
+        XCTAssertFalse(billsStore.heldVoteIsUnsaved(forBillGUID: "BILLS-119hr88", listLoadedAt: listRead), "no vote on another bill")
+        await settleBillsCache(scope: scope)
+
+        // A companion pair: the vote went to the House member; the row shows the Senate member.
+        let house = "BILLS-119hr900"
+        let senate = "BILLS-119s456"
+        let group = BillCompanionGroup(primaryGuid: house, memberGuids: [house, senate], relationship: "identical")
+        let (pairStore, pairVoteStore, pairScope) = await makeCompanionStore(
+            bills: [companionTestBill(house), companionTestBill(senate, status: .passed)],
+            groups: [group],
+            votes: FakeBillVotesService()
+        )
+        let pairListRead = Date().addingTimeInterval(-1)
+        await pairVoteStore.setVote(billId: house, vote: .nay)
+        XCTAssertTrue(pairStore.heldVoteIsUnsaved(forBillGUID: senate, listLoadedAt: pairListRead), "found by companion group")
+        XCTAssertTrue(pairStore.heldVoteIsUnsaved(forBillGUID: house, listLoadedAt: pairListRead))
+        XCTAssertFalse(pairStore.heldVoteIsUnsaved(forBillGUID: senate, listLoadedAt: Date().addingTimeInterval(1)))
+        await settleBillsCache(scope: pairScope)
+    }
+
     // MARK: - The caption and the spoken forms
 
     /// The approved captions, and how VoiceOver reads each: the vote with its day, Abstain in the ballot stamp's
     /// words, Watching after the day (approved 2026-11-26), and the forms without a day as Updates printed them before.
-    func testTheCaptionsAndTheirSpokenForms() {
+    func testTheCaptionsAndTheirSpokenForms() throws {
         let day = VoteTimingFormatting.Line(printed: "Oct 3", spoken: "October 3")
         func caption(_ vote: VoteType?, _ day: VoteTimingFormatting.Line?, watched: Bool = false) -> VoteTimingFormatting.Line? {
             VoteTimingFormatting.caption(vote: vote, day: day, isWatched: watched, watchingWord: UpdatesBillRow.watchingWord)
         }
-        XCTAssertEqual(caption(.yea, day), .init(printed: "You voted Yea · Oct 3", spoken: "You voted Yea on October 3."))
-        XCTAssertEqual(caption(.nay, day), .init(printed: "You voted Nay · Oct 3", spoken: "You voted Nay on October 3."))
-        XCTAssertEqual(caption(.abstain, day), .init(printed: "You abstained · Oct 3", spoken: "You abstained on October 3."))
+        XCTAssertEqual(caption(.yea, day), .init(printed: "You voted Yea\u{00A0}· Oct\u{00A0}3", spoken: "You voted Yea on October 3."))
+        XCTAssertEqual(caption(.nay, day), .init(printed: "You voted Nay\u{00A0}· Oct\u{00A0}3", spoken: "You voted Nay on October 3."))
+        XCTAssertEqual(caption(.abstain, day), .init(printed: "You abstained\u{00A0}· Oct\u{00A0}3", spoken: "You abstained on October 3."))
         XCTAssertEqual(
             caption(.yea, day, watched: true),
-            .init(printed: "You voted Yea · Oct 3 · Watching", spoken: "You voted Yea on October 3. Watching.")
+            .init(printed: "You voted Yea\u{00A0}· Oct\u{00A0}3\u{00A0}· Watching", spoken: "You voted Yea on October 3. Watching.")
         )
         XCTAssertEqual(caption(.yea, nil), .init(printed: "You voted Yea", spoken: "You voted Yea."))
-        XCTAssertEqual(caption(.yea, nil, watched: true), .init(printed: "You voted Yea · Watching", spoken: "You voted Yea. Watching."))
+        XCTAssertEqual(
+            caption(.yea, nil, watched: true),
+            .init(printed: "You voted Yea\u{00A0}· Watching", spoken: "You voted Yea. Watching.")
+        )
         XCTAssertEqual(caption(nil, day, watched: true), .init(printed: "Watching", spoken: "Watching."), "a day without a vote prints nothing")
         XCTAssertNil(caption(nil, nil))
 
-        XCTAssertEqual(UpdatesBillRow.caption(vote: .yea, isWatched: true, voteDay: day)?.printed, "You voted Yea · Oct 3 · Watching")
-        XCTAssertEqual(UpdatesBillRow.caption(vote: .yea, isWatched: true)?.printed, "You voted Yea · Watching", "as #29 made it")
+        XCTAssertEqual(
+            UpdatesBillRow.caption(vote: .yea, isWatched: true, voteDay: day)?.printed,
+            "You voted Yea\u{00A0}· Oct\u{00A0}3\u{00A0}· Watching"
+        )
+        XCTAssertEqual(UpdatesBillRow.caption(vote: .yea, isWatched: true)?.printed, "You voted Yea\u{00A0}· Watching", "#29's words")
+
+        // The printed day and the dot before each part keep their spaces from breaking, so a wrapped caption keeps
+        // "Oct 26" and "Dec 30, 2025" whole and never starts a line with the dot; VoiceOver reads plain words.
+        let year = VoteTimingFormatting.Line(printed: "Dec 30, 2025", spoken: "December 30, 2025")
+        let printed = try XCTUnwrap(caption(.abstain, year, watched: true))
+        XCTAssertEqual(printed.printed, "You abstained\u{00A0}· Dec\u{00A0}30,\u{00A0}2025\u{00A0}· Watching")
+        XCTAssertEqual(printed.printed.replacingOccurrences(of: "\u{00A0}", with: " "), "You abstained · Dec 30, 2025 · Watching")
+        XCTAssertEqual(printed.spoken, "You abstained on December 30, 2025. Watching.")
+        XCTAssertFalse(printed.spoken.contains("\u{00A0}"), printed.spoken)
     }
 
     /// The row's VoiceOver label ends with the approved reading: "You voted Yea on October 3. You voted 24 days before
@@ -225,14 +311,20 @@ final class VoteTimingFormattingTests: XCTestCase {
     }
 
     /// The year turns at Eastern midnight, not UTC's or the device's: at 11:59 PM Eastern on December 31 (already
-    /// January 1 in UTC) a December 31 vote is this year's; from midnight Eastern it prints its year.
-    func testTheYearTurnsAtEasternMidnight() {
+    /// January 1 in UTC) a December 31 vote is this year's; from midnight Eastern it prints its year. The same with the
+    /// device in Tokyo (already 2027 at 11:59 PM Eastern) and in Honolulu (still 2026 at midnight Eastern).
+    func testTheYearTurnsAtEasternMidnight() throws {
+        let original = NSTimeZone.default
+        defer { NSTimeZone.default = original }
         let lastMinute = Self.date("2027-01-01T04:59:00Z")
         let midnight = Self.date("2027-01-01T05:00:00Z")
-        XCTAssertEqual(VoteTimingFormatting.voteDay("2026-12-31", now: lastMinute, locale: us)?.printed, "Dec 31")
-        XCTAssertEqual(VoteTimingFormatting.voteDay("2026-12-31", now: midnight, locale: us)?.printed, "Dec 31, 2026")
-        XCTAssertEqual(VoteTimingFormatting.voteDay("2027-01-01", now: lastMinute, locale: us)?.printed, "Jan 1, 2027")
-        XCTAssertEqual(VoteTimingFormatting.voteDay("2027-01-01", now: midnight, locale: us)?.printed, "Jan 1")
+        for zone in ["America/New_York", "Asia/Tokyo", "Pacific/Honolulu"] {
+            NSTimeZone.default = try XCTUnwrap(TimeZone(identifier: zone))
+            XCTAssertEqual(VoteTimingFormatting.voteDay("2026-12-31", now: lastMinute, locale: us)?.printed, "Dec 31", zone)
+            XCTAssertEqual(VoteTimingFormatting.voteDay("2026-12-31", now: midnight, locale: us)?.printed, "Dec 31, 2026", zone)
+            XCTAssertEqual(VoteTimingFormatting.voteDay("2027-01-01", now: lastMinute, locale: us)?.printed, "Jan 1, 2027", zone)
+            XCTAssertEqual(VoteTimingFormatting.voteDay("2027-01-01", now: midnight, locale: us)?.printed, "Jan 1", zone)
+        }
     }
 
     /// The printed day is the server's calendar day as it is: no device time zone moves it, at either side of Eastern
