@@ -31,8 +31,8 @@ struct BillOfficialVotesSection: View {
 
     static let title = "How Congress voted"
 
-    /// "Your vote on Billboard: Yea", "…: Nay" or "…: Abstain" (UX-41 concept 2, approved 2026-11-23); nil without a
-    /// vote.
+    /// "Your vote on Billboard: Yea" or "…: Nay" (UX-41 concept 2, approved 2026-11-23), or "…: Abstain" (approved
+    /// 2026-12-04); nil without a vote.
     static func yourVoteCaption(_ vote: VoteType?) -> String? {
         vote.map { "Your vote on Billboard: \(VoteChoice($0).title)" }
     }
