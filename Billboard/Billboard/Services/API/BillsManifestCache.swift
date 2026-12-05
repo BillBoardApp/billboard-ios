@@ -29,6 +29,20 @@ import os
 /// full load after the update (`BillsStore.loadFullManifestOnceForVetoedFlagIfNeeded`) is one. The launch
 /// notes first whether an earlier copy was there (`holdsEarlierCache`), so a fresh install never makes it.
 ///
+/// The same bump is APPF-33's. The REL-56 backfill dated the bills it added by congress.gov's update time, often
+/// before a copy's window, so a full copy made before its clean-up misses the bills the clean-up added, and no
+/// windowed fetch brings them; that clean-up ran on 2026-11-23, when REL-56 closed. The bill facts
+/// (`BillsManifestItem.Facts`, server PR S1) are the same: rows get them from S1's rows-only replay, and a full copy
+/// made before it keeps the rows outside the window without them, since a windowed fetch brings only the rows inside
+/// it and Search and topic pages trust a full copy. The first App Store build that reads `data.v6` therefore ships
+/// only after S1's replay has finished and its canary was checked. Every 1.2 device then drops its copy and makes one
+/// full fetch, which brings every bill with its facts (from the snapshot, which always carries them; the windowed
+/// fetches that keep the copy current ask for them with `facts=1`, since the server adds them only to a request that
+/// asks, and ask inline for at most 8 weeks: `BillsService.ManifestWindow`), and the copy keeps them. Bump again (v7,
+/// with the v6 keys in the legacy lists, and decide whether `BillsStore.vetoedFlagFullLoadKeyBase` moves too) if a
+/// build reading v6 reaches the App Store before the replay. A copy written without the facts still decodes, with
+/// none; TestFlight devices that already hold a v6 full copy keep it so until a full fetch replaces it.
+///
 /// Writes are serialized (`writeLock`) and the coverage is only reported for the file it was
 /// recorded with, so the coverage and the file always match.
 ///
@@ -117,6 +131,28 @@ nonisolated struct BillsManifestCache: Sendable {
             UserDefaults.standard.removeObject(forKey: coverageKey)
         }
         return nil
+    }
+
+    /// `items` with each item that has no bill facts given the facts the copy holds for its guid; items with
+    /// facts, and items the copy has none for, are unchanged, and without a readable copy `items` is returned
+    /// as it is.
+    ///
+    /// For the answer to a request that did not ask for the facts (`BillsService.FetchedManifest.carriesFacts`:
+    /// the whole manifest inline). Its rows have none because none were asked for, so they must not wipe the
+    /// copy's when they are stored. The facts may then be older than the row until an answer with the facts
+    /// replaces them. An answer with the facts replaces a row's facts as one set, none included.
+    func keepingCachedFacts(in items: [BillsManifestItem]) -> [BillsManifestItem] {
+        guard let cached = self.items() else { return items }
+        var factsByGuid: [String: BillsManifestItem.Facts] = [:]
+        for item in cached where item.facts != .empty && factsByGuid[item.guid] == nil {
+            factsByGuid[item.guid] = item.facts
+        }
+        guard !factsByGuid.isEmpty else { return items }
+        return items.map { item in
+            guard item.facts.canonical == .empty,
+                  let facts = factsByGuid[item.guid.trimmingCharacters(in: .whitespacesAndNewlines)] else { return item }
+            return item.replacingFacts(facts)
+        }
     }
 
     /// True when the copy was written at most `maxAge` seconds ago.
@@ -342,7 +378,7 @@ nonisolated struct BillsManifestCache: Sendable {
 
     /// One item per guid: duplicates are merged, preferring the newer (then the more complete) item. The
     /// preferred item's life areas are kept as they are, an empty list included (UX-29), so an older
-    /// duplicate cannot bring back a life area the server removed.
+    /// duplicate cannot bring back a life area the server removed; so are its bill facts (`Facts`).
     static func deduplicatedItems(_ items: [BillsManifestItem]) -> [BillsManifestItem] {
         var byGuid: [String: BillsManifestItem] = [:]
         var order: [String] = []
@@ -385,6 +421,9 @@ nonisolated struct BillsManifestCache: Sendable {
             billStatus: preferred.billStatus ?? fallback.billStatus,
             // The veto flag of the item whose status is used (UX-51).
             vetoed: preferred.billStatus != nil || fallback.billStatus == nil ? preferred.vetoed : fallback.vetoed,
+            // The preferred item's facts as one set, none included, like its life areas: an older copy must not bring
+            // back a fact the server dropped (a resolution no longer tagged ceremonial).
+            facts: preferred.facts,
             civicProfile: preferred.civicProfile ?? fallback.civicProfile
         )
     }
@@ -411,6 +450,7 @@ nonisolated struct BillsManifestCache: Sendable {
             + item.cosponsors.count
             + (item.billStatus == nil ? 0 : 1)
             + (item.vetoed == true ? 1 : 0)
+            + item.facts.presentCount
             + (item.civicProfile == nil ? 0 : 1)
     }
 
@@ -432,6 +472,7 @@ nonisolated struct BillsManifestCache: Sendable {
             title: item.title.trimmingCharacters(in: .whitespacesAndNewlines),
             billStatus: trimmedOrNil(item.billStatus),
             vetoed: item.vetoed,
+            facts: item.facts.canonical,
             civicProfile: item.civicProfile
         )
     }

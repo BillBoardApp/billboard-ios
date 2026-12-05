@@ -26,7 +26,93 @@ nonisolated struct BillsManifestItem: Codable, Hashable, Sendable {
     /// True when the bill's veto stands (project decision 2026-11-19); nil otherwise. The server sends it
     /// only as true, beside an unchanged `billStatus`.
     let vetoed: Bool?
+    /// What the row says of the bill beyond its status (UX-29, UX-38): nothing reads it yet. Every field is optional,
+    /// so a manifest from a server before them, or a copy cached before them, decodes with none (`Facts.empty`).
+    let facts: Facts
     let civicProfile: [String: Double]?
+
+    /// The bill facts the server adds to each manifest row (server PR S1), as it sends them: the ceremonial flag only
+    /// as true, the days as YYYY-MM-DD. They come from one processed bill, so the cache and the store keep or replace
+    /// them as one set. They are read and written as fields of the item, not as an object of their own.
+    nonisolated struct Facts: Hashable, Sendable {
+        /// True for a ceremonial resolution (one that designates a day or week, or recognizes, honors or
+        /// congratulates someone); nil otherwise.
+        let isCommemorative: Bool?
+        /// The day the bill was introduced.
+        let introducedDate: String?
+        /// The day the House passed it (action code 8000), whatever its status says now.
+        let passedHouseOn: String?
+        /// The day the Senate passed it (action code 17000), whatever its status says now.
+        let passedSenateOn: String?
+        /// Congress's latest action on it.
+        let latestAction: LatestAction?
+
+        nonisolated struct LatestAction: Codable, Hashable, Sendable {
+            let actionDate: String
+            /// Congress.gov's text; nil when the action has none.
+            let text: String?
+
+            nonisolated init(actionDate: String, text: String? = nil) {
+                self.actionDate = actionDate
+                self.text = text
+            }
+
+            /// A text that is not a string reads as none.
+            init(from decoder: Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                actionDate = try container.decode(String.self, forKey: .actionDate)
+                text = (try? container.decodeIfPresent(String.self, forKey: .text)) ?? nil
+            }
+        }
+
+        /// No facts: a row from a server before S1, or a copy cached before it. Not `none`, which would read as
+        /// `Optional.none` wherever a `Facts?` is compared.
+        static let empty = Facts()
+
+        nonisolated init(
+            isCommemorative: Bool? = nil,
+            introducedDate: String? = nil,
+            passedHouseOn: String? = nil,
+            passedSenateOn: String? = nil,
+            latestAction: LatestAction? = nil
+        ) {
+            self.isCommemorative = isCommemorative
+            self.introducedDate = introducedDate
+            self.passedHouseOn = passedHouseOn
+            self.passedSenateOn = passedSenateOn
+            self.latestAction = latestAction
+        }
+
+        /// The facts with their strings trimmed: an empty one, a latest action without a day and a flag that is not
+        /// true read as none.
+        var canonical: Facts {
+            let action = latestAction.flatMap { action -> LatestAction? in
+                guard let day = Self.trimmedOrNil(action.actionDate) else { return nil }
+                return LatestAction(actionDate: day, text: Self.trimmedOrNil(action.text))
+            }
+            return Facts(
+                isCommemorative: isCommemorative == true ? true : nil,
+                introducedDate: Self.trimmedOrNil(introducedDate),
+                passedHouseOn: Self.trimmedOrNil(passedHouseOn),
+                passedSenateOn: Self.trimmedOrNil(passedSenateOn),
+                latestAction: action
+            )
+        }
+
+        /// How many facts are present, for the cache's choice between two copies of one date.
+        var presentCount: Int {
+            (isCommemorative == true ? 1 : 0)
+                + (introducedDate == nil ? 0 : 1)
+                + (passedHouseOn == nil ? 0 : 1)
+                + (passedSenateOn == nil ? 0 : 1)
+                + (latestAction == nil ? 0 : 1)
+        }
+
+        private static func trimmedOrNil(_ value: String?) -> String? {
+            guard let cleaned = value?.trimmingCharacters(in: .whitespacesAndNewlines), !cleaned.isEmpty else { return nil }
+            return cleaned
+        }
+    }
 
     nonisolated init(
         guid: String,
@@ -45,6 +131,7 @@ nonisolated struct BillsManifestItem: Codable, Hashable, Sendable {
         title: String,
         billStatus: String? = nil,
         vetoed: Bool? = nil,
+        facts: Facts = .empty,
         civicProfile: [String: Double]? = nil
     ) {
         self.guid = guid
@@ -63,7 +150,32 @@ nonisolated struct BillsManifestItem: Codable, Hashable, Sendable {
         self.title = title
         self.billStatus = billStatus
         self.vetoed = vetoed
+        self.facts = facts
         self.civicProfile = civicProfile
+    }
+
+    /// This item with `facts` in place of its own.
+    func replacingFacts(_ facts: Facts) -> BillsManifestItem {
+        BillsManifestItem(
+            guid: guid,
+            congress: congress,
+            billType: billType,
+            billID: billID,
+            updatedAt: updatedAt,
+            subCategories: subCategories,
+            lifeAreas: lifeAreas,
+            sponsors: sponsors,
+            cosponsors: cosponsors,
+            isPriority: isPriority,
+            priorityRank: priorityRank,
+            priorityReason: priorityReason,
+            priorityExpiresAt: priorityExpiresAt,
+            title: title,
+            billStatus: billStatus,
+            vetoed: vetoed,
+            facts: facts,
+            civicProfile: civicProfile
+        )
     }
 
     init(from decoder: Decoder) throws {
@@ -100,6 +212,17 @@ nonisolated struct BillsManifestItem: Codable, Hashable, Sendable {
         // A display-only flag never fails the whole manifest: a value that is not a boolean reads as absent,
         // and so does false (the server sends only true).
         vetoed = (try? container.decodeIfPresent(Bool.self, forKey: .vetoed)) == true ? true : nil
+        // The facts are display-only too: in a cached copy, a value of the wrong type reads as absent, so it never fails
+        // the copy. A network or snapshot manifest is decoded
+        // through `UserAPIContractsV1.BillsManifest`, whose synthesized decoding fails on one; there
+        // `BillsService.decodeManifest` drops the malformed facts and decodes again.
+        facts = Facts(
+            isCommemorative: (try? container.decodeIfPresent(Bool.self, forKey: .isCommemorative)) == true ? true : nil,
+            introducedDate: (try? container.decodeIfPresent(String.self, forKey: .introducedDate)) ?? nil,
+            passedHouseOn: (try? container.decodeIfPresent(String.self, forKey: .passedHouseOn)) ?? nil,
+            passedSenateOn: (try? container.decodeIfPresent(String.self, forKey: .passedSenateOn)) ?? nil,
+            latestAction: (try? container.decodeIfPresent(Facts.LatestAction.self, forKey: .latestAction)) ?? nil
+        )
         civicProfile = try container.decodeIfPresent([String: Double].self, forKey: .civicProfile)
     }
 
@@ -121,6 +244,11 @@ nonisolated struct BillsManifestItem: Codable, Hashable, Sendable {
         try container.encode(title, forKey: .title)
         try container.encodeIfPresent(billStatus, forKey: .billStatus)
         try container.encodeIfPresent(vetoed, forKey: .vetoed)
+        try container.encodeIfPresent(facts.isCommemorative, forKey: .isCommemorative)
+        try container.encodeIfPresent(facts.introducedDate, forKey: .introducedDate)
+        try container.encodeIfPresent(facts.passedHouseOn, forKey: .passedHouseOn)
+        try container.encodeIfPresent(facts.passedSenateOn, forKey: .passedSenateOn)
+        try container.encodeIfPresent(facts.latestAction, forKey: .latestAction)
         try container.encodeIfPresent(civicProfile, forKey: .civicProfile)
     }
 
@@ -141,6 +269,11 @@ nonisolated struct BillsManifestItem: Codable, Hashable, Sendable {
         case title
         case billStatus
         case vetoed
+        case isCommemorative
+        case introducedDate
+        case passedHouseOn
+        case passedSenateOn
+        case latestAction
         case civicProfile
     }
 
@@ -165,6 +298,11 @@ nonisolated struct BillsManifestItem: Codable, Hashable, Sendable {
         case title
         case billStatus
         case vetoed
+        case isCommemorative
+        case introducedDate
+        case passedHouseOn
+        case passedSenateOn
+        case latestAction
         case civicProfile
     }
 }
@@ -188,6 +326,13 @@ nonisolated extension BillsManifestItem {
             title: dto.title ?? "",
             billStatus: dto.billStatus,
             vetoed: dto.vetoed == true ? true : nil,
+            facts: Facts(
+                isCommemorative: dto.isCommemorative == true ? true : nil,
+                introducedDate: dto.introducedDate,
+                passedHouseOn: dto.passedHouseOn,
+                passedSenateOn: dto.passedSenateOn,
+                latestAction: dto.latestAction.map { Facts.LatestAction(actionDate: $0.actionDate, text: $0.text) }
+            ),
             civicProfile: dto.civicProfile
         )
     }

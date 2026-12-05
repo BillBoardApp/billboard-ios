@@ -114,4 +114,78 @@ final class DebouncedRecalculatorTests: XCTestCase {
         try? await Task.sleep(nanoseconds: 300_000_000)
         XCTAssertEqual(recorder.applied, [])
     }
+
+    // MARK: - runNow
+
+    func testRunNowAppliesBeforeItReturnsAndSupersedesAPendingRequest() async {
+        let recalculator = DebouncedRecalculator(debounceNanoseconds: 50_000_000, priority: .userInitiated)
+        let recorder = Recorder()
+
+        recalculator.schedule(snapshot: { 1 }, compute: { $0 }, apply: { recorder.applied.append($0) })
+        await recalculator.runNow(snapshot: { 2 }, compute: { $0 }, apply: { recorder.applied.append($0) })
+
+        XCTAssertEqual(recorder.applied, [2])
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(recorder.applied, [2], "the superseded request never lands")
+    }
+
+    func testARequestMadeWhileRunNowComputesLandsAfterIt() async {
+        let recalculator = DebouncedRecalculator(debounceNanoseconds: 300_000_000, priority: .userInitiated)
+        let recorder = Recorder()
+        let newestApplied = expectation(description: "newest applied")
+
+        await recalculator.runNow(
+            snapshot: {
+                // An input changed after the snapshot was read: a newer request.
+                recalculator.schedule(
+                    snapshot: { 2 },
+                    compute: { $0 },
+                    apply: { output in
+                        recorder.applied.append(output)
+                        newestApplied.fulfill()
+                    }
+                )
+                return 1
+            },
+            compute: { $0 },
+            apply: { recorder.applied.append($0) }
+        )
+
+        XCTAssertEqual(recorder.applied, [1], "applied before it returns")
+        await fulfillment(of: [newestApplied], timeout: 30)
+        XCTAssertEqual(recorder.applied, [1, 2])
+    }
+
+    func testRunNowIsDroppedWhenANewerResultLandedFirst() async {
+        let recalculator = DebouncedRecalculator(priority: .userInitiated)
+        let recorder = Recorder()
+        let release = DispatchSemaphore(value: 0)
+        let newestApplied = expectation(description: "newest applied")
+
+        let running = Task {
+            await recalculator.runNow(
+                snapshot: {
+                    recalculator.schedule(
+                        snapshot: { 2 },
+                        compute: { $0 },
+                        apply: { output in
+                            recorder.applied.append(output)
+                            newestApplied.fulfill()
+                        }
+                    )
+                    return 1
+                },
+                compute: { input in
+                    release.wait()
+                    return input
+                },
+                apply: { recorder.applied.append($0) }
+            )
+        }
+
+        await fulfillment(of: [newestApplied], timeout: 30)
+        release.signal()
+        await running.value
+        XCTAssertEqual(recorder.applied, [2], "an older result never replaces a newer one")
+    }
 }
