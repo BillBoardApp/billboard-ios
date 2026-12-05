@@ -124,6 +124,8 @@ final class FinalizedStatusTests: XCTestCase {
             RecentActionsStoreTests.row("r2", guid: "BILLS-119hr2", number: "H.R. 2", status: .passed),
             RecentActionsStoreTests.row("r3", guid: "BILLS-119hr3", number: "H.R. 3", status: .new, actionText: "Referred to committee")
         ]
+        // An account whose seen rows were saved before, so this list is not its first (UX-35).
+        RecentActionsStoreTests.saveSeenRows([], scope: suite, defaults: defaults)
         let store = RecentActionsStore(scope: suite, defaults: defaults, service: FakeRecentActionsService(rows: rows))
         await store.refresh()
         XCTAssertEqual(store.unseenRowCount, 3)
