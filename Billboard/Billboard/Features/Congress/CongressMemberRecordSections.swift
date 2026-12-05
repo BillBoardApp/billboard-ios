@@ -400,7 +400,7 @@ enum CongressMemberRecordCopy {
     /// voted Nay." An older bill's number names its Congress ("House bill 1285, 119th Congress, ..."); without a title,
     /// "House bill 900. Not voting."
     static func spokenVoteRow(number: String, congressTag: String?, title: String?, position: String, yourVote: VoteType?) -> String {
-        let spokenNumber = SpokenForm.billNumber(number, congressTag: congressTag)
+        let spokenNumber = SpokenForm.withCongress(SpokenForm.billNumber(number), congressTag: congressTag)
         let head = title.map { "\(spokenNumber), \($0)" } ?? spokenNumber
         var sentences = [head, spokenPosition(position)]
         if let yourVote { sentences.append(Self.yourVote(yourVote)) }
