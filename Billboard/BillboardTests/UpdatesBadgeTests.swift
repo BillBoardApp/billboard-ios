@@ -4,16 +4,18 @@ import XCTest
 @testable import Billboard
 
 /// The Updates badge (UX-35, approved 2026-11-23): Recent actions' rows not seen since Updates was last opened and not
-/// cleared, plus 1 for an unread Weekly Brief from Sunday 10:00 to Monday 23:59 New York time, and nothing else. A bill
-/// push that reaches the running app reads Recent actions again, once for a burst, never dropping a push that comes
-/// after a read started, keeping Updates' 2-minute rule, and never for an account that has signed out.
+/// cleared, plus 1 for an unread Weekly Brief from Sunday 10:00 to Monday 23:59 New York time, and nothing else. With
+/// no seen rows saved for the account, the first list that loads counts as seen (decided by the maintainers
+/// 2026-12-04). A bill push that reaches the running app reads Recent actions again, once for a burst, never dropping a
+/// push that comes after a read started, keeping Updates' 2-minute rule, and never for an account that has signed out.
 @MainActor
 final class UpdatesBadgeTests: XCTestCase {
     // MARK: - What the badge counts
 
     func testOnlyRowsNotSeenAndNotClearedCount() async throws {
         let rows = try RecentActionsStoreTests.decodedFixture()
-        let harness = try makeStore(rows: rows)
+        // An account whose seen rows were saved before, so this list is not its first.
+        let harness = try makeStore(rows: rows, seenRows: [])
         let store = harness.store
         await store.refresh()
         XCTAssertEqual(updatesBadge(store), 3, "every row is new")
@@ -91,7 +93,7 @@ final class UpdatesBadgeTests: XCTestCase {
     func testOpeningUpdatesZeroesTheRowPart() throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let rows = try RecentActionsStoreTests.decodedFixture()
-        let store = try makeStore(rows: rows).store
+        let store = try makeStore(rows: rows, seenRows: []).store
         let loaded = expectation(description: "the launch read")
         Task {
             await store.refresh()
@@ -120,7 +122,7 @@ final class UpdatesBadgeTests: XCTestCase {
 
     func testABurstOfBillPushesIsReadOnce() async throws {
         let pause = ManualPause()
-        let harness = try makeStore(rows: try RecentActionsStoreTests.decodedFixture(), pause: pause)
+        let harness = try makeStore(rows: try RecentActionsStoreTests.decodedFixture(), seenRows: [], pause: pause)
         let (store, service) = (harness.store, harness.service)
 
         // A push about five bills posts one notification for each.
@@ -141,6 +143,32 @@ final class UpdatesBadgeTests: XCTestCase {
         XCTAssertEqual(service.fetchCount, 1, "one read for the burst")
         XCTAssertFalse(pause.isWaiting, "nothing more waits")
         XCTAssertEqual(store.unseenRowCount, 3)
+    }
+
+    /// The read a bill push starts seeds like any other: with no seen rows saved for the account, its list is the first
+    /// and counts as seen; a row that a later push brings counts.
+    func testTheFirstListAPushReadsCountsAsSeen() async throws {
+        let pause = ManualPause()
+        var clock = Date(timeIntervalSince1970: 1_800_000_000)
+        let rows = try RecentActionsStoreTests.decodedFixture()
+        let harness = try makeStore(rows: rows, now: { clock }, pause: pause)
+        let (store, service) = (harness.store, harness.service)
+
+        store.refreshAfterBillPush()
+        try await until { pause.isWaiting }
+        pause.finish()
+        try await until { service.fetchCount == 1 && !store.isLoading }
+        XCTAssertEqual(updatesBadge(store), 0, "the first list counts as seen")
+        XCTAssertEqual(RecentActionsStoreTests.savedSeenRows(scope: harness.scope, defaults: harness.defaults), rows.map(\.id))
+
+        clock += RecentActionsStore.updatesRefreshAge
+        let newer = RecentActionsStoreTests.row("BILLS-119hr77#2026-11-21#bbbb", actionText: "Received in the Senate")
+        service.result = .success([newer] + rows.dropFirst())
+        store.refreshAfterBillPush()
+        try await until { pause.isWaiting }
+        pause.finish()
+        try await until { service.fetchCount == 2 && !store.isLoading }
+        XCTAssertEqual(updatesBadge(store), 1, "a row a later push brings counts")
     }
 
     /// Pushes that keep coming hold the read back no longer than `pushLongestWait`.
@@ -312,14 +340,17 @@ final class UpdatesBadgeTests: XCTestCase {
     }
 
     /// A store for a fresh account on its own defaults, a fake service, the clock `now` reads and, when given, `pause`.
+    /// With `seenRows`, those are saved as the account's seen rows first (`RecentActionsStoreTests.saveSeenRows`).
     private func makeStore(
         rows: [RecentAction] = [],
+        seenRows: [String]? = nil,
         now: @escaping () -> Date = { Date() },
         pause: ManualPause? = nil
     ) throws -> Harness {
         let scope = "updates-badge-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: scope))
         addTeardownBlock { UserDefaults().removePersistentDomain(forName: scope) }
+        if let seenRows { RecentActionsStoreTests.saveSeenRows(seenRows, scope: scope, defaults: defaults) }
         let service = FakeRecentActionsService(rows: rows)
         let store: RecentActionsStore
         if let pause {

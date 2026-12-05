@@ -11,7 +11,9 @@ import os
 /// - Clear hides a row on this device only (`clear`): it never votes and never ends a watch (UX-47). Undo puts it
 ///   back. Rows are remembered by the server's opaque id, which a newer action changes, so a cleared bill comes back
 ///   with its next action.
-/// - Rows Updates has shown are remembered as seen (`markAllSeen`), for the Updates badge (`unseenRowCount`).
+/// - Rows Updates has shown are remembered as seen (`markAllSeen`), for the Updates badge (`unseenRowCount`). With no
+///   seen rows saved for the account, the first list that loads counts as seen (`seeFirstList`), so the badge starts
+///   at 0 and counts only rows that arrive in later lists.
 /// - Both remembered sets keep the latest 300 ids (`rememberedRowLimit`).
 /// - A bill push that reaches the app while it runs has the list read again once its burst is over
 ///   (`refreshAfterBillPush`).
@@ -26,10 +28,13 @@ final class RecentActionsStore: ObservableObject {
     @Published private(set) var errorMessage: String?
     /// The rows cleared on this device, oldest first.
     @Published private(set) var clearedRowIDs: [String] = []
-    /// The rows Updates has shown, oldest first.
+    /// The rows Updates has shown, and the first list's (`seeFirstList`), oldest first.
     @Published private(set) var seenRowIDs: [String] = []
     /// When the last load that worked ended (the kept copy's time after a relaunch).
     private(set) var lastLoadedAt: Date?
+    /// The account's seen rows are saved on this device, possibly none: false until the first list has loaded for the
+    /// account (the first 1.3 launch after an update, a new device, and after a sign-in, since sign-out removes them).
+    private var seenRowsAreSaved = false
 
     /// Updates shows: the list is read again when it is older than this.
     static let updatesRefreshAge: TimeInterval = 2 * 60
@@ -90,7 +95,13 @@ final class RecentActionsStore: ObservableObject {
             lastLoadedAt = saved.loadedAt
         }
         clearedRowIDs = Self.loadIDs(Self.clearedStorageName(scope: scope), defaults: defaults)
-        seenRowIDs = Self.loadIDs(Self.seenStorageName(scope: scope), defaults: defaults)
+        let savedSeen = defaults.stringArray(forKey: Self.seenStorageName(scope: scope))
+        seenRowIDs = Array((savedSeen ?? []).suffix(Self.rememberedRowLimit))
+        seenRowsAreSaved = savedSeen != nil
+        if !seenRowsAreSaved, hasList {
+            // A kept list with no seen rows saved: see `seeFirstList`.
+            seeFirstList(rows)
+        }
     }
 
     // MARK: - What Updates shows
@@ -177,6 +188,8 @@ final class RecentActionsStore: ObservableObject {
                 logger.notice("A Recent actions read answered after sign-out; nothing is kept")
                 return
             }
+            // Before the list is kept, so a list is never saved without the seen rows it set.
+            if !seenRowsAreSaved { seeFirstList(fetched) }
             rows = fetched
             hasList = true
             errorMessage = nil
@@ -311,8 +324,30 @@ final class RecentActionsStore: ObservableObject {
     func markAllSeen() {
         let (list, added) = Self.remembering(rows.map(\.id), in: seenRowIDs, limit: Self.rememberedRowLimit)
         guard !added.isEmpty else { return }
-        seenRowIDs = list
-        persistIDs(list, key: Self.seenStorageName(scope: scope))
+        saveSeen(list)
+    }
+
+    /// The first list that loads for an account with no seen rows saved counts as seen, so the Updates badge starts at
+    /// 0 and counts only rows that arrive in later lists (UX-35, decided by the maintainers 2026-12-04). That is the
+    /// first 1.3 launch after an update, a new device, and a sign-in (sign-out's `clearCache` removes the seen rows).
+    /// - A read seeds when it works (at launch, when Updates shows, on pull to refresh, or after a bill push); a failed
+    ///   read seeds nothing and the next one that works does. A read for an account that signed out writes nothing.
+    /// - The seen rows are saved even when that list is empty, so the rows of the next list count.
+    /// - `load` saves them before the list, so a list is not saved without them. A list kept on the device with no seen
+    ///   rows saved comes from a build before this rule, or from a launch that saved the list and lost the seen rows.
+    ///   It counts as the first list (`init`): it loaded on this device for the account and the reader could have seen
+    ///   it (Updates shows it offline; an empty one shows NOTHING YET and saves no seen row). Its rows count as seen,
+    ///   so the badge never counts that backlog, and rows that arrive in the next read count, so none that came after
+    ///   it is hidden. Seeding from the next read instead would hide every row that arrived since the kept list.
+    private func seeFirstList(_ list: [RecentAction]) {
+        let (ids, _) = Self.remembering(list.map(\.id), in: seenRowIDs, limit: Self.rememberedRowLimit)
+        saveSeen(ids)
+    }
+
+    private func saveSeen(_ ids: [String]) {
+        seenRowIDs = ids
+        persistIDs(ids, key: Self.seenStorageName(scope: scope))
+        seenRowsAreSaved = true
     }
 
     /// `ids` remembered in `list`: each once, the given ones last (most recent), the oldest dropped past `limit`.
@@ -400,9 +435,11 @@ final class RecentActionsStore: ObservableObject {
 
     private static let storagePrefix = "BillBoard.recentActions.v1."
 
-    private static func listStorageName(scope: String) -> String { "\(storagePrefix)list.\(scope)" }
+    /// Where an account's kept list, cleared rows and seen rows are stored in `UserDefaults` (tests read the list's and
+    /// the seen rows').
+    static func listStorageName(scope: String) -> String { "\(storagePrefix)list.\(scope)" }
     private static func clearedStorageName(scope: String) -> String { "\(storagePrefix)cleared.\(scope)" }
-    private static func seenStorageName(scope: String) -> String { "\(storagePrefix)seen.\(scope)" }
+    static func seenStorageName(scope: String) -> String { "\(storagePrefix)seen.\(scope)" }
 
     /// Removes an account's kept list and its cleared and seen rows, at sign-out and account deletion
     /// (`UserLocalDataPurge`). A store made before this writes nothing more for the account.

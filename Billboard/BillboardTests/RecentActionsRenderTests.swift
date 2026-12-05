@@ -362,6 +362,8 @@ final class RecentActionsRenderTests: XCTestCase {
         let rows = try RecentActionsStoreTests.decodedFixture()
         let service = FakeRecentActionsService(rows: rows)
         var clock = Date(timeIntervalSince1970: 1_800_000_000)
+        // An account whose seen rows were saved before, so this list is not its first (UX-35).
+        RecentActionsStoreTests.saveSeenRows([], scope: suite, defaults: defaults)
         let store = RecentActionsStore(scope: suite, defaults: defaults, service: service, now: { clock })
 
         // Another tab shows: a list that arrives is not seen.

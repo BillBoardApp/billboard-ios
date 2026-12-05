@@ -142,22 +142,40 @@ final class RecentActionsStoreTests: XCTestCase {
         )
     }
 
+    /// Saves `ids` as the account's seen rows, as on a device where a list has loaded for the account before: the next
+    /// list is then not the account's first, so its rows count until Updates shows them (UX-35).
+    static func saveSeenRows(_ ids: [String], scope: String, defaults: UserDefaults) {
+        defaults.set(ids, forKey: RecentActionsStore.seenStorageName(scope: scope))
+    }
+
+    /// The account's seen rows as saved on the device; nil when none were ever saved.
+    static func savedSeenRows(scope: String, defaults: UserDefaults) -> [String]? {
+        defaults.stringArray(forKey: RecentActionsStore.seenStorageName(scope: scope))
+    }
+
     private struct Harness {
         let store: RecentActionsStore
         let service: FakeRecentActionsService
         let defaults: UserDefaults
         let scope: String
+
+        @MainActor var savedSeenRows: [String]? {
+            RecentActionsStoreTests.savedSeenRows(scope: scope, defaults: defaults)
+        }
     }
 
-    /// A store for a fresh account and its own defaults, on a fake service and the clock `now` reads.
+    /// A store for a fresh account and its own defaults, on a fake service and the clock `now` reads. With `seenRows`,
+    /// those are saved as the account's seen rows first (`saveSeenRows`).
     private func makeStore(
         rows: [RecentAction] = [],
         scope: String? = nil,
         defaults: UserDefaults? = nil,
+        seenRows: [String]? = nil,
         now: @escaping () -> Date = { Date() }
     ) throws -> Harness {
         let scope = scope ?? "recent-actions-\(UUID().uuidString)"
         let defaults = try defaults ?? makeDefaults()
+        if let seenRows { Self.saveSeenRows(seenRows, scope: scope, defaults: defaults) }
         let service = FakeRecentActionsService(rows: rows)
         let store = RecentActionsStore(scope: scope, defaults: defaults, service: service, now: now)
         return Harness(store: store, service: service, defaults: defaults, scope: scope)
@@ -498,7 +516,8 @@ final class RecentActionsStoreTests: XCTestCase {
 
     func testShowingUpdatesMarksEveryRowSeen() async throws {
         let rows = try Self.decodedFixture()
-        let harness = try makeStore(rows: rows)
+        // An account whose seen rows were saved before, so this list is not its first.
+        let harness = try makeStore(rows: rows, seenRows: [])
         await harness.store.refresh()
         XCTAssertEqual(harness.store.unseenRowCount, 3)
 
@@ -511,6 +530,197 @@ final class RecentActionsStoreTests: XCTestCase {
         XCTAssertEqual(harness.store.unseenRowCount, 1, "the newer action is not seen yet")
         harness.store.clear([newer.id], message: .cleared(numbers: ["H.R. 77"]), undoCenter: makeUndoCenter(ManualUndoScheduler()))
         XCTAssertEqual(harness.store.unseenRowCount, 0, "a cleared row never counts")
+    }
+
+    // MARK: - The first list counts as seen (UX-35, decided by the maintainers 2026-12-04)
+
+    /// No seen rows saved for the account (the first launch after an update, a new device, a sign-in): the first list
+    /// that loads counts as seen and its rows are saved as seen; a row in a later list counts. Clear, Undo and Updates
+    /// showing work as before.
+    func testTheFirstListCountsAsSeenAndARowInALaterListCounts() async throws {
+        let rows = try Self.decodedFixture()
+        let harness = try makeStore(rows: rows)
+        XCTAssertNil(harness.savedSeenRows, "precondition: no seen rows saved")
+
+        await harness.store.refresh()
+        XCTAssertEqual(harness.store.unseenRowCount, 0, "the badge starts at 0")
+        XCTAssertEqual(harness.store.seenRowIDs, rows.map(\.id))
+        XCTAssertEqual(harness.savedSeenRows, rows.map(\.id), "saved on the device")
+
+        let newer = Self.row("BILLS-119hr77#2026-11-21#bbbb", actionText: "Received in the Senate")
+        harness.service.result = .success([newer] + rows.dropFirst())
+        await harness.store.refresh()
+        XCTAssertEqual(harness.store.unseenRowCount, 1, "a row that arrives in a later list counts")
+
+        let center = makeUndoCenter(ManualUndoScheduler())
+        harness.store.clear([newer.id], message: .cleared(numbers: ["H.R. 77"]), undoCenter: center)
+        XCTAssertEqual(harness.store.unseenRowCount, 0, "a cleared row never counts")
+        center.undo()
+        XCTAssertEqual(harness.store.unseenRowCount, 1, "Undo counts it again")
+        harness.store.clear([rows[1].id], message: .cleared(numbers: ["S. 570"]), undoCenter: center)
+        center.undo()
+        XCTAssertEqual(harness.store.unseenRowCount, 1, "a row of the first list stays seen through Clear and Undo")
+
+        harness.store.markAllSeen()
+        XCTAssertEqual(harness.store.unseenRowCount, 0)
+        XCTAssertEqual(Set(harness.savedSeenRows ?? []), Set(rows.map(\.id) + [newer.id]))
+    }
+
+    /// Seen rows saved before, even none, mean a list has loaded for the account: the next list is not its first, so
+    /// its rows count.
+    func testSavedSeenRowsEvenNoneDoNotSeed() async throws {
+        let rows = try Self.decodedFixture()
+        let harness = try makeStore(rows: rows, seenRows: [])
+        await harness.store.refresh()
+        XCTAssertEqual(harness.store.unseenRowCount, 3)
+        XCTAssertEqual(harness.savedSeenRows, [], "nothing is added to them")
+
+        let seenOne = try makeStore(rows: rows, seenRows: [rows[0].id])
+        await seenOne.store.refresh()
+        XCTAssertEqual(seenOne.store.unseenRowCount, 2)
+    }
+
+    /// An empty first list is saved as seen rows (none), so every row of the next list counts, after a relaunch too.
+    func testAnEmptyFirstListIsSavedSoTheNextListsRowsCount() async throws {
+        let harness = try makeStore(rows: [])
+        await harness.store.refresh()
+        XCTAssertEqual(harness.store.listState, .empty)
+        XCTAssertEqual(harness.savedSeenRows, [], "saved, with no row")
+
+        let rows = try Self.decodedFixture()
+        let relaunched = RecentActionsStore(scope: harness.scope, defaults: harness.defaults, service: FakeRecentActionsService(rows: rows))
+        await relaunched.refresh()
+        XCTAssertEqual(relaunched.unseenRowCount, 3, "every row that arrived after the empty first list counts")
+
+        harness.service.result = .success(rows)
+        await harness.store.refresh()
+        XCTAssertEqual(harness.store.unseenRowCount, 3, "in the same run too")
+    }
+
+    /// A failed read seeds nothing; the next read that works does, whichever starts it (here Updates showing).
+    func testAFailedFirstReadSeedsNothingAndTheNextReadThatWorksDoes() async throws {
+        let rows = try Self.decodedFixture()
+        let harness = try makeStore(rows: rows)
+        harness.service.result = .failure(URLError(.notConnectedToInternet))
+        await harness.store.refresh()
+        harness.service.result = .failure(CancellationError())
+        await harness.store.refresh()
+        XCTAssertEqual(harness.store.seenRowIDs, [])
+        XCTAssertNil(harness.savedSeenRows, "nothing saved")
+
+        harness.service.result = .success(rows)
+        await harness.store.refreshIfOlder(than: RecentActionsStore.updatesRefreshAge)
+        XCTAssertEqual(harness.service.fetchCount, 3)
+        XCTAssertEqual(harness.store.unseenRowCount, 0, "the first list that loads counts as seen")
+        XCTAssertEqual(harness.savedSeenRows, rows.map(\.id))
+    }
+
+    /// Sign-out removes the seen rows (`clearCache`, and `clearAllCaches` when the account is not known), so the first
+    /// list after the next sign-in counts as seen again.
+    func testAfterSignOutTheFirstListOfTheNextSignInIsSeenAgain() async throws {
+        let rows = try Self.decodedFixture()
+        let newer = Self.row("BILLS-119hr77#2026-11-21#bbbb", actionText: "Received in the Senate")
+        for knowsTheAccount in [true, false] {
+            let harness = try makeStore(rows: rows)
+            await harness.store.refresh()
+            harness.store.markAllSeen()
+
+            UserLocalDataPurge.purge(userId: knowsTheAccount ? harness.scope : nil, defaults: harness.defaults)
+            XCTAssertNil(harness.savedSeenRows, "sign-out removes them")
+
+            let signedIn = RecentActionsStore(
+                scope: harness.scope,
+                defaults: harness.defaults,
+                service: FakeRecentActionsService(rows: [newer] + rows.dropFirst())
+            )
+            XCTAssertEqual(signedIn.seenRowIDs, [])
+            await signedIn.refresh()
+            XCTAssertEqual(signedIn.unseenRowCount, 0, "the first list after the sign-in counts as seen")
+            XCTAssertEqual(harness.savedSeenRows, [newer.id] + rows.dropFirst().map(\.id))
+        }
+    }
+
+    /// A store made again from the device (a relaunch) keeps the first list's rows seen, and its own first read is not
+    /// a first list: a row that arrived since counts.
+    func testAStoreMadeAgainKeepsTheFirstListsRowsSeen() async throws {
+        let rows = try Self.decodedFixture()
+        let harness = try makeStore(rows: rows)
+        await harness.store.refresh()
+
+        let newer = Self.row("BILLS-119hr77#2026-11-21#bbbb", actionText: "Received in the Senate")
+        let relaunched = RecentActionsStore(
+            scope: harness.scope,
+            defaults: harness.defaults,
+            service: FakeRecentActionsService(rows: [newer] + rows.dropFirst())
+        )
+        XCTAssertEqual(relaunched.seenRowIDs, rows.map(\.id))
+        XCTAssertEqual(relaunched.unseenRowCount, 0)
+        await relaunched.refresh()
+        XCTAssertEqual(relaunched.unseenRowCount, 1)
+    }
+
+    /// The first list's seen rows are saved before the list itself, so a list is never kept without them.
+    func testTheFirstListsSeenRowsAreSavedBeforeTheList() async throws {
+        let suite = "recent-actions-tests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(RecordingDefaults(suiteName: suite))
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
+        let harness = try makeStore(rows: try Self.decodedFixture(), defaults: defaults)
+        await harness.store.refresh()
+        XCTAssertEqual(defaults.namesSet, [
+            RecentActionsStore.seenStorageName(scope: harness.scope),
+            RecentActionsStore.listStorageName(scope: harness.scope)
+        ])
+    }
+
+    /// A list kept on the device with no seen rows saved (a build before this rule, or a launch that saved the list and
+    /// lost the seen rows): it is the account's first list, so its rows count as seen as soon as the store is made, and
+    /// rows that arrive in the next read count. A kept empty list (NOTHING YET) is the first list too.
+    func testAKeptListWithNoSeenRowsSavedIsTheFirstList() async throws {
+        let rows = try Self.decodedFixture()
+        let newer = Self.row("BILLS-119hr77#2026-11-21#bbbb", actionText: "Received in the Senate")
+        let harness = try makeStore(rows: rows)
+        await harness.store.refresh()
+        harness.defaults.removeObject(forKey: RecentActionsStore.seenStorageName(scope: harness.scope))
+
+        let relaunched = RecentActionsStore(
+            scope: harness.scope,
+            defaults: harness.defaults,
+            service: FakeRecentActionsService(rows: [newer] + rows.dropFirst())
+        )
+        XCTAssertEqual(relaunched.rows, rows, "the kept list shows")
+        XCTAssertEqual(relaunched.unseenRowCount, 0, "no badge for the kept list's rows")
+        XCTAssertEqual(harness.savedSeenRows, rows.map(\.id), "saved at once")
+        await relaunched.refresh()
+        XCTAssertEqual(relaunched.unseenRowCount, 1, "a row that arrived after the kept list counts")
+
+        let empty = try makeStore(rows: [])
+        await empty.store.refresh()
+        empty.defaults.removeObject(forKey: RecentActionsStore.seenStorageName(scope: empty.scope))
+        let emptyRelaunched = RecentActionsStore(scope: empty.scope, defaults: empty.defaults, service: FakeRecentActionsService(rows: rows))
+        XCTAssertEqual(empty.savedSeenRows, [])
+        await emptyRelaunched.refresh()
+        XCTAssertEqual(emptyRelaunched.unseenRowCount, 3, "every row that arrived after the kept empty list counts")
+    }
+
+    /// A read that answers after the account signed out writes nothing: no seen rows and no list.
+    func testAReadForASignedOutAccountSavesNoSeenRows() async throws {
+        let suite = "recent-actions-tests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(RecordingDefaults(suiteName: suite))
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
+        let harness = try makeStore(rows: try Self.decodedFixture(), defaults: defaults)
+        let gate = CancellableGate()
+        harness.service.hold = gate
+        let read = Task { await harness.store.refresh() }
+        while harness.service.fetchCount == 0 { await Task.yield() }
+
+        RecentActionsStore.clearCache(scope: harness.scope, defaults: harness.defaults)
+        let setBeforeTheAnswer = defaults.namesSet
+        gate.open()
+        await read.value
+
+        XCTAssertEqual(defaults.namesSet, setBeforeTheAnswer, "nothing written")
+        XCTAssertEqual(harness.store.seenRowIDs, [])
+        XCTAssertNil(harness.savedSeenRows)
     }
 
     // MARK: - The reader's own vote and watch come first
@@ -668,6 +878,16 @@ final class FakeRecentActionsService: RecentActionsServicing {
         fetchCount += 1
         if let hold { try await hold.wait() }
         return try result.get()
+    }
+}
+
+/// `UserDefaults` that records the name of each value set, in order.
+final class RecordingDefaults: UserDefaults {
+    private(set) var namesSet: [String] = []
+
+    override func set(_ value: Any?, forKey defaultName: String) {
+        namesSet.append(defaultName)
+        super.set(value, forKey: defaultName)
     }
 }
 
