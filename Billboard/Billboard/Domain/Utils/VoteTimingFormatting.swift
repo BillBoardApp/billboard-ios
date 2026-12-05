@@ -1,13 +1,15 @@
 import Foundation
 
 /// Closing the loop on a bill the reader voted on (UX-41 concept 2, approved 2026-11-23): an Updates row prints the day
-/// they voted beside their vote ("You voted Yea · Oct 3") and, when they voted before a chamber's roll call, how long
-/// before ("You voted 24 days before the Senate did.").
+/// they voted beside their vote ("You voted Yea · Oct 3") and, after a Yea or a Nay cast before a chamber's roll call,
+/// how long before ("You voted 24 days before the Senate did."). An Abstain prints its day ("You abstained · Oct 3")
+/// and no timing line (UX-41, decided 2026-12-04; `timingLine`).
 ///
 /// The server sends both values with each row of `GET /recent-actions`: `votedOn`, the Eastern calendar day the vote was
 /// last saved, and `voteTiming`, only when its `daysBefore` is 1 or more. The app formats them and never counts days.
 /// Both describe the server's `yourVote`, so a row prints them only for that vote, saved (`describesServerVote`); any
-/// other vote shows alone. The words are the same for every vote and every outcome: no colour, nothing like "you won".
+/// other vote shows alone. The words do not change with the outcome and set no vote above another: no colour, nothing
+/// like "you won".
 nonisolated enum VoteTimingFormatting {
     /// A line as printed and as VoiceOver reads it.
     nonisolated struct Line: Equatable, Sendable {
@@ -39,8 +41,9 @@ nonisolated enum VoteTimingFormatting {
     }
 
     /// The reader's vote as the ballot stamp words it ("You voted Yea", "You voted Nay", "You abstained"), with its day
-    /// when known: "You voted Yea · Oct 3", read "You voted Yea on October 3". The printed day's spaces do not break, so
-    /// "Oct 26" and "Dec 30, 2025" stay on one line at the largest sizes.
+    /// when known: "You voted Yea · Oct 3", read "You voted Yea on October 3"; "You abstained · Oct 3", read "You
+    /// abstained on October 3" (that reading approved 2026-12-04). The printed day's spaces do not break, so "Oct 26"
+    /// and "Dec 30, 2025" stay on one line at the largest sizes.
     static func votePhrase(_ vote: VoteType, day: Line?) -> Line {
         let words = VoteChoice(vote).confirmationMessage
         guard let day else { return Line(printed: words, spoken: words) }
@@ -59,10 +62,12 @@ nonisolated enum VoteTimingFormatting {
         return Line(printed: printed.joined(separator: separator), spoken: SpokenSentences.join([phrase?.spoken, watching]))
     }
 
-    /// "You voted 1 day before the House did." or "You voted 24 days before the Senate did.", printed and read the
-    /// same. Nil when `daysBefore` is under 1 (the server sends none then) or `chamber` is neither House nor Senate.
-    static func timingLine(chamber: String, daysBefore: Int) -> String? {
-        guard daysBefore >= 1, let chamber = chamberName(chamber) else { return nil }
+    /// After a Yea or a Nay (`vote`, the vote the row shows): "You voted 1 day before the House did." or "You voted 24
+    /// days before the Senate did.", printed and read the same. Nil after an Abstain, whatever the server sent: an
+    /// Abstain row shows no timing line, printed or read (UX-41, decided 2026-12-04). Nil also when `daysBefore` is
+    /// under 1 (the server sends none then) or `chamber` is neither House nor Senate.
+    static func timingLine(after vote: VoteType, chamber: String, daysBefore: Int) -> String? {
+        guard vote != .abstain, daysBefore >= 1, let chamber = chamberName(chamber) else { return nil }
         let days = daysBefore == 1 ? "1 day" : "\(daysBefore) days"
         return "You voted \(days) before the \(chamber) did."
     }

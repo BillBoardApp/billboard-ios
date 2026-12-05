@@ -222,10 +222,10 @@ final class RecentActionsRenderTests: XCTestCase {
 
     // MARK: - Closing the loop (UX-41 concept 2)
 
-    /// A row with a vote and the timing, with a vote and no timing, with a vote the server does not hold (no day, no
-    /// timing), with a vote not saved yet, and watched only, as they stack at the default size, in dark and at AX5. The
-    /// day and the timing are printed under the action in the caption's face; VoiceOver reads each row as one element,
-    /// the timing last.
+    /// A row with a vote and the timing, with a vote and no timing, with an Abstain the server sent a timing for (its
+    /// day, no timing: decided 2026-12-04), with a vote the server does not hold (no day, no timing), with a vote not
+    /// saved yet, and watched only, as they stack at the default size, in dark and at AX5. The day and the timing are
+    /// printed under the action in the caption's face; VoiceOver reads each row as one element, the timing last.
     func testTheVoteLoopRowsWithAndWithoutAVoteAndTiming() throws {
         let timing = RecentAction.VoteTiming(chamber: "House", rollCallDate: "2026-11-19", daysBefore: 24)
         let withTiming = row("t", vote: .yea, votedOn: "2026-10-26", timing: timing)
@@ -234,11 +234,13 @@ final class RecentActionsRenderTests: XCTestCase {
             vote: .nay, votedOn: "2026-11-18", timing: .init(chamber: "Senate", rollCallDate: "2026-11-19", daysBefore: 1)
         )
         let noTiming = row("n", guid: "BILLS-119hjres140", number: "H.J.Res. 140", type: "hjres", vote: .abstain, votedOn: "2025-12-30")
+        let abstainTimed = row("a", guid: "BILLS-119hr90", number: "H.R. 90", type: "hr", vote: .abstain, votedOn: "2026-10-30", timing: timing)
         let watchedOnly = row("w", guid: "BILLS-119s570", number: "S. 570", type: "s", status: .new)
         let rows: [(RecentAction, VoteType?, Bool, Bool, String)] = [
             (withTiming, .yea, false, true, "You voted Yea on October 26. Watching. You voted 24 days before the House did."),
             (oneDay, .nay, false, false, "You voted Nay on November 18. You voted 1 day before the Senate did."),
             (noTiming, .abstain, false, false, "You abstained on December 30, 2025."),
+            (abstainTimed, .abstain, false, false, "Passed the House, November 19. You abstained on October 30."),
             (withTiming, .nay, false, false, "Passed the House, November 19. You voted Nay."),
             (withTiming, .yea, true, false, "Passed the House, November 19. You voted Yea."),
             (watchedOnly, nil, false, true, "Passed the House, November 19. Watching.")
@@ -270,6 +272,23 @@ final class RecentActionsRenderTests: XCTestCase {
             let full = try height(of: UpdatesBillRow(item: withTiming, vote: .yea, now: Self.november), width: width, size: size)
             let alone = try height(of: UpdatesBillRow(item: withTiming, vote: .nay, now: Self.november), width: width, size: size)
             XCTAssertGreaterThan(full, alone, "the timing line at \(size)")
+        }
+
+        // The server's timing prints a line under a Yea's or a Nay's caption, and none under an Abstain's: the same
+        // row with the timing is taller than without it after a Yea or a Nay, and as tall after an Abstain.
+        for size in [DynamicTypeSize.large, .accessibility5] {
+            for vote in [VoteType.yea, .nay, .abstain] {
+                let timed = row("v", vote: vote, votedOn: "2026-10-26", timing: timing)
+                let untimed = row("v", vote: vote, votedOn: "2026-10-26")
+                let withLine = try height(of: UpdatesBillRow(item: timed, vote: vote, now: Self.november), width: width, size: size)
+                let without = try height(of: UpdatesBillRow(item: untimed, vote: vote, now: Self.november), width: width, size: size)
+                if vote == .abstain {
+                    XCTAssertEqual(withLine, without, "no timing line after an Abstain at \(size)")
+                    XCTAssertNil(UpdatesBillRow(item: timed, vote: vote, now: Self.november).timingLine)
+                } else {
+                    XCTAssertGreaterThan(withLine, without, "the timing line after a \(vote) at \(size)")
+                }
+            }
         }
     }
 

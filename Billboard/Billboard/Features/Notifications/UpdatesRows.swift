@@ -43,11 +43,12 @@ struct UpdatesActionDate: Equatable {
 /// A Recent actions row (UX-35, spec 4.53): one bill the reader voted on or watches, as the server lists it. The
 /// docket line (the number, an older bill's Congress, the outcome or ended stamp, and the action's date at the
 /// trailing edge), the title (`name`, 2 lines), what happened (`body`, `ink2`, 3 lines), the caption with the
-/// reader's vote, the day they voted and Watching, and the line saying how long before the chamber's roll call they
-/// voted (UX-41 concept 2; both `caption`, `ink2`: no vote colour, the same for every vote and every outcome), over a
-/// hairline. No line limits at accessibility sizes. One VoiceOver element: "Rural Broadband Access Act. House bill 77.
-/// Passed. Passed the House, November 19. You voted Yea on October 26. You voted 24 days before the House did." It
-/// opens the bill with the vote panel (`NotificationsView`).
+/// reader's vote, the day they voted and Watching, and, after a Yea or a Nay, the line saying how long before the
+/// chamber's roll call they voted (UX-41 concept 2; both `caption`, `ink2`: no vote colour, the same for every
+/// outcome; an Abstain row has no timing line, decided 2026-12-04), over a hairline. No line limits at accessibility
+/// sizes. One VoiceOver element: "Rural Broadband Access Act. House bill 77. Passed. Passed the House, November 19.
+/// You voted Yea on October 26. You voted 24 days before the House did." It opens the bill with the vote panel
+/// (`NotificationsView`).
 struct UpdatesBillRow: View {
     let item: RecentAction
     /// The vote the row shows (`RecentActionsStore.shown`): this device's, else the server's.
@@ -76,7 +77,8 @@ struct UpdatesBillRow: View {
     /// The caption: "You voted Yea", "You voted Nay" or "You abstained" (the ballot stamp's words), "Watching", or
     /// "You voted Yea · Watching", read "You voted Yea. Watching."; with the day of the vote when the row may print it
     /// (`voteDay`), "You voted Yea · Oct 3" or "You voted Yea · Oct 3 · Watching", read "You voted Yea on October 3.
-    /// Watching." (UX-41, approved 2026-11-23 and 2026-11-26). Nil with neither a vote nor a watch.
+    /// Watching." (UX-41, approved 2026-11-23 and 2026-11-26); "You abstained · Oct 3", read "You abstained on October
+    /// 3." (that reading approved 2026-12-04). Nil with neither a vote nor a watch.
     static func caption(
         vote: VoteType?,
         isWatched: Bool,
@@ -99,11 +101,12 @@ struct UpdatesBillRow: View {
         return VoteTimingFormatting.voteDay(item.votedOn, now: now)
     }
 
-    /// "You voted 24 days before the House did.", only for the server's saved vote and when the server sent the timing;
-    /// nil otherwise.
+    /// "You voted 24 days before the House did.", only for the server's saved vote, a Yea or a Nay, and when the server
+    /// sent the timing; nil otherwise. An Abstain row has none (`VoteTimingFormatting.timingLine`), so it is neither
+    /// printed nor read.
     var timingLine: String? {
-        guard describesServerVote, let timing = item.voteTiming else { return nil }
-        return VoteTimingFormatting.timingLine(chamber: timing.chamber, daysBefore: timing.daysBefore)
+        guard describesServerVote, let vote, let timing = item.voteTiming else { return nil }
+        return VoteTimingFormatting.timingLine(after: vote, chamber: timing.chamber, daysBefore: timing.daysBefore)
     }
 
     /// The docket line: the number, an older bill's Congress and only an outcome's stamp (Passed, Failed, Became law,

@@ -2,11 +2,12 @@ import Foundation
 import XCTest
 @testable import Billboard
 
-/// Closing the loop (UX-41 concept 2): the day the reader voted beside their vote on an Updates row, and how long before
-/// a chamber's roll call they voted, from the server's `votedOn` and `voteTiming` (`VoteTimingFormatting`). The app
-/// formats the server's values and never counts days; both describe the server's `yourVote`, so they show only for that
-/// vote, saved. The printed day is the server's Eastern calendar day as it is, whatever the device's time zone, across
-/// Eastern midnight, a clock change and a new year.
+/// Closing the loop (UX-41 concept 2): the day the reader voted beside their vote on an Updates row, and, after a Yea or
+/// a Nay, how long before a chamber's roll call they voted, from the server's `votedOn` and `voteTiming`
+/// (`VoteTimingFormatting`); an Abstain shows its day and no timing (decided 2026-12-04). The app formats the server's
+/// values and never counts days; both describe the server's `yourVote`, so they show only for that vote, saved. The
+/// printed day is the server's Eastern calendar day as it is, whatever the device's time zone, across Eastern midnight,
+/// a clock change and a new year.
 @MainActor
 final class VoteTimingFormattingTests: XCTestCase {
     private let us = Locale(identifier: "en_US")
@@ -45,23 +46,58 @@ final class VoteTimingFormattingTests: XCTestCase {
 
     // MARK: - The timing line
 
-    /// One day and many, House and Senate, in the approved words; the chamber in any case.
+    /// One day and many, House and Senate, in the approved words, the same after a Yea and a Nay; the chamber in any
+    /// case.
     func testTheTimingLineForOneDayAndManyInEachChamber() {
-        XCTAssertEqual(VoteTimingFormatting.timingLine(chamber: "House", daysBefore: 1), "You voted 1 day before the House did.")
-        XCTAssertEqual(VoteTimingFormatting.timingLine(chamber: "Senate", daysBefore: 1), "You voted 1 day before the Senate did.")
-        XCTAssertEqual(VoteTimingFormatting.timingLine(chamber: "House", daysBefore: 24), "You voted 24 days before the House did.")
-        XCTAssertEqual(VoteTimingFormatting.timingLine(chamber: "Senate", daysBefore: 24), "You voted 24 days before the Senate did.")
-        XCTAssertEqual(VoteTimingFormatting.timingLine(chamber: " senate ", daysBefore: 2), "You voted 2 days before the Senate did.")
-        XCTAssertEqual(VoteTimingFormatting.timingLine(chamber: "HOUSE", daysBefore: 300), "You voted 300 days before the House did.")
+        for vote in [VoteType.yea, .nay] {
+            func line(_ chamber: String, _ days: Int) -> String? {
+                VoteTimingFormatting.timingLine(after: vote, chamber: chamber, daysBefore: days)
+            }
+            XCTAssertEqual(line("House", 1), "You voted 1 day before the House did.", "\(vote)")
+            XCTAssertEqual(line("Senate", 1), "You voted 1 day before the Senate did.", "\(vote)")
+            XCTAssertEqual(line("House", 24), "You voted 24 days before the House did.", "\(vote)")
+            XCTAssertEqual(line("Senate", 24), "You voted 24 days before the Senate did.", "\(vote)")
+            XCTAssertEqual(line(" senate ", 2), "You voted 2 days before the Senate did.", "\(vote)")
+            XCTAssertEqual(line("HOUSE", 300), "You voted 300 days before the House did.", "\(vote)")
+        }
     }
 
     /// The server sends a timing only from 1 day up; a value under that, or a chamber that is neither, prints nothing
     /// rather than a count the app worked out.
     func testNoTimingLineUnderOneDayOrForAnotherChamber() {
-        XCTAssertNil(VoteTimingFormatting.timingLine(chamber: "House", daysBefore: 0))
-        XCTAssertNil(VoteTimingFormatting.timingLine(chamber: "Senate", daysBefore: -3))
-        XCTAssertNil(VoteTimingFormatting.timingLine(chamber: "Joint", daysBefore: 5))
-        XCTAssertNil(VoteTimingFormatting.timingLine(chamber: "", daysBefore: 5))
+        XCTAssertNil(VoteTimingFormatting.timingLine(after: .yea, chamber: "House", daysBefore: 0))
+        XCTAssertNil(VoteTimingFormatting.timingLine(after: .nay, chamber: "Senate", daysBefore: -3))
+        XCTAssertNil(VoteTimingFormatting.timingLine(after: .yea, chamber: "Joint", daysBefore: 5))
+        XCTAssertNil(VoteTimingFormatting.timingLine(after: .nay, chamber: "", daysBefore: 5))
+    }
+
+    /// An Abstain row shows no timing line (UX-41, decided 2026-12-04): nothing after an Abstain, in either chamber and
+    /// for any count, even when the server sends a timing for it. The row keeps the Abstain's day ("You abstained ·
+    /// Oct 3", read "You abstained on October 3.") and neither prints nor reads a timing; a Yea or a Nay on the same
+    /// row keeps its timing.
+    func testNoTimingLineAfterAnAbstain() {
+        for chamber in ["House", "Senate"] {
+            for days in [1, 24, 300] {
+                XCTAssertNil(VoteTimingFormatting.timingLine(after: .abstain, chamber: chamber, daysBefore: days), "\(chamber) \(days)")
+            }
+        }
+
+        let timing = RecentAction.VoteTiming(chamber: "Senate", rollCallDate: "2026-10-04", daysBefore: 1)
+        let abstained = UpdatesBillRow(item: row(vote: .abstain, timing: timing), vote: .abstain, now: Self.november)
+        XCTAssertNil(abstained.timingLine)
+        XCTAssertEqual(abstained.voteDay?.printed, "Oct 3", "the day still shows")
+        XCTAssertTrue(abstained.accessibilityText.hasSuffix("Passed the Senate, October 27. You abstained on October 3."), abstained.accessibilityText)
+        XCTAssertFalse(abstained.accessibilityText.contains("before the"), abstained.accessibilityText)
+
+        let watched = UpdatesBillRow(item: row(vote: .abstain, timing: timing), vote: .abstain, isWatched: true, now: Self.november)
+        XCTAssertNil(watched.timingLine)
+        XCTAssertTrue(watched.accessibilityText.hasSuffix("You abstained on October 3. Watching."), watched.accessibilityText)
+
+        for vote in [VoteType.yea, .nay] {
+            let view = UpdatesBillRow(item: row(vote: vote, timing: timing), vote: vote, now: Self.november)
+            XCTAssertEqual(view.timingLine, "You voted 1 day before the Senate did.", "\(vote)")
+            XCTAssertTrue(view.accessibilityText.hasSuffix("on October 3. You voted 1 day before the Senate did."), view.accessibilityText)
+        }
     }
 
     /// The row prints the server's timing as it is: the day count is the server's, never one the device counts from
@@ -262,7 +298,8 @@ final class VoteTimingFormattingTests: XCTestCase {
     }
 
     /// The row's VoiceOver label ends with the approved reading: "You voted Yea on October 3. You voted 24 days before
-    /// the House did."; watched, "Watching." comes between them, in the order the lines are printed.
+    /// the House did." (and the same for a Nay); watched, "Watching." comes between them, in the order the lines are
+    /// printed. An Abstain reads "You abstained on October 3." (approved 2026-12-04) and no timing (decided 2026-12-04).
     func testTheRowsSpokenForm() {
         let house = row(timing: .init(chamber: "House", rollCallDate: "2026-10-27", daysBefore: 24))
         XCTAssertTrue(
@@ -274,11 +311,14 @@ final class VoteTimingFormattingTests: XCTestCase {
             UpdatesBillRow(item: house, vote: .yea, isWatched: true, now: Self.november).accessibilityText
                 .hasSuffix("You voted Yea on October 3. Watching. You voted 24 days before the House did.")
         )
-        let abstained = row(vote: .abstain, timing: .init(chamber: "Senate", rollCallDate: "2026-10-04", daysBefore: 1))
+        let nay = row(vote: .nay, timing: .init(chamber: "House", rollCallDate: "2026-10-27", daysBefore: 24))
         XCTAssertTrue(
-            UpdatesBillRow(item: abstained, vote: .abstain, now: Self.november).accessibilityText
-                .hasSuffix("You abstained on October 3. You voted 1 day before the Senate did.")
+            UpdatesBillRow(item: nay, vote: .nay, now: Self.november).accessibilityText
+                .hasSuffix("Passed the Senate, October 27. You voted Nay on October 3. You voted 24 days before the House did.")
         )
+        let abstained = row(vote: .abstain, timing: .init(chamber: "Senate", rollCallDate: "2026-10-04", daysBefore: 1))
+        let spoken = UpdatesBillRow(item: abstained, vote: .abstain, now: Self.november).accessibilityText
+        XCTAssertTrue(spoken.hasSuffix("Passed the Senate, October 27. You abstained on October 3."), spoken)
     }
 
     // MARK: - The printed day
