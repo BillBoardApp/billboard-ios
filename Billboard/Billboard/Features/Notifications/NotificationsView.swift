@@ -17,7 +17,8 @@ struct NotificationsView: View {
     @EnvironmentObject private var billsStore: BillsStore
     @EnvironmentObject private var userStore: UserStore
     @EnvironmentObject private var civicScoreStore: CivicScoreStore
-    // Read through `billsStore.heldVote(forBillGUID:)`; observed so a row's vote follows a vote made elsewhere.
+    // Read through `billsStore.heldVote(forBillGUID:)` and `heldVoteIsUnsaved(forBillGUID:listLoadedAt:)`; observed so a
+    // row's vote, and whether it may print the day and timing of the server's vote, follow a vote made elsewhere.
     @EnvironmentObject private var voteStore: BillVoteStore
     @EnvironmentObject private var weeklyDigestStore: WeeklyDigestStore
     @EnvironmentObject private var recentActionsStore: RecentActionsStore
@@ -98,7 +99,12 @@ struct NotificationsView: View {
             followsAreKnown: Self.followsAreKnown(userStore: userStore)
         )
         return NavigationLink(destination: { Self.billPage(billsStore.deepLinkTarget(forGUID: row.billGuid)) }) {
-            UpdatesBillRow(item: row, vote: shown.vote, isWatched: shown.isWatched)
+            UpdatesBillRow(
+                item: row,
+                vote: shown.vote,
+                isVoteUnsaved: billsStore.heldVoteIsUnsaved(forBillGUID: row.billGuid, listLoadedAt: recentActionsStore.lastLoadedAt),
+                isWatched: shown.isWatched
+            )
         }
         .buttonStyle(RowButtonStyle())
         .navigationLinkIndicatorVisibility(.hidden)

@@ -1544,11 +1544,12 @@ final class BillDetailRenderTests: XCTestCase {
         houseMembers: Int = 2,
         official: String? = BillDetailRenderTests.officialTitle,
         vetoed: Bool? = nil,
-        extraActions: [Bill.BillAction] = []
+        extraActions: [Bill.BillAction] = [],
+        guid: String = "BILLS-119hr1234"
     ) -> Bill {
         let officialVotes = Bill.OfficialVotesBreakdown(house: houseVote(members: houseMembers), senate: nil, lastSyncedAt: nil, source: nil, completeness: nil)
         return Bill(
-            id: UUID.deterministic(from: "BILLS-119hr1234"),
+            id: UUID.deterministic(from: guid),
             title: "Clean Energy Reporting Act",
             officialTitle: official,
             category: "Energy",
@@ -1577,7 +1578,7 @@ final class BillDetailRenderTests: XCTestCase {
             ],
             billStatus: status,
             vetoed: vetoed,
-            guid: "BILLS-119hr1234",
+            guid: guid,
             userVoted: false,
             isPriority: true,
             priorityReason: "Featured in the news this week",
@@ -2092,8 +2093,8 @@ final class BillDetailRenderTests: XCTestCase {
         CongressMembersManifestStore(service: FakeCongressService())
     }
 
-    private func officialVotes(_ bill: Bill) -> some View {
-        onDocument(BillOfficialVotesSection(bill: bill, userStateCode: "TX", userDistrictValue: "7"))
+    private func officialVotes(_ bill: Bill, yourVote: VoteType? = nil) -> some View {
+        onDocument(BillOfficialVotesSection(bill: bill, userStateCode: "TX", userDistrictValue: "7", yourVote: yourVote))
             .environmentObject(manifestStore())
     }
 
@@ -2166,6 +2167,111 @@ final class BillDetailRenderTests: XCTestCase {
         }
     }
 
+    // MARK: How Congress voted: your vote on Billboard (UX-41 concept 2)
+
+    /// With a vote, one caption above each chamber's member list, under its tally: "Your vote on Billboard: Yea", its
+    /// own element, apart from the official roll call (the tally and the member rows read as before). The approved words
+    /// for each vote; nothing without one.
+    func testHowCongressVotedCaptionsEachChambersListWithYourBillboardVote() throws {
+        let bill = Self.billWithBothChambers()
+        let caption = "Your vote on Billboard: Yea"
+        let host = AccessibilityTreeText.Host(officialVotes(bill, yourVote: .yea), size: CGSize(width: 375, height: 2400))
+        // Every element VoiceOver stops on, in order (`strings()` lists a repeated string once).
+        let labels = host.elements().map(\.label)
+        XCTAssertEqual(labels.filter { $0 == caption }.count, 2, "one per chamber: \(labels)")
+        let house = try XCTUnwrap(labels.firstIndex { $0.hasPrefix("House: 231 Yea, 196 Nay") }, "\(labels)")
+        let senate = try XCTUnwrap(labels.firstIndex { $0.hasPrefix("Senate: 52 Yea, 47 Nay") }, "\(labels)")
+        XCTAssertEqual(labels[house + 1], caption, "right under the House tally: \(labels)")
+        XCTAssertTrue(labels[house + 2].hasPrefix("Representative "), "then the House list: \(labels)")
+        XCTAssertEqual(labels[senate + 1], caption, "right under the Senate tally: \(labels)")
+        XCTAssertTrue(labels[senate + 2].hasPrefix("Senator "), "then the Senate list: \(labels)")
+        for chamber in [CongressChamber.house, .senate] {
+            XCTAssertEqual(host.label(ofIdentifier: BillOfficialVotesSection.yourVoteIdentifier(for: chamber)), caption, "\(chamber)")
+        }
+        // Apart from the roll call: the tally and the members read as they do without a vote.
+        XCTAssertEqual(host.label(ofIdentifier: CongressChamberTallyView.identifier(for: .house)), "House: 231 Yea, 196 Nay, 2 present, 6 not voting. Passed.")
+        XCTAssertFalse(labels.contains { $0 != caption && $0.contains("Billboard") }, "\(labels)")
+        host.close()
+
+        let without = AccessibilityTreeText.Host(officialVotes(bill), size: CGSize(width: 375, height: 2400))
+        let plain = without.elements().map(\.label)
+        without.close()
+        XCTAssertFalse(plain.contains { $0.contains("Your vote on Billboard") }, "nothing without a vote: \(plain)")
+        XCTAssertEqual(plain, labels.filter { $0 != caption }, "the same section, less the two captions")
+        XCTAssertNil(BillOfficialVotesSection.yourVoteCaption(nil))
+
+        XCTAssertEqual(BillOfficialVotesSection.yourVoteCaption(.yea), "Your vote on Billboard: Yea")
+        XCTAssertEqual(BillOfficialVotesSection.yourVoteCaption(.nay), "Your vote on Billboard: Nay")
+        XCTAssertEqual(BillOfficialVotesSection.yourVoteCaption(.abstain), "Your vote on Billboard: Abstain")
+        XCTAssertEqual(BillOfficialVotesSection.yourVoteIdentifier(for: .house), "bill.congress.house.yourVote")
+    }
+
+    /// The caption over a chamber with no member list (the roll call's counts only): nothing, as there is no list to
+    /// caption.
+    func testHowCongressVotedShowsNoCaptionWithoutAMemberList() {
+        var bill = Self.documentBill(houseMembers: 0)
+        bill.officialVotes = nil
+        let host = AccessibilityTreeText.Host(officialVotes(bill, yourVote: .nay), size: CGSize(width: 375, height: 1200))
+        defer { host.close() }
+        let strings = host.strings()
+        XCTAssertTrue(strings.contains { $0.hasPrefix("House: 231 Yea, 196 Nay") }, "the counts show: \(strings)")
+        XCTAssertFalse(strings.contains { $0.contains("Your vote on Billboard") }, "\(strings)")
+    }
+
+    /// The section with and without the caption in light, dark and at AX5, attached for review: with a vote it is taller
+    /// by more than one caption band (one per chamber), and at AX5 in dark both captions are there under their ids. The
+    /// caption's look is the same for every vote: ink 2 on the page, no pixel in a vote colour, the same height for Yea,
+    /// Nay and Abstain.
+    func testHowCongressVotedYourVoteCaptionInLightDarkAndAX5() throws {
+        let manifest = try Self.yourMembersManifest()
+        let variants = [
+            Variant(scheme: .light, size: .large), Variant(scheme: .dark, size: .large),
+            Variant(scheme: .light, size: .accessibility5), Variant(scheme: .dark, size: .accessibility5)
+        ]
+        func section(_ vote: VoteType?) -> some View {
+            let service = FakeCongressService()
+            service.cachedManifest = manifest
+            return onDocument(BillOfficialVotesSection(bill: Self.billWithBothChambers(), userStateCode: "TX", userDistrictValue: "7", yourVote: vote))
+                .environmentObject(CongressMembersManifestStore(service: service))
+        }
+        for variant in variants {
+            var sectionHeights: [Bool: Int] = [:]
+            for vote in [VoteType.yea, nil] {
+                let image = try render(section(vote), variant: variant, width: 375)
+                attach(image, name: "how-congress-voted-\(vote == nil ? "no-vote" : "your-vote")-\(variant.name)")
+                XCTAssertEqual(image.width, 375)
+                sectionHeights[vote != nil] = image.height
+            }
+
+            let dark = variant.scheme == .dark
+            let voteColours = [BillboardPalette.voteYea, BillboardPalette.voteNay].map { $0.resolved(dark: dark) }
+            var heights = Set<Int>()
+            for vote in VoteType.allCases {
+                let caption = try XCTUnwrap(BillOfficialVotesSection.yourVoteCaption(vote))
+                let image = try render(onDocument(YourBillboardVoteCaption(text: caption).frame(width: 335)), variant: variant, width: 335)
+                attach(image, name: "how-congress-voted-caption-\(vote.rawValue)-\(variant.name)")
+                heights.insert(image.height)
+                let closest = try closestDistance(in: image, to: voteColours.map { (red: $0.red, green: $0.green, blue: $0.blue) })
+                XCTAssertGreaterThan(closest, 0.12, "no vote colour in \(caption) (\(variant.name))")
+            }
+            XCTAssertEqual(heights.count, 1, "the same look for every vote (\(variant.name)): \(heights)")
+
+            let withVote = try XCTUnwrap(sectionHeights[true])
+            let without = try XCTUnwrap(sectionHeights[false])
+            let band = try XCTUnwrap(heights.first)
+            XCTAssertGreaterThan(withVote - without, band, "a caption over each chamber's list (\(variant.name)): \(withVote) and \(without)")
+        }
+
+        let ax5 = AccessibilityTreeText.Host(
+            section(.yea).environment(\.dynamicTypeSize, .accessibility5).environment(\.colorScheme, .dark),
+            size: CGSize(width: 375, height: 9000)
+        )
+        defer { ax5.close() }
+        for chamber in [CongressChamber.house, .senate] {
+            XCTAssertEqual(ax5.label(ofIdentifier: BillOfficialVotesSection.yourVoteIdentifier(for: chamber)), "Your vote on Billboard: Yea", "AX5, dark: \(chamber)")
+        }
+    }
+
     // MARK: How Congress voted: your members (UX-39a)
 
     private static func manifestMember(_ id: String, _ name: String, chamber: String, state: String, district: Int? = nil, party: String) throws -> CongressMemberManifestItem {
@@ -2186,9 +2292,9 @@ final class BillDetailRenderTests: XCTestCase {
         ]
     }
 
-    /// The document bill with a Senate roll call too.
-    private static func billWithBothChambers() -> Bill {
-        var bill = documentBill(houseMembers: 4)
+    /// The document bill with a Senate roll call too; H.R. 1234 unless `guid` names another bill.
+    private static func billWithBothChambers(guid: String = "BILLS-119hr1234") -> Bill {
+        var bill = documentBill(houseMembers: 4, guid: guid)
         bill.officialVotes = Bill.OfficialVotesBreakdown(
             house: houseVote(members: 4),
             senate: Bill.OfficialChamberVote(
@@ -2743,6 +2849,7 @@ final class BillDetailRenderTests: XCTestCase {
             let host = AccessibilityTreeText.Host(page(BillDetail(billID: bill.id), billsStore: billsStore, voteStore: voteStore), size: CGSize(width: 390, height: 7000), settle: 0.5)
             defer { host.close() }
             let before = host.strings()
+            XCTAssertNil(position(of: "Your vote on Billboard", in: before), "no vote, no caption: \(before)")
             assertInOrder([
                 "House bill 1234. New.", "Clean Energy Reporting Act", "Official title:", "In the news", "Last updated",
                 BillSoWhatSection.title, BillBreakdownSection.title, "Who:",
@@ -2762,7 +2869,7 @@ final class BillDetailRenderTests: XCTestCase {
                 BillYourVoteSection.title, BillWatchCopy.rowTitle, "Why Yea? (optional)",
                 AfterVoteCopy.title, "Latest action: Subcommittee hearings held.", AfterVoteCopy.noRecordedVote(in: .senate),
                 BillDetail.doneTitle,
-                BillOfficialVotesSection.title, "House: 231 Yea, 196 Nay", BillCommitteesSection.title
+                BillOfficialVotesSection.title, "House: 231 Yea, 196 Nay", "Your vote on Billboard: Yea", BillCommitteesSection.title
             ], in: after, "after the vote")
             XCTAssertNil(position(of: AfterVoteCopy.representativesTitle, in: after), "the profile has not loaded: \(after)")
             XCTAssertEqual(host.label(ofIdentifier: BillDetail.doneIdentifier), BillDetail.doneTitle)
@@ -2772,6 +2879,54 @@ final class BillDetailRenderTests: XCTestCase {
             ] {
                 XCTAssertNil(position(of: gone, in: after), "\(gone) after the vote: \(after)")
             }
+        }
+    }
+
+    /// How Congress voted on the real page finds the vote by companion group (UX-41 concept 2): a Nay held on S. 456
+    /// captions each roll call on the page of H.R. 900, its pair and the group's primary, which holds no vote of its own
+    /// (either member's page shows the primary's bill); the page of an unrelated bill with its own roll calls has no
+    /// caption.
+    func testThePageCaptionsHowCongressVotedWithItsCompanionGroupsVote() async throws {
+        let house = "BILLS-119hr900"
+        let senate = "BILLS-119s456"
+        let unrelated = Self.billWithBothChambers()
+        let group = BillCompanionGroup(primaryGuid: house, memberGuids: [house, senate], relationship: "identical")
+        let (billsStore, voteStore, scope) = await makeCompanionStore(
+            bills: [Self.billWithBothChambers(guid: house), Self.billWithBothChambers(guid: senate), unrelated],
+            groups: [group]
+        )
+        await voteStore.setVote(billId: senate, vote: .nay)
+        XCTAssertNil(voteStore.heldVote(for: house), "precondition: no vote on H.R. 900 itself")
+        XCTAssertEqual(billsStore.heldVote(forBillGUID: house), .nay, "precondition: the pair's vote")
+
+        let pair = pageLabels(UUID.deterministic(from: house), billsStore: billsStore, voteStore: voteStore)
+        let caption = "Your vote on Billboard: Nay"
+        let houseTally = try XCTUnwrap(pair.labels.firstIndex { $0.hasPrefix("House: 231 Yea, 196 Nay") }, "\(pair.labels)")
+        let senateTally = try XCTUnwrap(pair.labels.firstIndex { $0.hasPrefix("Senate: 52 Yea, 47 Nay") }, "\(pair.labels)")
+        XCTAssertEqual(pair.labels[houseTally + 1], caption, "right under the House tally: \(pair.labels)")
+        XCTAssertEqual(pair.labels[senateTally + 1], caption, "right under the Senate tally: \(pair.labels)")
+        XCTAssertEqual(pair.captions, [caption, caption], "by id, House then Senate")
+
+        let other = pageLabels(unrelated.id, billsStore: billsStore, voteStore: voteStore)
+        XCTAssertNotNil(other.labels.firstIndex { $0.hasPrefix("Senate: 52 Yea, 47 Nay") }, "its own roll calls: \(other.labels)")
+        XCTAssertFalse(other.labels.contains { $0.contains("Your vote on Billboard") }, "not the pair's vote: \(other.labels)")
+        XCTAssertEqual(other.captions, [nil, nil])
+        await settleBillsCache(scope: scope)
+    }
+
+    /// The labels VoiceOver stops on, in order, on the page of `billID` offline, and the How Congress voted captions by
+    /// their ids (House, then Senate).
+    private func pageLabels(_ billID: UUID, billsStore: BillsStore, voteStore: BillVoteStore) -> (labels: [String], captions: [String?]) {
+        let offline = APIClient(transport: { _ in throw URLError(.notConnectedToInternet) })
+        return APIClient.$current.withValue(offline) {
+            let host = AccessibilityTreeText.Host(
+                page(BillDetail(billID: billID), billsStore: billsStore, voteStore: voteStore),
+                size: CGSize(width: 390, height: 9000),
+                settle: 0.5
+            )
+            defer { host.close() }
+            let captions = [CongressChamber.house, .senate].map { host.label(ofIdentifier: BillOfficialVotesSection.yourVoteIdentifier(for: $0)) }
+            return (host.elements().map(\.label), captions)
         }
     }
 
@@ -4088,6 +4243,37 @@ final class BillDetailRenderTests: XCTestCase {
         XCTAssertEqual(sample.red, expected.red, accuracy: accuracy, "red: \(message)", file: file, line: line)
         XCTAssertEqual(sample.green, expected.green, accuracy: accuracy, "green: \(message)", file: file, line: line)
         XCTAssertEqual(sample.blue, expected.blue, accuracy: accuracy, "blue: \(message)", file: file, line: line)
+    }
+
+    /// The least distance (the largest channel difference, 0 to 1) between any pixel of `image` in sRGB and any of
+    /// `colours`.
+    private func closestDistance(in image: CGImage, to colours: [BillboardColorMath.RGB]) throws -> Double {
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let width = image.width
+        let height = image.height
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        let drawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(
+                data: buffer.baseAddress,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: width * 4,
+                space: space,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        XCTAssertTrue(drawn, "bitmap context")
+        var closest = 1.0
+        for index in stride(from: 0, to: bytes.count, by: 4) {
+            let pixel = (Double(bytes[index]) / 255, Double(bytes[index + 1]) / 255, Double(bytes[index + 2]) / 255)
+            for colour in colours {
+                closest = min(closest, max(abs(pixel.0 - colour.red), abs(pixel.1 - colour.green), abs(pixel.2 - colour.blue)))
+            }
+        }
+        return closest
     }
 
     /// The sRGB colour of one pixel, `x` and `y` from the top left.

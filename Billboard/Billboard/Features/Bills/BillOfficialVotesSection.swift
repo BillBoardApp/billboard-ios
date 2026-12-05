@@ -3,23 +3,44 @@ import SwiftUI
 // MARK: - How Congress voted (spec 4.45)
 //
 // The bill page's official roll calls: each chamber's tally, then how its members voted, with the user's own
-// members tagged (UX-39a). Official Congress data, not other users' votes, so INT-11 does not seal them.
-// `CongressSplitBar`, which its tallies draw, is in `BillDetailStatsSections.swift`.
+// members tagged (UX-39a) and the user's own Billboard vote in a caption above each chamber's list (UX-41 concept 2).
+// Official Congress data, not other users' votes, so INT-11 does not seal them. `CongressSplitBar`, which its tallies
+// draw, is in `BillDetailStatsSections.swift`.
 
 /// How Congress voted (spec 4.45): each chamber's roll call as a tally in the TallySheet style, then how
 /// its members voted, the user's representatives first, tagged "Your senator" or "Your representative"
 /// (UX-39a), each only in their own chamber's roll call (`YourMembersOnRollCalls`). A member in the members
 /// manifest opens their page; one who has left Congress stays a plain row. Official Congress data, so never
 /// sealed (INT-11 gates only other Billboard users' votes).
+///
+/// When the user holds a vote on the bill, a caption above each chamber's member list says it: "Your vote on
+/// Billboard: Yea" (UX-41 concept 2, approved 2026-11-23). It is the user's own vote from this device's vote store
+/// (`yourVote`), never anything from the roll call, in a band of its own between dotted rules, apart from the tally
+/// above and the official list below. The same look for every vote and every outcome: `caption` in ink 2, no vote
+/// colour, no symbol. Nothing without a vote.
 struct BillOfficialVotesSection: View {
     let bill: Bill
     let userStateCode: String
     let userDistrictValue: String
+    /// The user's own vote on the bill, Abstain included, as this device's vote store holds it, found by companion group
+    /// (`BillsStore.heldVote(forBillGUID:)`); nil when there is none, and then no caption shows.
+    var yourVote: VoteType?
     var showsRule = true
     /// When the page is drawn, which says whether the bill's Congress has ended; nil is now. Tests pin it.
     var now: Date?
 
     static let title = "How Congress voted"
+
+    /// "Your vote on Billboard: Yea" or "…: Nay" (UX-41 concept 2, approved 2026-11-23), or "…: Abstain" (approved
+    /// 2026-12-04); nil without a vote.
+    static func yourVoteCaption(_ vote: VoteType?) -> String? {
+        vote.map { "Your vote on Billboard: \(VoteChoice($0).title)" }
+    }
+
+    /// The caption's id in each chamber: "bill.congress.house.yourVote".
+    static func yourVoteIdentifier(for chamber: CongressChamber) -> String {
+        "\(CongressChamberTallyView.identifier(for: chamber)).yourVote"
+    }
 
     @EnvironmentObject private var congressManifestStore: CongressMembersManifestStore
     @State private var showAllHouseVotes = false
@@ -126,6 +147,10 @@ struct BillOfficialVotesSection: View {
             let defaultCount = defaultVisibleMemberCount(for: members, roles: roles)
             let visible = showAll.wrappedValue ? members : Array(members.prefix(defaultCount))
             VStack(alignment: .leading, spacing: 0) {
+                if let caption = Self.yourVoteCaption(yourVote) {
+                    YourBillboardVoteCaption(text: caption)
+                        .accessibilityIdentifier(Self.yourVoteIdentifier(for: chamber))
+                }
                 ForEach(Array(visible.enumerated()), id: \.element.id) { index, member in
                     if index > 0 {
                         HairlineRule()
@@ -181,6 +206,28 @@ struct BillOfficialVotesSection: View {
     }
 
     static let showFewerTitle = "Show fewer"
+}
+
+/// The user's own Billboard vote above a chamber's member list (UX-41 concept 2): "Your vote on Billboard: Yea" in
+/// `caption`, ink 2, in its own band between two dotted rules, which set it apart from the official roll call on both
+/// sides: the chamber's tally and result above, its member list below. No vote colour and no symbol, so it looks the
+/// same whatever the vote and whatever Congress did. VoiceOver reads it as printed.
+struct YourBillboardVoteCaption: View {
+    let text: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            DottedRule()
+            Text(text)
+                .textRole(.caption)
+                .foregroundStyle(BillboardColors.secondaryText)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, BillboardStyle.Space.s)
+            DottedRule()
+        }
+    }
 }
 
 /// One chamber's roll call: the official Yea and Nay totals, and Present and Not voting when the roll call
