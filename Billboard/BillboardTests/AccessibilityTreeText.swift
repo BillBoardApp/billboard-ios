@@ -300,10 +300,16 @@ enum AccessibilityTreeText {
             return performed
         }
 
-        /// Takes the window down and turns automation off.
+        /// Takes the window down and turns automation off: dismisses what the view presents (a sheet), hides the
+        /// window, empties it and takes it off the test host's scene now rather than when the test lets go of the
+        /// host, so no page from this test stays on the screen while later tests read theirs.
         func close() {
+            if controller.presentedViewController != nil {
+                controller.dismiss(animated: false)
+            }
             window.isHidden = true
             window.rootViewController = nil
+            window.windowScene = nil
             AccessibilityTreeText.setAutomationEnabled?(0)
         }
     }
@@ -392,7 +398,10 @@ enum AccessibilityTreeText {
         [controller as? UINavigationController].compactMap { $0 } + controller.children.flatMap { navigationControllers(in: $0) }
     }
 
-    /// `object`'s accessibility elements, then its subviews.
+    /// `object`'s accessibility elements, then its subviews, without UIKit spinners. SwiftUI draws a `ProgressView`
+    /// with a `UIActivityIndicatorView`, which reports UIKit's own words ("In progress", and "1" while it spins)
+    /// even where the view hides the spinner from VoiceOver, and twice in gate runs (2026-12-03 and 2026-12-04)
+    /// text drawn in other windows came in after it. SwiftUI's own element already says what the spinner means.
     private static func children(of object: NSObject) -> [NSObject] {
         var out: [NSObject] = []
         if let elements = object.accessibilityElements {
@@ -406,14 +415,19 @@ enum AccessibilityTreeText {
         if let view = object as? UIView {
             out += view.subviews
         }
-        return out
+        return out.filter { !($0 is UIActivityIndicatorView) }
     }
 
+    /// Adds the label, value and hint of `object` and of everything under it. A UIKit view is read only when it is
+    /// an accessibility element, as VoiceOver reads it; SwiftUI's elements and containers are not views and are
+    /// always read.
     private static func collect(_ object: NSObject, into found: inout [String], seen: inout Set<ObjectIdentifier>, depth: Int) {
         guard depth < 60, seen.insert(ObjectIdentifier(object)).inserted else { return }
-        for value in [object.accessibilityLabel, object.accessibilityValue, object.accessibilityHint] {
-            if let value, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                found.append(value)
+        if !(object is UIView) || object.isAccessibilityElement {
+            for value in [object.accessibilityLabel, object.accessibilityValue, object.accessibilityHint] {
+                if let value, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    found.append(value)
+                }
             }
         }
         for child in children(of: object) {

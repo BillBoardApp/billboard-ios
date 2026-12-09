@@ -37,6 +37,8 @@ enum HostedRender {
         defer {
             window.isHidden = true
             window.rootViewController = nil
+            // Off the scene now, not when the window is freed, so later tests' reads never meet this page.
+            window.windowScene = nil
         }
         host.view.frame = window.bounds
         host.view.layoutIfNeeded()
