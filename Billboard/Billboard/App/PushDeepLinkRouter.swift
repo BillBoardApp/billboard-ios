@@ -283,7 +283,6 @@ struct PushDeepLinkRouter: ViewModifier {
             PendingPushDeepLink.clear()
 
             // Deep link straight to bill detail (alerts are no longer a first-class UI).
-            readState.markBillAlertRead(alert.id)
             billAlertsStore.remove(alert.id)
             guard let resolvedBillId else { return }
             let routeTarget = billsStore.deepLinkTarget(forGUID: resolvedBillId)
@@ -476,7 +475,6 @@ struct PushDeepLinkRouter: ViewModifier {
 
             billAlertsStore.ingest(built)
 
-            readState.markBillAlertRead(built.id)
             billAlertsStore.remove(built.id)
 
             guard let billId else {

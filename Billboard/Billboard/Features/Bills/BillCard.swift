@@ -12,6 +12,8 @@ struct BillCard: View {
     @EnvironmentObject private var userStore: UserStore
     /// Set where the card stands for a companion group (APPF-23): Home, search and the quick lists.
     @Environment(\.billCardCompanions) private var companionsByBillID
+    /// The history-window setting, which decides whether a New bill shows NEW (UX-29).
+    @Environment(\.billNewStampWindow) private var newStampWindow
 
     var body: some View {
         BillSlip(
@@ -20,7 +22,8 @@ struct BillCard: View {
                 profile: userStore.profile,
                 companion: companionsByBillID[bill.id],
                 numberSubtitle: numberSubtitle,
-                sponsor: BillSlipContent.Sponsor(sponsorOf: bill)
+                sponsor: BillSlipContent.Sponsor(sponsorOf: bill),
+                newWindow: newStampWindow
             )
         )
     }
@@ -120,11 +123,15 @@ struct BillSlipContent: Equatable {
     var isWatched = false
     /// A second docket line naming the bill's companions: "Identical to H.R. 900".
     var subtitle: String? = nil
-    /// Up to three interest tags, after the "Identical bills" tag of a group.
+    /// Up to three interest tags, after the "Identical bills" tag of a group, then the Ceremonial tag of a ceremonial
+    /// resolution (UX-29).
     var tags: [IndexTag.Kind] = []
     var sponsor: Sponsor? = nil
     /// When the bill's record was last stored (`Bill.storedAt`): the bill page's "Last updated" date.
     var lastUpdated: Date? = nil
+    /// False when the bill (or the group's status lead) is New but was not introduced inside the history-window
+    /// setting: the slip then has no stamp, and its sentence no status word (UX-29, approved 2026-11-23).
+    var showsNewStamp = true
 
     /// The most interest tags a slip shows (In the news, Member you follow, the topic, the life areas).
     static let maximumInterestTags = 3
@@ -141,7 +148,8 @@ struct BillSlipContent: Equatable {
         subtitle: String? = nil,
         tags: [IndexTag.Kind] = [],
         sponsor: Sponsor? = nil,
-        lastUpdated: Date? = nil
+        lastUpdated: Date? = nil,
+        showsNewStamp: Bool = true
     ) {
         self.title = title
         self.numbers = numbers
@@ -155,17 +163,21 @@ struct BillSlipContent: Equatable {
         self.tags = tags
         self.sponsor = sponsor
         self.lastUpdated = lastUpdated
+        self.showsNewStamp = showsNewStamp
     }
 
     /// The slip of `bill` for a reader with `profile`. A companion group's slip (`companion`) shows
-    /// every member's number, the group's status lead and the "Identical bills" tag. `now` decides whether the
-    /// bill's Congress has ended and whether it is an older Congress's (REL-46).
+    /// every member's number, the group's status lead and the "Identical bills" tag. A ceremonial resolution's slip
+    /// ends its tags with "Ceremonial" (UX-29). `newWindow` is the history-window setting: a New bill (or a group led by
+    /// a New member) shows NEW only when it was introduced inside it (`DocketStampInputs`). `now` decides that, and
+    /// whether the bill's Congress has ended and is an older Congress's (REL-46).
     init(
         bill: Bill,
         profile: UserProfile,
         companion: BillCompanionDisplay? = nil,
         numberSubtitle: String? = nil,
         sponsor: Sponsor? = nil,
+        newWindow: BillboardHistoryWindow = .default,
         now: Date = CongressCalendar.now()
     ) {
         var tags: [IndexTag.Kind] = []
@@ -173,21 +185,25 @@ struct BillSlipContent: Equatable {
             tags.append(companion.isIdentical ? .identicalBills : .custom(title: companion.tag, systemImage: "doc.on.doc", spoken: nil))
         }
         tags += Array(Self.interestTags(for: bill, profile: profile).prefix(Self.maximumInterestTags))
+        if bill.isCeremonial {
+            tags.append(.ceremonial)
+        }
 
-        let lead = companion?.statusLead
+        let stamp = DocketStampInputs(bill: bill, lead: companion?.statusLead, newWindow: newWindow, now: now)
         self.init(
             title: bill.title,
             numbers: companion?.numbers ?? bill.officialBillNumber.map { [$0] } ?? [],
-            status: lead?.status ?? bill.billStatus,
-            vetoed: lead?.vetoed ?? bill.isVetoed,
-            endedCongress: lead.map(\.endedCongress) ?? bill.endedCongress(at: now),
+            status: stamp.status,
+            vetoed: stamp.vetoed,
+            endedCongress: stamp.endedCongress,
             congressTag: bill.olderCongressTag(at: now),
-            companionLead: lead.flatMap { $0.isPrimary ? nil : $0.billNumber },
+            companionLead: stamp.companionLead,
             isWatched: bill.userWatched || companion?.isWatched == true,
             subtitle: numberSubtitle.flatMap { $0.isEmpty ? nil : $0 },
             tags: tags,
             sponsor: sponsor,
-            lastUpdated: FlexibleISO8601.parse(bill.storedAt)
+            lastUpdated: FlexibleISO8601.parse(bill.storedAt),
+            showsNewStamp: stamp.showsNew
         )
     }
 
@@ -234,9 +250,9 @@ struct BillSlipContent: Equatable {
             .filter { !$0.isEmpty }
     }
 
-    /// The stamp in the docket line.
-    var stamp: StatusStamp.Kind {
-        .docket(status: status, vetoed: vetoed, endedCongress: endedCongress, companionLead: companionLead)
+    /// The stamp in the docket line; nil for a New bill introduced before the history-window setting (UX-29).
+    var stamp: StatusStamp.Kind? {
+        .docket(status: status, vetoed: vetoed, endedCongress: endedCongress, companionLead: companionLead, showsNew: showsNewStamp)
     }
 
     /// The binoculars mark shows: a watched bill whose status is Updated.
@@ -260,14 +276,17 @@ struct BillSlipContent: Equatable {
     /// 1234. New. In the news. Topic: Energy. Sponsor: Representative Jordan Ellis, Republican, Texas's 7th
     /// district. Last updated October 14."
     /// Bill numbers are spoken ("House bill 1234", spec 1.7), an older bill's with its Congress ("House bill 1, 119th
-    /// Congress"). Never a vote.
+    /// Congress"). A slip with no stamp has no status word: "Clean Energy Reporting Act. House bill 1234. Topic:
+    /// Energy. …" (UX-29). Never a vote.
     func accessibilityLabel(now: Date = Date(), locale: Locale = .current, timeZone: TimeZone = .current) -> String {
         var sentences = [title]
         if !numbers.isEmpty {
             let spoken = BillDisplayFormatting.naturalList(numbers.map(SpokenForm.billNumber))
             sentences.append(SpokenForm.withCongress(spoken, congressTag: congressTag))
         }
-        sentences.append(stamp.spokenWord)
+        if let stamp {
+            sentences.append(stamp.spokenWord)
+        }
         if showsWatchedMark {
             sentences.append("Watching")
         }
@@ -396,7 +415,8 @@ struct BillSlip: View {
                 endedCongress: content.endedCongress,
                 congressTag: content.congressTag,
                 companionLead: content.companionLead,
-                isWatched: content.isWatched
+                isWatched: content.isWatched,
+                showsNewStamp: content.showsNewStamp
             )
         } else {
             DocketLine(
@@ -407,7 +427,8 @@ struct BillSlip: View {
                 endedCongress: content.endedCongress,
                 congressTag: content.congressTag,
                 companionLead: content.companionLead,
-                isWatched: content.isWatched
+                isWatched: content.isWatched,
+                showsNewStamp: content.showsNewStamp
             )
         }
         if let subtitle = content.subtitle {
@@ -568,12 +589,25 @@ private nonisolated struct BillCardCompanionsKey: EnvironmentKey {
     static let defaultValue: [UUID: BillCompanionDisplay] = [:]
 }
 
+private nonisolated struct BillNewStampWindowKey: EnvironmentKey {
+    static let defaultValue = BillboardHistoryWindow.default
+}
+
 extension EnvironmentValues {
     /// The companion groups the `BillCard`s below stand for, by the card bill's id (APPF-23). Empty
     /// (the default) shows every card as its own bill, as member pages and insights do.
     var billCardCompanions: [UUID: BillCompanionDisplay] {
         get { self[BillCardCompanionsKey.self] }
         set { self[BillCardCompanionsKey.self] = newValue }
+    }
+
+    /// The history-window setting, against which every slip and the bill page decide whether a New bill shows NEW
+    /// (UX-29, approved 2026-11-23): NEW only on a bill introduced inside it. `TabsBar` sets it from the setting for
+    /// every tab; it is never the window the Bills list was widened to for the session. The default is the setting's
+    /// default, 1 week.
+    var billNewStampWindow: BillboardHistoryWindow {
+        get { self[BillNewStampWindowKey.self] }
+        set { self[BillNewStampWindowKey.self] = newValue }
     }
 }
 
@@ -598,6 +632,15 @@ extension EnvironmentValues {
                 lastUpdated: Date()
             ))
             BillSlip(content: BillSlipContent(title: "Heritage Month Act", numbers: ["H.R. 498"], status: .finalized, lastUpdated: Date()))
+            BillSlip(content: BillSlipContent(
+                title: "Designating the week of October 5 as National Library Week",
+                numbers: ["H.Res. 345"],
+                status: .new,
+                tags: [.ceremonial],
+                sponsor: .init(name: "Jordan Ellis", party: .republican),
+                lastUpdated: Date(),
+                showsNewStamp: false
+            ))
         }
         .padding(16)
     }

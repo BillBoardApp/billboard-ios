@@ -219,6 +219,33 @@ final class AX5WordBreakRenderTests: XCTestCase {
         }
     }
 
+    // MARK: - The Ceremonial tag (UX-29)
+
+    /// The CEREMONIAL tag on a Bills slip on 375 pt (the 16 pt list gutter and the slip's 16 pt sides) keeps its word
+    /// whole at every accessibility size, with and without Bold Text: the word on one line is narrower than the room
+    /// inside the tag's 7 pt sides, so it never breaks as CEREMONIA / L, whether the glyph sits beside it or above it;
+    /// and the tag fits the slip. The slip is rendered at AX3 and AX5, light and dark, and at AX5 with Bold Text.
+    func testTheCeremonialTagKeepsItsWordWholeAtAccessibilitySizes() throws {
+        let slipColumn = Self.screenWidth - 2 * BillboardStyle.Space.l - 2 * BillSlip.sidePadding
+        for (size, weight) in Self.wordCases {
+            let name = Self.caseName(size, weight)
+            let word = indexTagWordWidth(IndexTag.Kind.ceremonial.title, size: size, weight: weight)
+            XCTAssertLessThanOrEqual(word, slipColumn - 2 * 7, "\(name): CEREMONIAL is \(word) pt wide")
+            let tag = indexTagSize(.ceremonial, width: slipColumn, size: size, weight: weight)
+            XCTAssertLessThanOrEqual(tag.width, slipColumn + 0.5, "\(name): \(tag)")
+        }
+        let slip = BillSlip(content: BillSlipContent(
+            title: "Designating the week of October 5 as National Library Week", numbers: ["H.Res. 345"], status: .new,
+            tags: [.memberYouFollow, .ceremonial], showsNewStamp: false
+        ))
+        .padding(.horizontal, BillboardStyle.Space.l)
+        .background(BillboardColors.background)
+        for variant in Self.accessibility {
+            let image = try render(slip, variant: variant)
+            record(image, name: "ceremonial-slip-375-\(variant.name)", digest: false)
+        }
+    }
+
     /// Both panels at AX3 and AX5 on 375 pt, light and dark; at the default and xxxLarge sizes for the before-and-after
     /// proof.
     func testBothPanelsRenderOnA375ptPhone() throws {
@@ -376,6 +403,28 @@ final class AX5WordBreakRenderTests: XCTestCase {
     }
 
     /// The height of `text` in the button role at `size`, with or without Bold Text, at the Follow label's scale.
+    /// The width of `word` on one line in an index tag's word role at `size`, with or without Bold Text.
+    private func indexTagWordWidth(_ word: String, size: DynamicTypeSize, weight: LegibilityWeight) -> CGFloat {
+        let controller = UIHostingController(
+            rootView: Text(word)
+                .textRole(IndexTag.wordRole(at: size))
+                .fixedSize()
+                .environment(\.dynamicTypeSize, size)
+                .environment(\.legibilityWeight, weight)
+        )
+        return controller.sizeThatFits(in: CGSize(width: 2000, height: 2000)).width
+    }
+
+    /// An index tag of `kind` offered `width` at `size`, with or without Bold Text.
+    private func indexTagSize(_ kind: IndexTag.Kind, width: CGFloat, size: DynamicTypeSize, weight: LegibilityWeight) -> CGSize {
+        let controller = UIHostingController(
+            rootView: IndexTag(kind)
+                .environment(\.dynamicTypeSize, size)
+                .environment(\.legibilityWeight, weight)
+        )
+        return controller.sizeThatFits(in: CGSize(width: width, height: 2000))
+    }
+
     private func textHeight(_ text: String, size: DynamicTypeSize, weight: LegibilityWeight) -> CGFloat {
         let controller = UIHostingController(
             rootView: Text(text)

@@ -510,7 +510,7 @@ final class BillsStore: ObservableObject {
     nonisolated static let vetoedFlagFullLoadKeyBase = "BillsStore.vetoedFlagFullLoad.v1"
 
     /// Whether the one-time full load can change a bill the store holds (UX-51). Every bill the manifest lists
-    /// takes its row's veto flag on each apply (`applyingManifestVetoed`), and the only bills the store keeps
+    /// takes its row's veto flag on each apply (`applyingManifestRowFacts`), and the only bills the store keeps
     /// outside the manifest's window are voted and watched ones (`mergeIncomingBillsPreservingProtected`). So it
     /// can matter after an update (`earlierManifestCacheFound`), or when the store holds a voted or watched bill
     /// the manifest does not list: one restored from the bills cache that is outside the window. Never when the
@@ -528,7 +528,7 @@ final class BillsStore: ObservableObject {
     }
 
     /// UX-51 (project decision 2026-11-19), once per install and user after the update to 1.3: loads the full
-    /// manifest, so every bill the store holds takes its row's veto flag (`applyingManifestVetoed`). Bills held
+    /// manifest, so every bill the store holds takes its row's veto flag (`applyingManifestRowFacts`). Bills held
     /// from 1.2 have no flag, and a windowed load reaches only the bills in its window: a voted or watched
     /// vetoed bill outside it would otherwise keep FAILED on its card and its page, since opening a bill held as
     /// hydrated does not fetch it again.
@@ -651,7 +651,7 @@ final class BillsStore: ObservableObject {
         var mergedBills = changes.mergedBills
         var resolvedActiveManifestBills = changes.resolvedActiveManifestBills
         if billsRevision != computed.billsRevision {
-            mergedBills = Self.applyingManifestVetoed(update.manifest, to: Self.mergeIncomingBillsPreservingProtected(
+            mergedBills = Self.applyingManifestRowFacts(update.manifest, to: Self.mergeIncomingBillsPreservingProtected(
                 changes.visibleEntries.map(\.placeholderBill),
                 existing: bills,
                 source: .manifestRow

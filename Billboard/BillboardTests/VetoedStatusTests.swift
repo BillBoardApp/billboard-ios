@@ -263,7 +263,7 @@ final class VetoedStatusTests: XCTestCase {
 
         let slip = BillSlipContent(bill: members[0], profile: .placeholder(), companion: BillCompanionDisplay(group: group, statusLead: lead))
         XCTAssertEqual(slip.stamp, .companionLead(number: "H.R. 10", status: .failed, vetoed: true))
-        XCTAssertEqual(slip.stamp.word, "H.R. 10 Vetoed")
+        XCTAssertEqual(slip.stamp?.word, "H.R. 10 Vetoed")
         XCTAssertTrue(slip.accessibilityLabel().contains("House bill 10 vetoed"), slip.accessibilityLabel())
     }
 

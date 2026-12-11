@@ -330,7 +330,7 @@ struct CongressMemberRecordBillRow: View {
     var now: Date = CongressCalendar.now()
 
     private var stampKind: StatusStamp.Kind? {
-        bill.status.map { StatusStamp.Kind.docket(status: $0, vetoed: bill.vetoed, endedCongress: bill.endedCongress(at: now)) }
+        bill.status.flatMap { StatusStamp.Kind.docket(status: $0, vetoed: bill.vetoed, endedCongress: bill.endedCongress(at: now)) }
     }
 
     var accessibilityLabel: String {

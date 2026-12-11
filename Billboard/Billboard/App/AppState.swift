@@ -91,11 +91,11 @@ struct BillboardHistoryWindow: RawRepresentable, Hashable, CaseIterable, Identif
         self.rawValue = max(7, rawValue)
     }
 
-    static let oneWeek = BillboardHistoryWindow(rawValue: 7)
-    static let twoWeeks = BillboardHistoryWindow(rawValue: 14)
-    static let threeWeeks = BillboardHistoryWindow(rawValue: 21)
-    static let fourWeeks = BillboardHistoryWindow(rawValue: 28)
-    static let maxExpanded = BillboardHistoryWindow(rawValue: 364)
+    nonisolated static let oneWeek = BillboardHistoryWindow(rawValue: 7)
+    nonisolated static let twoWeeks = BillboardHistoryWindow(rawValue: 14)
+    nonisolated static let threeWeeks = BillboardHistoryWindow(rawValue: 21)
+    nonisolated static let fourWeeks = BillboardHistoryWindow(rawValue: 28)
+    nonisolated static let maxExpanded = BillboardHistoryWindow(rawValue: 364)
 
     static let allCases: [BillboardHistoryWindow] = [.oneWeek, .twoWeeks, .threeWeeks, .fourWeeks]
 
@@ -122,13 +122,13 @@ struct BillboardHistoryWindow: RawRepresentable, Hashable, CaseIterable, Identif
         TimeInterval(rawValue * 24 * 60 * 60)
     }
 
-    static let `default`: BillboardHistoryWindow = .oneWeek
+    nonisolated static let `default`: BillboardHistoryWindow = .oneWeek
 
     static var current: BillboardHistoryWindow {
         from(rawValue: UserDefaults.standard.integer(forKey: BillboardDisplayStorage.historyWindowDaysKey))
     }
 
-    static func from(rawValue: Int) -> BillboardHistoryWindow {
+    nonisolated static func from(rawValue: Int) -> BillboardHistoryWindow {
         rawValue > 0 ? BillboardHistoryWindow(rawValue: rawValue) : .default
     }
 

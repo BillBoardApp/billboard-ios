@@ -224,11 +224,16 @@ final class CompanionGroupIndexTests: XCTestCase {
     func testHomeShowsOneCardPerGroupOnThePrimaryWhenOnlyTheOtherMemberIsInTheWindow() throws {
         let profile = UserProfile.placeholder()
         let old = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-60 * 24 * 60 * 60))
+        // Introduced today, so each New card carries NEW and counts on the badge (UX-29).
         let bills = [
             priorityBill(Self.senate, storedAt: recent(1)),
             priorityBill(Self.house, storedAt: old),
             priorityBill("BILLS-119hr1", storedAt: recent(2))
-        ]
+        ].map { bill in
+            var introduced = bill
+            introduced.manifestFacts = BillsManifestItem.Facts(introducedDate: EasternDay.key(for: CongressCalendar.now()))
+            return introduced
+        }
         let input = BillBoardDerivedCollections.Input(
             bills: bills,
             dismissedBillIDs: [],
@@ -247,7 +252,7 @@ final class CompanionGroupIndexTests: XCTestCase {
         XCTAssertEqual(card.memberBills.map(\.guid), [Self.house, Self.senate])
         XCTAssertEqual(card.companionNumbersLabel, "H.R. 900 · S. 456")
         XCTAssertEqual(card.date, FlexibleISO8601.parse(bills[0].storedAt), "the card is dated by the member that moved")
-        XCTAssertEqual(derived.snapshot.newCount, 2)
+        XCTAssertEqual(derived.badgeCount, 2, "one per card")
 
         // Without the index: one card per bill, and the out-of-window House bill is not shown.
         let perBill = BillBoardDerivedCollections.derive(from: BillBoardDerivedCollections.Input(

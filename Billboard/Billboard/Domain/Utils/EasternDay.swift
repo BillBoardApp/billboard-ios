@@ -18,6 +18,15 @@ nonisolated enum EasternDay {
         return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
     }
 
+    /// The Eastern calendar day `days` days before the one `date` falls on: "2026-10-21" for 7 days before any time on
+    /// 2026-10-28. Counted in calendar days, so a clock change between them moves nothing.
+    static func key(daysBefore days: Int, _ date: Date) -> String {
+        let calendar = calendar
+        let start = calendar.startOfDay(for: date)
+        let earlier = calendar.date(byAdding: .day, value: -days, to: start) ?? start.addingTimeInterval(-Double(days) * 24 * 3600)
+        return key(for: earlier)
+    }
+
     /// The Eastern midnight that starts the day after `date`'s (a 23- or 25-hour day across a clock change).
     static func nextStart(after date: Date) -> Date {
         let calendar = calendar
