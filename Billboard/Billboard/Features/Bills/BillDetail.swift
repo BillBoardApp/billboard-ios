@@ -1427,12 +1427,15 @@ private struct BillDetailContent: View {
                 }
 
                 // The official roll calls: never sealed (INT-11 seals only other users' votes). The user's own vote,
-                // from this device's vote store by companion group, captions each chamber's list (UX-41 concept 2).
+                // from this device's vote store by companion group, captions each chamber's list (UX-41 concept 2). A
+                // chamber that passed the bill without a recorded vote says so, read with the group's other members as
+                // What happens next reads them.
                 BillOfficialVotesSection(
                     bill: bill,
                     userStateCode: userStateCode,
                     userDistrictValue: userDistrictValue,
-                    yourVote: billGuid.flatMap { billsStore.heldVote(forBillGUID: $0) }
+                    yourVote: billGuid.flatMap { billsStore.heldVote(forBillGUID: $0) },
+                    companions: afterVoteCompanions
                 )
 
                 // Committees (summary + activities)
@@ -1748,7 +1751,7 @@ extension BillDetailContent {
     }
 
     /// A companion group's other members, each its loaded bill with details or nil while it is not (In Congress loads
-    /// them): a chamber's roll call may sit on one.
+    /// them): a chamber's roll call may sit on one. What happens next and How Congress voted both read them.
     fileprivate var afterVoteCompanions: [Bill?] {
         guard let companionGroup else { return [] }
         let shown = billsStore.companionGroupIndex.memberGuid(for: bill)
