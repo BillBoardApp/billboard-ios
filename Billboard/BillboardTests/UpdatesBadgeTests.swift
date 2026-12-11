@@ -44,20 +44,25 @@ final class UpdatesBadgeTests: XCTestCase {
     /// Bills that passed or failed, and new and updated ones, count on Bills only: the Updates badge has no input for
     /// them, nor for the alerts pushes leave.
     func testNothingButTheRowsAndTheBriefCountsOnUpdates() {
+        // A Passed bill that has passed only the House is back on Bills, stamped PASSED HOUSE (UX-38); one whose row
+        // says nothing of its passage (H.R. 1) stays off.
+        var oneChamber = bill("BILLS-119hr6", .passed)
+        oneChamber.manifestFacts = BillsManifestItem.Facts(introducedDate: "2026-09-02", passedHouseOn: "2026-11-18")
         let bills: [Bill] = [
             bill("BILLS-119hr1", .passed),
             bill("BILLS-119hr2", .failed),
             bill("BILLS-119hr3", .finalized),
             bill("BILLS-119hr4", .new),
-            bill("BILLS-119hr5", .updated)
+            bill("BILLS-119hr5", .updated),
+            oneChamber
         ]
         let counts = TabBadgeCalculator.counts(for: snapshot(bills: bills, unseen: 0, brief: 0))
         XCTAssertEqual(counts.updates, 0)
-        XCTAssertEqual(counts.home, 2, "the Bills badge counts the new and the updated bill, as before")
+        XCTAssertEqual(counts.home, 3, "the Bills badge counts the new, the updated and the PASSED HOUSE bill")
 
         XCTAssertEqual(TabBadgeCalculator.counts(for: snapshot(bills: bills, unseen: 4, brief: 0)).updates, 4)
         XCTAssertEqual(TabBadgeCalculator.counts(for: snapshot(bills: bills, unseen: 4, brief: 1)).updates, 5)
-        XCTAssertEqual(TabBadgeCalculator.counts(for: snapshot(bills: bills, unseen: 4, brief: 1)).home, 2)
+        XCTAssertEqual(TabBadgeCalculator.counts(for: snapshot(bills: bills, unseen: 4, brief: 1)).home, 3)
     }
 
     /// An unread brief adds 1 from its release, Sunday 10:00 New York time, through Monday 23:59:59, and not before or

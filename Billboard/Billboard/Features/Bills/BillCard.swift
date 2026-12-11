@@ -118,6 +118,10 @@ struct BillSlipContent: Equatable {
     /// The number of the group member whose status the slip shows, when it is not the primary: the
     /// stamp then reads "S. 456 PASSED".
     var companionLead: String? = nil
+    /// The one chamber that passed the bill (or the group's status lead), when it is Passed and has passed only that one
+    /// (`Bill.passedOneChamberOnly`, UX-38): the stamp reads PASSED HOUSE, or "S. 456 PASSED SENATE", and the sentence
+    /// "Passed the House".
+    var passedChamber: PassedChamber? = nil
     /// The reader watches the bill (or a member of its group). The binoculars mark shows only when
     /// the status is Updated (spec 3.1).
     var isWatched = false
@@ -144,6 +148,7 @@ struct BillSlipContent: Equatable {
         endedCongress: Int? = nil,
         congressTag: String? = nil,
         companionLead: String? = nil,
+        passedChamber: PassedChamber? = nil,
         isWatched: Bool = false,
         subtitle: String? = nil,
         tags: [IndexTag.Kind] = [],
@@ -158,6 +163,7 @@ struct BillSlipContent: Equatable {
         self.endedCongress = endedCongress
         self.congressTag = congressTag
         self.companionLead = companionLead
+        self.passedChamber = passedChamber
         self.isWatched = isWatched
         self.subtitle = subtitle
         self.tags = tags
@@ -168,9 +174,10 @@ struct BillSlipContent: Equatable {
 
     /// The slip of `bill` for a reader with `profile`. A companion group's slip (`companion`) shows
     /// every member's number, the group's status lead and the "Identical bills" tag. A ceremonial resolution's slip
-    /// ends its tags with "Ceremonial" (UX-29). `newWindow` is the history-window setting: a New bill (or a group led by
-    /// a New member) shows NEW only when it was introduced inside it (`DocketStampInputs`). `now` decides that, and
-    /// whether the bill's Congress has ended and is an older Congress's (REL-46).
+    /// ends its tags with "Ceremonial" (UX-29). A Passed bill (or a group led by one) that has passed only one chamber is
+    /// stamped PASSED HOUSE or PASSED SENATE (UX-38). `newWindow` is the history-window setting: a New bill (or a group
+    /// led by a New member) shows NEW only when it was introduced inside it (`DocketStampInputs`). `now` decides that,
+    /// and whether the bill's Congress has ended and is an older Congress's (REL-46).
     init(
         bill: Bill,
         profile: UserProfile,
@@ -198,6 +205,7 @@ struct BillSlipContent: Equatable {
             endedCongress: stamp.endedCongress,
             congressTag: bill.olderCongressTag(at: now),
             companionLead: stamp.companionLead,
+            passedChamber: stamp.passedChamber,
             isWatched: bill.userWatched || companion?.isWatched == true,
             subtitle: numberSubtitle.flatMap { $0.isEmpty ? nil : $0 },
             tags: tags,
@@ -252,7 +260,14 @@ struct BillSlipContent: Equatable {
 
     /// The stamp in the docket line; nil for a New bill introduced before the history-window setting (UX-29).
     var stamp: StatusStamp.Kind? {
-        .docket(status: status, vetoed: vetoed, endedCongress: endedCongress, companionLead: companionLead, showsNew: showsNewStamp)
+        .docket(
+            status: status,
+            vetoed: vetoed,
+            endedCongress: endedCongress,
+            companionLead: companionLead,
+            passedChamber: passedChamber,
+            showsNew: showsNewStamp
+        )
     }
 
     /// The binoculars mark shows: a watched bill whose status is Updated.
@@ -274,7 +289,8 @@ struct BillSlipContent: Equatable {
 
     /// The one sentence VoiceOver reads for the slip (spec 3.4): "Clean Energy Reporting Act. House bill
     /// 1234. New. In the news. Topic: Energy. Sponsor: Representative Jordan Ellis, Republican, Texas's 7th
-    /// district. Last updated October 14."
+    /// district. Last updated October 14.", or for a bill that has passed only the House "Rural Broadband Access Act.
+    /// House bill 77. Passed the House. Topic: Energy. …" (UX-38).
     /// Bill numbers are spoken ("House bill 1234", spec 1.7), an older bill's with its Congress ("House bill 1, 119th
     /// Congress"). A slip with no stamp has no status word: "Clean Energy Reporting Act. House bill 1234. Topic:
     /// Energy. …" (UX-29). Never a vote.
@@ -415,6 +431,7 @@ struct BillSlip: View {
                 endedCongress: content.endedCongress,
                 congressTag: content.congressTag,
                 companionLead: content.companionLead,
+                passedChamber: content.passedChamber,
                 isWatched: content.isWatched,
                 showsNewStamp: content.showsNewStamp
             )
@@ -427,6 +444,7 @@ struct BillSlip: View {
                 endedCongress: content.endedCongress,
                 congressTag: content.congressTag,
                 companionLead: content.companionLead,
+                passedChamber: content.passedChamber,
                 isWatched: content.isWatched,
                 showsNewStamp: content.showsNewStamp
             )
@@ -632,6 +650,14 @@ extension EnvironmentValues {
                 lastUpdated: Date()
             ))
             BillSlip(content: BillSlipContent(title: "Heritage Month Act", numbers: ["H.R. 498"], status: .finalized, lastUpdated: Date()))
+            BillSlip(content: BillSlipContent(
+                title: "Rural Broadband Access Act",
+                numbers: ["H.R. 77"],
+                status: .passed,
+                passedChamber: .house,
+                tags: [.topic("Energy")],
+                lastUpdated: Date()
+            ))
             BillSlip(content: BillSlipContent(
                 title: "Designating the week of October 5 as National Library Week",
                 numbers: ["H.Res. 345"],
