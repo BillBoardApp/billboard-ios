@@ -37,7 +37,7 @@ final class AboutViewTests: XCTestCase {
     /// The approved legal copy stays word for word through the Civic Record restyle (project decision,
     /// 2026-10-17): the address privacy note, the About footer with its AI line, and the lines that say the
     /// summaries are written with AI. Each sentence is asserted whole. The About footer says "open-source" since
-    /// 1.3 (approved D3, decision 17 of 2026-11-08).
+    /// 1.3 (approved 2026-11-08).
     func testApprovedLegalCopyIsUnchanged() {
         XCTAssertEqual(
             LocationEditorView.privacyNote,
@@ -125,7 +125,7 @@ final class AboutViewTests: XCTestCase {
 
     // MARK: - Source code and Open-source licenses (APPF-32)
 
-    /// The Source code row (approved D1) opens the app's public repository.
+    /// The Source code row (approved 2026-11-08) opens the app's public repository.
     func testSourceCodeOpensThePublicRepository() {
         XCTAssertEqual(AboutInfo.sourceCodeURL.absoluteString, "https://github.com/BillBoardApp/billboard-ios")
     }
@@ -144,8 +144,8 @@ final class AboutViewTests: XCTestCase {
         XCTAssertEqual(host.hint(of: "Source code"), "Opens in Safari")
     }
 
-    /// With the website key, Source code follows Privacy policy in the links section (D1), and Open-source licenses
-    /// (D2) is its own row that opens a screen in the app, so it has no Safari hint.
+    /// With the website key, Source code follows Privacy policy in the links section (approved 2026-11-08), and Open-source licenses
+    /// (approved 2026-11-08) is its own row that opens a screen in the app, so it has no Safari hint.
     func testAboutListsTheLinksThenTheLicensesRow() throws {
         let info = AboutInfo(infoDictionary: [
             "CFBundleShortVersionString": "1.3",

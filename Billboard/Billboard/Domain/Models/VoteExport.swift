@@ -1,7 +1,7 @@
 import Foundation
 
 // Download my votes (UX-40 L7): the caller's own votes from `GET /account-data/votes`, and the two files the app
-// writes from one response, a CSV for people and a JSON document for tools (project decisions D32 to D34,
+// writes from one response, a CSV for people and a JSON document for tools (project decisions of
 // 2026-11-23; the Congress column, a project decision of 2026-11-26). The generated Swift contract has no type for
 // this route, so the wire types are written here by hand from user-api.v1.json (VoteExport, ExportedVote).
 
@@ -169,7 +169,7 @@ nonisolated enum VoteExportFormat: Sendable {
     }
 }
 
-/// The JSON document (project decision D33, 2026-11-23): when it was made, then each vote's server fields with its
+/// The JSON document (a project decision of 2026-11-23): when it was made, then each vote's server fields with its
 /// bill number ("bill") and reason labels ("reasonLabels"). Pretty-printed with sorted keys. The app only writes it.
 nonisolated struct VoteExportDocument: Encodable, Sendable {
     /// ISO 8601 UTC.
@@ -215,7 +215,7 @@ nonisolated enum VoteExport {
         }
     }
 
-    /// The CSV's columns, in order, one line each (D34, 2026-11-23; Congress after Bill, 2026-11-26). The header
+    /// The CSV's columns, in order, one line each (approved 2026-11-23; Congress after Bill, 2026-11-26). The header
     /// reads "Bill,Congress,Title,Your vote,Reasons,First voted,Last changed,State,District,Verified".
     static let columns: [Column] = [
         Column("Bill") { $0.billLabel },

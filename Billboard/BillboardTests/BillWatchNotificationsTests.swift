@@ -75,7 +75,7 @@ final class BillWatchNotificationsTests: XCTestCase {
         XCTAssertTrue(NotificationsSectionModel.notAskedHint.hasPrefix("Billboard needs your permission before it can send notifications."))
     }
 
-    /// What VoiceOver hears after a toggle (UX-47, D8 (b)): turning Watch on says why it can't notify, one line per
+    /// What VoiceOver hears after a toggle (UX-47, approved 2026-11-23): turning Watch on says why it can't notify, one line per
     /// block, and nothing when nothing blocks it; turning it off is said as before, whatever blocks a watch.
     func testTheAnnouncementSaysWhyANewWatchCantNotify() {
         let expected: [(BillWatchNotificationBlock, String)] = [
@@ -173,7 +173,7 @@ final class BillWatchNotificationsTests: XCTestCase {
     }
 
     /// Turning Watch on where the watch can't notify: once iOS's permission is read, VoiceOver hears "Watching this
-    /// bill. " and the row's caption, once (D8 (b)). Nothing when nothing blocks it, and nothing while iOS's prompt is
+    /// bill. " and the row's caption, once (approved 2026-11-23). Nothing when nothing blocks it, and nothing while iOS's prompt is
     /// about to show (the app has never asked).
     func testTurningWatchOnSaysWhyItCantNotify() throws {
         var masterOff = DeviceNotificationSettings.allEnabled

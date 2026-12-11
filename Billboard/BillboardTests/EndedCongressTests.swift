@@ -2,7 +2,7 @@ import SwiftUI
 import XCTest
 @testable import Billboard
 
-/// REL-46 (D16): a bill whose Congress ended. From noon Eastern on January 3 of the odd year after its two years
+/// REL-46: a bill whose Congress ended. From noon Eastern on January 3 of the odd year after its two years
 /// (17:00 UTC), a bill that did not become law gets the note under its titles; a New or Updated one is stamped "Ended
 /// with the 119th Congress" in `ink3` and leaves the Bills list. A Passed bill, or one whose actions show a passage,
 /// waits until February 1. The rule and the words are the shared-bill page's (backend website/app.js, `endedNote`);

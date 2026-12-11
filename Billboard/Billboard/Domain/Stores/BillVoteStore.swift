@@ -330,7 +330,7 @@ final class BillVoteStore: ObservableObject {
     /// the rows it stored (an Abstain row as `.voted(.abstain)`), and the ids whose answer it judged (`checked`): every
     /// id but those left as they are.
     ///
-    /// A vote not saved yet (APPF-30 step 2, project decisions D3 and D4): a row with the same vote confirms it
+    /// A vote not saved yet (APPF-30 step 2, project decisions of 2026-11-23): a row with the same vote confirms it
     /// (`confirmUnsavedVote`). A row with the vote it replaced (`UnsavedVote.replacedVotes`), or no vote, leaves the
     /// vote shown and not saved, its row as it is, so the stores never split; unless a push dropped that row, when the
     /// server's row is stored and the mark goes, as the vote did not reach the server. Another vote cast after it was

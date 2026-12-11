@@ -139,7 +139,7 @@ struct CongressTab: View {
         }
     }
 
-    /// The notice's Follow your representatives: the representatives not followed, only on this tap (D73). If the save
+    /// The notice's Follow your representatives: the representatives not followed, only on this tap (approved 2026-11-23). If the save
     /// fails they are unfollowed again, and the notice says so.
     private func followRepresentatives() {
         guard representativesBeingFollowed == nil, hasUserState else { return }
@@ -348,7 +348,7 @@ struct CongressFollowedMembersSection: View {
 
     static let title = "Members you follow"
     static let emptyText = "Follow members to see their bills on your Bills tab."
-    /// The empty notice when the only members followed are the user's representatives (UX-39b, project decision D11).
+    /// The empty notice when the only members followed are the user's representatives (UX-39b, a project decision of 2026-11-23).
     static let onlyRepresentativesEmptyText = "Follow other members to see their bills on your Bills tab."
     static let unavailableText = "The members you follow aren't available right now. Pull down to try again."
     static let errorIdentifier = "congress.followed.error"

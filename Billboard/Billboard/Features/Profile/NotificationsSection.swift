@@ -4,7 +4,7 @@ import UserNotifications
 
 /// The push types a user can turn on or off, in the order Profile lists them (spec D 2.5.7). The
 /// names follow the glossary: "Actions in Congress" is the `alert` type. The Weekly Brief is the Sunday push
-/// (UX-28 B), last; the brief itself always shows in Updates (a project decision, D53).
+/// (UX-28 B), last; the brief itself always shows in Updates (a project decision of 2026-11-23).
 enum NotificationKind: String, CaseIterable, Identifiable {
     case newBills
     case updatedBills

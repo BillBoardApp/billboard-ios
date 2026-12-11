@@ -146,7 +146,7 @@ nonisolated protocol AppAttestStoring: Sendable {
 
 /// The key in the Keychain (account `appattest.v1`, `afterFirstUnlockThisDeviceOnly`, so it never leaves the
 /// device in a backup) and the timers in UserDefaults. Sign-out and account deletion leave both alone: the
-/// key belongs to the install, not to an account (C3 3.10, D1).
+/// key belongs to the install, not to an account (C3 3.10, a design decision of 2026-10-07).
 nonisolated struct LiveAppAttestStorage: AppAttestStoring {
     static let keychainAccount = "appattest.v1"
 

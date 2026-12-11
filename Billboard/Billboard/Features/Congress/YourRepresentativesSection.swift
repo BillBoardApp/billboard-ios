@@ -101,7 +101,7 @@ struct YourRepresentativesContent: View {
     var followsRepresentatives: Bool = false
 
     static let title = "Your representatives"
-    /// The quiet line under the representatives when the profile follows them all (UX-39b, project decision D11; the
+    /// The quiet line under the representatives when the profile follows them all (UX-39b, a project decision of 2026-11-23; the
     /// location editor's words).
     static let followsRepresentativesText = "You follow your representatives."
     static let loadingText = "Loading your representatives…"

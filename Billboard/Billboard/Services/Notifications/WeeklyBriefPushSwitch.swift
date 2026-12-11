@@ -7,7 +7,7 @@ import os
 ///
 /// - At the signed-in bootstrap (`syncAtSignIn`): the choice kept from the account's last sign-out on this device is
 ///   sent back, then, once, app 1.2's "Weekly Brief in Updates" switch becomes the push's. Only a device whose row
-///   says true gets the push (a project decision, D54).
+///   says true gets the push (a project decision of 2026-11-23).
 /// - Profile's switch (`saveFromProfile`): a choice the server stored replaces a kept one.
 /// - Before sign-out (`prepareForSignOut`; a project decision, 2026-11-26): the account's choice is kept on this
 ///   device, and the server is asked, for at most `signOutLimit`, to stop the push to this device. Its lock-screen

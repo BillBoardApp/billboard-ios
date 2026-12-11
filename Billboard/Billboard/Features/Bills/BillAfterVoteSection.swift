@@ -4,7 +4,7 @@ import SwiftUI
 //
 // Right after a vote made on the bill page, in place of Compare with Congress (the rebuild UX-34 N1 offered): the
 // bill's latest action, the person's own members of Congress and how each voted on this bill under their own vote,
-// and whether they'll be told when Congress acts. A project decision of 2026-11-23 (D83 (a)) approved the block and
+// and whether they'll be told when Congress acts. A project decision of 2026-11-23 approved the block and
 // its words (`AfterVoteCopy`). It shows official Congress data and the person's own vote, never another user's, so
 // INT-11 does not seal it.
 

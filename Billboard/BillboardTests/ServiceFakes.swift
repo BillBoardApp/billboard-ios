@@ -260,7 +260,7 @@ final class FakeCivicService: CivicServicing {
 // MARK: - Weekly Brief
 
 /// The published brief (`GET /weekly-digests/latest`), counting how often it is asked for and recording each read's
-/// `trigger` (UX-28, D59). `result` answers each read: a brief, nil for the empty answer (204), or an error. With
+/// `trigger` (UX-28, approved 2026-11-23). `result` answers each read: a brief, nil for the empty answer (204), or an error. With
 /// `hold` set, each read waits for it to open, and a cancelled read throws `CancellationError`, as a cancelled
 /// request does.
 @MainActor

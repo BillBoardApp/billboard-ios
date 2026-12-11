@@ -48,7 +48,7 @@ final class BillVoteCache {
         var autoResent: Bool
         /// The votes this device held on the bill before this one, back to the last row it knew as saved: the vote
         /// this one replaced, and any vote not saved yet in between. A server row with one of them is the vote a change
-        /// replaced, which the change did not reach (project decision D4): it is told by its vote, so a phone clock
+        /// replaced, which the change did not reach (a project decision of 2026-11-23): it is told by its vote, so a phone clock
         /// that is behind the server's cannot make it look like a later vote.
         var replacedVotes: [VoteType] = []
     }

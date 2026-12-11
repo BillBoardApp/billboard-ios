@@ -645,7 +645,7 @@ private struct BillDetailContent: View {
 
     /// After Watch is turned on (UX-47): reads iOS's permission, then shows iOS's notification prompt when the app has
     /// never asked, once, as Profile and the Updates card do. Otherwise, when the watch can't notify on this device,
-    /// VoiceOver hears "Watching this bill. " and the row's caption (D8 (b)), queued after the switch's new value.
+    /// VoiceOver hears "Watching this bill. " and the row's caption (approved 2026-11-23), queued after the switch's new value.
     /// Nothing is said while the prompt is about to show, when nothing blocks the watch, or when the watch's save has
     /// already failed. The watch is kept whatever the answer; the Watch row says when it can't notify.
     private func watchTurnedOn(_ toggle: UUID) {

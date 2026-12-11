@@ -597,7 +597,7 @@ struct EmailText: View {
 
 // MARK: - Profile
 
-/// The Profile tab (spec D 2.5.7), top to bottom: header and Settings; Your record (UX-41 concept 3, D86 a: the
+/// The Profile tab (spec D 2.5.7), top to bottom: header and Settings; Your record (UX-41 concept 3, approved 2026-11-23: the
 /// score and the weeks that left the masthead; its Civic Rank row opens the Civic Rank sheet); Where you vote
 /// (Change opens the location editor); Topics you follow (Edit opens the topic picker); Members you follow;
 /// Notifications; the civic profile chart. Every row is edited in place, with the same endpoints R1's
@@ -664,7 +664,7 @@ struct ProfileView: View {
                 .padding(.top, BillboardStyle.Space.m)
 
                 // Sections in order (spec 4.60), each under a section head on paper: no cards. Your record comes
-                // first (D86 a).
+                // first (approved 2026-11-23).
                 VStack(alignment: .leading, spacing: ProfileLayout.sectionGap) {
                     YourRecordSection(
                         score: civicScoreStore.score,

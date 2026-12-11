@@ -368,13 +368,13 @@ final class CivicStoresTests: XCTestCase {
         // UX-41 concept 3: no day streak and no best streak among the figures; Your record counts weeks.
         XCTAssertEqual(summary.figures.map(\.label), ["Civic Score", "Bills voted"])
         XCTAssertEqual(summary.figures.map(\.answer), ["340", "52"])
-        // UX-31 and D85 (a): the streak points are the frozen day-streak bonus, which never drops.
+        // UX-31 and the bonus freeze (approved 2026-11-23): the streak points are the frozen day-streak bonus, which never drops.
         XCTAssertEqual(summary.breakdown.map(\.label), ["Votes", "Best streak", "Honors"])
         XCTAssertEqual(summary.breakdown.map(\.answer), ["+260", "+30", "+50"])
         XCTAssertEqual(summary.coverageText, "4 issue areas represented")
     }
 
-    /// D85 (a) and the 2026-11-26 answer: a frozen bonus of 0 (a first vote after the freeze) leaves the Best streak
+    /// The bonus freeze (approved 2026-11-23) and the 2026-11-26 answer: a frozen bonus of 0 (a first vote after the freeze) leaves the Best streak
     /// row out of the breakdown rather than showing "Best streak +0".
     @MainActor
     func testAZeroStreakBonusLeavesTheBestStreakRowOut() {
@@ -512,7 +512,7 @@ final class CivicStoresTests: XCTestCase {
         XCTAssertEqual(CivicProfileCopy.basedOn(profile(47, of: 47)), "Based on 47 votes")
         XCTAssertEqual(CivicProfileCopy.basedOn(profile(1, of: 1)), "Based on 1 vote")
         XCTAssertEqual(CivicProfileCopy.unlockPrompt(votesRemaining: 1), "Vote on 1 more bill to unlock your Civic Profile")
-        // UX-40 L4 (approved copy D31): the info explains the bars, and still says how a theme without a score reads.
+        // UX-40 L4 (copy approved 2026-11-23): the info explains the bars, and still says how a theme without a score reads.
         XCTAssertEqual(
             CivicProfileInfoCopy.body,
             "Each bar is one theme, scored from 1 to 10. The line down the middle is halfway: a bar to the right is a score above halfway, toward the word on the right, and a bar to the left is a score below halfway, toward the word on the left. Under each bar is how many votes (and, for a member, bills) its score is based on. Themes without enough data are marked Not enough data."

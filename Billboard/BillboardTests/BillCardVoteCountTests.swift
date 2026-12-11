@@ -94,7 +94,7 @@ final class BillCardVoteCountTests: XCTestCase {
     /// A slip names a sponsor the members list does not from the bill's own details (REL-46 A3), as the bill page
     /// does: the name and party letter on the stub, the initials with no photo, and VoiceOver's one spoken form,
     /// "Sponsor: Representative Avery Quinn, Republican, Texas's 7th district". A bill without the details (a manifest
-    /// row not yet loaded, D70) shows no sponsor.
+    /// row not yet loaded; approved 2026-11-23) shows no sponsor.
     func testASlipNamesASponsorWhoLeftCongressFromTheBillsOwnDetails() throws {
         let detail = Bill.SponsorDetail(bioguideId: "X000401", name: "Avery Quinn", title: "Rep", party: "R", state: "TX", district: "07")
         let bill = Bill(

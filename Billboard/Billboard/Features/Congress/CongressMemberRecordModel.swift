@@ -132,7 +132,7 @@ final class CongressMemberRecordModel: ObservableObject {
     static let feedbackBatchLimit = 500
     /// Rows shown at first, and added by each Show more.
     static let rowsStep = 10
-    /// The fewest shared Yea and Nay votes the line needs (D16).
+    /// The fewest shared Yea and Nay votes the line needs (approved 2026-11-23).
     static let votedAlikeMinimum = 3
 
     let bioguideId: String
@@ -327,7 +327,7 @@ final class CongressMemberRecordModel: ObservableObject {
         shownBillCount += Self.rowsStep
     }
 
-    /// Their bills by Congress, newest Congress first, each Congress's bills in the route's order (D78: the label names
+    /// Their bills by Congress, newest Congress first, each Congress's bills in the route's order (approved 2026-11-23: the label names
     /// each bill's own Congress, so after January 3, 2027 the 120th and 119th each get theirs). A bill whose Congress is
     /// not known comes last, under no Congress.
     static func billGroups(_ bills: [MemberRecordBill]) -> [(congress: Int?, bills: [MemberRecordBill])] {
@@ -419,7 +419,7 @@ final class CongressMemberRecordModel: ObservableObject {
 
     /// The bills where both the member and the user voted Yea or Nay, and how many of them alike, from the member's
     /// latest roll call on each bill (the first row of a bill, newest first). Abstain, Present and Not voting are left
-    /// out. Nil below 3 shared bills (D16).
+    /// out. Nil below 3 shared bills (approved 2026-11-23).
     static func votedAlike(votes: [MemberRecordVote], yourVote: (String) -> VoteType?) -> VotedAlike? {
         var seen = Set<String>()
         var shared = 0

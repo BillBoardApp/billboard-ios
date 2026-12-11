@@ -253,7 +253,7 @@ final class CongressMemberRecordTests: XCTestCase {
         XCTAssertEqual(images[0], images[1], "the row is drawn the same in both time zones")
     }
 
-    // MARK: - Voted alike (UX-18, D16)
+    // MARK: - Voted alike (UX-18, approved 2026-11-23)
 
     /// The line needs 3 bills where both voted Yea or Nay: Abstain (yours), Present and Not voting (theirs) are left
     /// out, and only the member's latest roll call on a bill counts.
@@ -656,7 +656,7 @@ final class CongressMemberRecordTests: XCTestCase {
 
     // MARK: - Copy
 
-    /// The approved copy (D17, and the 2026-11-26 answers for the per-Congress subhead and the Present and Not voting
+    /// The approved copy (approved 2026-11-23, and the 2026-11-26 answers for the per-Congress subhead and the Present and Not voting
     /// VoiceOver lines), and the row labels VoiceOver reads.
     func testCopyAndSpokenRows() {
         typealias Copy = CongressMemberRecordCopy
@@ -694,7 +694,7 @@ final class CongressMemberRecordTests: XCTestCase {
         )
         XCTAssertEqual(Copy.spokenBillRow(number: "H.R. 404", title: nil, stamp: nil), "House bill 404.")
 
-        // No judging word for a position (D13).
+        // No judging word for a position (approved 2026-11-23).
         for position in ["Yea", "Nay", "Present", "Not Voting"] {
             let spoken = Copy.spokenPosition(position).lowercased()
             for judging in ["missed", "absent", "skipped", "failed to"] {

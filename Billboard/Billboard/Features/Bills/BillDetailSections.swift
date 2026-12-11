@@ -294,8 +294,8 @@ struct BillFrontMatter: View {
 /// The sponsor (spec 4.30): a row with the member's monogram (or photo) and party disc, the name, the
 /// letter-led affiliation and a chevron, linking to the member's page, when the sponsor is in the members
 /// manifest. A sponsor it does not list is named from the bill's own sponsor details (REL-46 A3; project
-/// decision D70) in the same row with no link and no chevron, and, once the members list can tell
-/// (`sponsorLeftCongress`), "No longer in Congress." under the affiliation (D72).
+/// decision of 2026-11-23) in the same row with no link and no chevron, and, once the members list can tell
+/// (`sponsorLeftCongress`), "No longer in Congress." under the affiliation (approved 2026-11-23).
 struct BillSponsorSection: View {
     let bill: Bill
     var showsRule = true
@@ -305,7 +305,7 @@ struct BillSponsorSection: View {
 
     static let title = "Sponsor"
     /// Under the affiliation of a sponsor named from the bill's own details, once the members list can tell they left
-    /// Congress (D72).
+    /// Congress (approved 2026-11-23).
     static let leftCongressNote = "No longer in Congress."
 
     /// What the section shows.
@@ -338,7 +338,7 @@ struct BillSponsorSection: View {
         shown(for: bill) != nil
     }
 
-    /// Whether the members list can say the bill's sponsor left Congress (D72): it can tell who left
+    /// Whether the members list can say the bill's sponsor left Congress (approved 2026-11-23): it can tell who left
     /// (`CongressMembersManifestStore.canTellWhoLeft`: its last load got it, and it holds at least 400 voting House
     /// members and 90 senators, so a list not loaded yet or a part of a new Congress says nothing) and does not name
     /// them.
@@ -407,7 +407,7 @@ struct BillSponsorRow: View {
         var stateCode: String? = nil
         var district: String? = nil
         var photoURL: URL? = nil
-        /// A line under the affiliation, said after the sponsor: "No longer in Congress." (D72).
+        /// A line under the affiliation, said after the sponsor: "No longer in Congress." (approved 2026-11-23).
         var note: String? = nil
 
         init(

@@ -342,7 +342,7 @@ enum PushPresentationSettings {
 
         // The Weekly Brief has its own switch (UX-28 B). Not stored yet (nil) shows it, as the server sent it.
         if payload.isWeeklyDigestRelevant { return settings.notifyWeeklyBrief != false }
-        // The district check has no setting of its own: only the switches above (D13).
+        // The district check has no setting of its own: only the switches above (REL-46).
         if payload.isDistrictCheck { return true }
         if payload.isBillAlertRelevant { return settings.notifyAlert }
 

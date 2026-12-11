@@ -54,7 +54,7 @@ final class OpenSourceLicensesTests: XCTestCase {
     }
 
     /// A short text that only points to its licence ("Please obtain a copy of the License at ...") sits beside that
-    /// licence's full text (D91). aws-c-cal's Darwin header is one: Apple's APSL 2.0 notice, followed on the page by
+    /// licence's full text (approved 2026-11-23). aws-c-cal's Darwin header is one: Apple's APSL 2.0 notice, followed on the page by
     /// the whole APSL 2.0, read from the repository's licenses/APSL-2.0.txt.
     func testATextThatPointsToItsLicenseSitsBesideTheFullText() throws {
         let licenses = try bundled()
@@ -107,7 +107,7 @@ final class OpenSourceLicensesTests: XCTestCase {
         )
     }
 
-    /// Billboard's section reads its copyright line from the bundled NOTICE (approved D2), never typed, and shows the
+    /// Billboard's section reads its copyright line from the bundled NOTICE (approved 2026-11-08), never typed, and shows the
     /// whole Apache License 2.0.
     func testBillboardsCopyrightComesFromItsNotice() throws {
         let licenses = try bundled()
@@ -227,7 +227,7 @@ final class OpenSourceLicensesTests: XCTestCase {
 
     // MARK: - A package's page
 
-    /// A package's page has the headings Notice, Copyright and License (approved D2), in that order; the parts' names
+    /// A package's page has the headings Notice, Copyright and License (approved 2026-11-08), in that order; the parts' names
     /// and files go over the texts only when there is more than one part.
     func testAPackagesPageIsNoticeThenCopyrightThenLicense() throws {
         let licenses = try bundled()
@@ -293,7 +293,7 @@ final class OpenSourceLicensesTests: XCTestCase {
         for element in host.elements() {
             XCTAssertFalse(element.label.trimmingCharacters(in: .whitespaces).isEmpty, "an element without a label: \(element.identifier)")
         }
-        // The fonts footer closes "Map data", as in the approved D2 order, above the Billboard section.
+        // The fonts footer closes "Map data", as in the order approved 2026-11-08, above the Billboard section.
         let mapData = try XCTUnwrap(host.frame(of: OpenSourceLicensesCopy.mapData), text)
         let footer = try XCTUnwrap(host.frame(of: OpenSourceLicensesCopy.fontsFooter), text)
         let billboard = try XCTUnwrap(host.frame(of: licenses.billboardStatement), text)

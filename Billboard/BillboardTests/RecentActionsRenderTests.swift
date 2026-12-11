@@ -513,7 +513,7 @@ final class RecentActionsRenderTests: XCTestCase {
         await settleBillsCache(scope: billsScope)
     }
 
-    /// Updates as it shows (`isActive`): the rows on screen are remembered as seen (D64), the list is read again only
+    /// Updates as it shows (`isActive`): the rows on screen are remembered as seen (approved 2026-11-23), the list is read again only
     /// once it is 2 minutes old, and a list that arrives while Updates shows is seen too. While another tab shows,
     /// nothing is seen.
     func testShowingUpdatesMarksItsRowsSeenAndReadsAnOldListAgain() throws {

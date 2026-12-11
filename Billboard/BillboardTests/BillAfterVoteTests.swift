@@ -377,7 +377,7 @@ final class BillAfterVoteTests: XCTestCase {
 
     // MARK: - Ended Congress
 
-    /// A 119th bill after January 3, 2027 (still votable, D66): no promise and no "yet" line, the per-chamber lines
+    /// A 119th bill after January 3, 2027 (still votable, approved 2026-11-23): no promise and no "yet" line, the per-chamber lines
     /// stay, and members by How Congress voted's seat rule.
     func testAnEndedCongressBillDropsThePromiseAndTheYetLine() throws {
         let noVotes = try summary(Self.bill(), now: Self.after120th)

@@ -176,7 +176,7 @@ final class ProfileRenderTests: XCTestCase {
                 // The page title on paper under the compact masthead (Civic Record spec 3.21).
                 PageTitle(title: "Profile")
                 ProfileHeader(displayName: "Alex Morgan", email: "alex@example.com")
-                // First under the header (UX-41 concept 3, D86 a).
+                // First under the header (UX-41 concept 3, approved 2026-11-23).
                 YourRecordSection(score: score(rank: "steward", title: "Steward", next: ("advocate", "Advocate"), weeks: Self.weeks()), onOpenCivicRank: {})
                 WhereYouVoteContent(
                     summary: WhereYouVoteSummary.make(state: "VA", district: "11", status: status(verified: true, method: "address_geocode"), isLoading: false),
@@ -628,7 +628,7 @@ final class ProfileRenderTests: XCTestCase {
         }
     }
 
-    /// UX-31 and D85 (a): the Civic Score never goes down, and the day-streak bonus is frozen, so How it works opens
+    /// UX-31 and the bonus freeze (approved 2026-11-23): the Civic Score never goes down, and the day-streak bonus is frozen, so How it works opens
     /// with the approved sentence (voting and Honors, no best streak; "It never goes down." stays) and then says how
     /// Weeks you voted is counted. The figures are Civic Score and Bills voted only: no Day streak and no "Best
     /// streak: <n>" figure. The frozen bonus stays under Score breakdown, "Best streak: +30". Rendered light and dark
@@ -753,7 +753,7 @@ final class ProfileRenderTests: XCTestCase {
         XCTAssertTrue(noWeeks.contains("Current rank: Steward"), noWeeks)
     }
 
-    // MARK: - Your record (UX-41 concept 3, D86 a)
+    // MARK: - Your record (UX-41 concept 3, approved 2026-11-23)
 
     /// Profile itself, hosted with its stores: Your record is the first section, right under the header (after the
     /// Settings gear, before Where you vote), and its Civic Rank row opens the Civic Rank sheet, which shows the rank

@@ -96,7 +96,7 @@ extension BillsStore {
     /// section could name the sponsor only from them. App 1.2 does not read the details, so a bill it
     /// loaded after the server began storing them was cached without them; a bill held outside the
     /// manifest's window has no row to mark it out of date once they are stored; and a bill that has
-    /// ended rarely changes again (D71). Once a launch, so a bill the server has none for is not
+    /// ended rarely changes again (approved 2026-11-23). Once a launch, so a bill the server has none for is not
     /// fetched each time it opens.
     func needsSponsorDetailRecheck(_ bill: Bill, sponsorIsUnlisted: Bool) -> Bool {
         sponsorIsUnlisted

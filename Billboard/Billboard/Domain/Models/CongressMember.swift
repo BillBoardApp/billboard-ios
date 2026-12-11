@@ -206,7 +206,7 @@ struct MemberRecordVote: Identifiable, Equatable {
     /// A member who moved chambers has one row per chamber on a bill.
     var id: String { "\(guid)#\(chamber)" }
 
-    /// The member's Yea or Nay, the positions "voted alike" compares (UX-18, D16); nil for Present and Not voting.
+    /// The member's Yea or Nay, the positions "voted alike" compares (UX-18, approved 2026-11-23); nil for Present and Not voting.
     var comparableVote: VoteType? {
         switch position.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
         case "yea": return .yea
@@ -255,7 +255,7 @@ struct MemberRecordVote: Identifiable, Equatable {
 struct MemberRecordBill: Identifiable, Equatable {
     /// The bill's plain guid, such as BILLS-119hr1234.
     let guid: String
-    /// The bill's Congress, such as 120: Their bills is labelled by it (D78).
+    /// The bill's Congress, such as 120: Their bills is labelled by it (approved 2026-11-23).
     let congress: Int?
     /// "hr", "s", "hjres" and so on, for the ended-Congress stamp.
     let typeCode: String?

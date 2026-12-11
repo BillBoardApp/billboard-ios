@@ -96,7 +96,7 @@ nonisolated struct OpenSourceLicenses: Decodable, Equatable, Sendable {
         texts[billboard.license] ?? ""
     }
 
-    /// Billboard's section text (approved D2): the copyright line from NOTICE, then the licence and trademark lines.
+    /// Billboard's section text (approved 2026-11-08): the copyright line from NOTICE, then the licence and trademark lines.
     var billboardStatement: String {
         "\(billboard.copyright). Licensed under the Apache License, Version 2.0. The Billboard name and logos are not covered by that license."
     }

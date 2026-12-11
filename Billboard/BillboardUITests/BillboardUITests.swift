@@ -824,8 +824,8 @@ final class BillboardUITests: XCTestCase {
             RunLoop.current.run(until: Date().addingTimeInterval(0.5))
         }
         XCTAssertTrue(row.exists || empty.exists, "Recent actions shows its rows or No recent actions")
-        XCTAssertFalse(app.staticTexts["Passed bills"].exists, "no Passed bills section (D63)")
-        XCTAssertFalse(app.staticTexts["Failed bills"].exists, "no Failed bills section (D63)")
+        XCTAssertFalse(app.staticTexts["Passed bills"].exists, "no Passed bills section (approved 2026-11-23)")
+        XCTAssertFalse(app.staticTexts["Failed bills"].exists, "no Failed bills section (approved 2026-11-23)")
     }
 
     /// Opens the Weekly Brief when Updates has one. The brief is the server's only (UX-28), and the smoke account

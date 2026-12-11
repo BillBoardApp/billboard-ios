@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The Open-source licenses screen's words (APPF-32), approved with the open-source switch texts (decision 17,
-/// 2026-11-08, D2), in US spelling as approved.
+/// The Open-source licenses screen's words (APPF-32), approved with the open-source switch texts on 2026-11-08,
+/// in US spelling as approved.
 enum OpenSourceLicensesCopy {
     static let title = "Open-source licenses"
     static let intro = "Billboard is built with the open-source software below. Each part is used under the license shown, and its full text is here."
@@ -32,7 +32,7 @@ enum LicensePageBlock: Hashable {
     case source(text: String, spoken: String)
     case paragraph(String)
 
-    /// A package's page (approved D2): its NOTICE files, then its copyright lines, then its licence texts. The parts'
+    /// A package's page (approved 2026-11-08): its NOTICE files, then its copyright lines, then its licence texts. The parts'
     /// names go over their texts only when the page has texts from more than one part.
     static func page(for component: OpenSourceLicenses.Component, in licenses: OpenSourceLicenses) -> [LicensePageBlock] {
         let version = OpenSourceLicensesCopy.version(component.version)
@@ -68,7 +68,7 @@ enum LicensePageBlock: Hashable {
 }
 
 /// "Open-source licenses" (APPF-32), from About Billboard: a settings list per Civic Record spec 3.25, in the approved
-/// D2 order. The intro, "Included software" with a row per linked package (its name, and its licence's SPDX id on the
+/// order of 2026-11-08. The intro, "Included software" with a row per linked package (its name, and its licence's SPDX id on the
 /// trailing side) that opens the package's notices and licence texts, "Map data" with the Apple fonts footer, and
 /// "Billboard" (the copyright line read from the bundled NOTICE and a row to the full Apache License 2.0). The
 /// packages and Billboard's section come from the bundled `OpenSourceLicenses.json`, generated from

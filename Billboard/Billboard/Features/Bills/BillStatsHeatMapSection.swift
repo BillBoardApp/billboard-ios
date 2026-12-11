@@ -16,7 +16,7 @@ struct BillStatsHeatMapSection: View {
     let userStateCode: String
     let userDistrictValue: String
     /// The shown bill's Congress (`Bill.congressNumber`), which picks the district map: the 120th Congress's
-    /// lines for its bills in the states that redrew them, the 119th's otherwise (REL-46, D82). Nil draws the
+    /// lines for its bills in the states that redrew them, the 119th's otherwise (REL-46, approved 2026-11-23). Nil draws the
     /// base maps.
     let congress: Int?
 

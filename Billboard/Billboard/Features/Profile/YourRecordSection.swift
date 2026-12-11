@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// "Weeks you voted" from a score (UX-41 concept 3, D84 a): how many of the last 8 Eastern weeks (Sunday to Saturday)
+/// "Weeks you voted" from a score (UX-41 concept 3, approved 2026-11-23): how many of the last 8 Eastern weeks (Sunday to Saturday)
 /// had a vote, never a streak, so a missed week shows no break and says nothing. Pure, for tests. Nil when the score
 /// has no weeks: a server before billboard-backend #43, a score cached before 1.3, or a malformed field (the contract
 /// sends exactly 8 weeks).
@@ -128,7 +128,7 @@ struct CivicRankRow: View {
     }
 }
 
-/// "Your record" (UX-41 concept 3; D86 a: first on Profile, under the header), where the masthead's Civic Score and
+/// "Your record" (UX-41 concept 3; approved 2026-11-23: first on Profile, under the header), where the masthead's Civic Score and
 /// streak chips went: a ledger with Bills voted and Weeks you voted ("6 of the last 8"), the weeks strip, and the
 /// Civic Rank row, which opens the Civic Rank sheet. Without the week fields, only Bills voted and the Civic Rank row.
 ///

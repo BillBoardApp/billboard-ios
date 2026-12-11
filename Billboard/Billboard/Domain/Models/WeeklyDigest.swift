@@ -348,7 +348,7 @@ extension WeeklyDigest {
             isRead: dto.isRead,
             stats: dto.stats.map(WeeklyDigestStat.init(dto:)),
             // A section of a kind this app does not know is left out, and the rest of the brief still shows (UX-41
-            // concept 4, D87 (a)): app 1.2 failed the whole brief on one. Anything else that does not map, in a
+            // concept 4, approved 2026-11-23): app 1.2 failed the whole brief on one. Anything else that does not map, in a
             // section this app knows or in Your bills, still fails the brief.
             sections: try dto.sections.compactMap { try WeeklyDigestSection(dto: $0) },
             yourBills: try dto.yourBills?.map(WeeklyDigestItem.init(dto:))

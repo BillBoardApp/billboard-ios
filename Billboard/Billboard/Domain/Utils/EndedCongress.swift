@@ -1,6 +1,6 @@
 import Foundation
 
-/// A bill whose Congress has ended (REL-46, D16): the ENDED WITH THE 119TH CONGRESS stamp, the note under the bill
+/// A bill whose Congress has ended (REL-46): the ENDED WITH THE 119TH CONGRESS stamp, the note under the bill
 /// page's title, and the line that says how far a passed bill got ("Passed the House only."). The rule and the words
 /// are the backend's shared-bill page's (website/app.js, `endedNote` and `endedStampWord`), so the page and the app
 /// say the same about every bill; keep them in step.

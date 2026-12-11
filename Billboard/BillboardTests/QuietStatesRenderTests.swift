@@ -300,7 +300,7 @@ final class QuietStatesRenderTests: XCTestCase {
         XCTAssertTrue(host.identifiers().contains("updates.weeklyBrief.howToGetOne"))
         XCTAssertTrue(text.contains("Nothing yet. No recent actions."), text)
         for gone in ["Passed bills", "Failed bills", "No passed bills", "No failed bills"] {
-            XCTAssertFalse(text.contains(gone), "\(gone) is gone (D63): \(text)")
+            XCTAssertFalse(text.contains(gone), "\(gone) is gone (approved 2026-11-23): \(text)")
         }
     }
 

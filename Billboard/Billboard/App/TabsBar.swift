@@ -198,7 +198,7 @@ struct TabsBar: View {
         weeklyBriefReads.readAgain(store: weeklyDigestStore, profile: userStore.profile)
     }
 
-    /// A tap on the Sunday push, as its pending link opens Updates (UX-28, D59): one read with `trigger=push`, kept and
+    /// A tap on the Sunday push, as its pending link opens Updates (UX-28, approved 2026-11-23): one read with `trigger=push`, kept and
     /// cancelled when the tabs go.
     @MainActor
     private func readWeeklyBriefAfterPushTap() {

@@ -10,7 +10,7 @@ struct DeviceNotificationSettings: Codable, Equatable {
     var notifyPassed: Bool
     var notifyFailed: Bool
     /// The Sunday Weekly Brief push on this device (UX-28 B), or nil when this device's row has never stored it. The
-    /// server sends that push only to a row that says true (a project decision, D54), and only app 1.3 or later
+    /// server sends that push only to a row that says true (a project decision of 2026-11-23), and only app 1.3 or later
     /// writes it, on its own PUT (`DeviceNotificationSettingsService.updateWeeklyBrief`): the six-switch PUT never
     /// carries it.
     var notifyWeeklyBrief: Bool?

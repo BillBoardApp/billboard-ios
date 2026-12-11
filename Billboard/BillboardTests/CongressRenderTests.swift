@@ -501,7 +501,7 @@ final class CongressRenderTests: XCTestCase {
     }
 
     /// The front matter is one header that reads the member as R2 did; the counts are ledger rows. No Basics ledger
-    /// (UX-39d, D15): the docket line already says the party, state, district and chamber.
+    /// (UX-39d, approved 2026-11-23): the docket line already says the party, state, district and chamber.
     func testMemberPageReadsTheFrontMatterAndLedgers() {
         let store = CivicProfileStore(service: FakeCivicService())
         let text = AccessibilityTreeText.text(
@@ -547,7 +547,7 @@ final class CongressRenderTests: XCTestCase {
         }
     }
 
-    /// A member with no counts gets no Tracked by Billboard section (REL-46 D8).
+    /// A member with no counts gets no Tracked by Billboard section (REL-46, approved 2026-11-12).
     func testAMemberWithNoCountsHasNoTrackedSection() {
         let store = CivicProfileStore(service: FakeCivicService())
         let member = pageMember(trackedSponsoredCount: nil, trackedSupportedCount: nil)
@@ -808,7 +808,7 @@ final class CongressRenderTests: XCTestCase {
 
     private static let recordPageSize = CGSize(width: 390, height: 4000)
 
-    /// The page leads with the record (UX-39d, D15): How they voted, Their bills, Bio, Service, Career activity,
+    /// The page leads with the record (UX-39d, approved 2026-11-23): How they voted, Their bills, Bio, Service, Career activity,
     /// Tracked by Billboard and the Civic Profile last, with no Basics. Nothing on it is another user's (INT-11).
     func testTheMemberPageLeadsWithTheRecord() {
         let voteStore = recordVoteStore()

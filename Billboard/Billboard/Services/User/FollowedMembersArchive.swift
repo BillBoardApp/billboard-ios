@@ -1,7 +1,7 @@
 import Foundation
 
 /// The members each account follows, as the members list last named them, kept on this device (REL-46 A4; project
-/// decision D74, a device archive for names). From January 3, 2027 the list names the 120th Congress, and a followed
+/// decision of 2026-11-23, a device archive for names). From January 3, 2027 the list names the 120th Congress, and a followed
 /// member who left Congress is in it no more: their entry here keeps the name, so Members you follow can say who left
 /// ("Jane Doe is no longer in Congress."). A new device, or one whose archive was never filled, shows the count without
 /// names.
