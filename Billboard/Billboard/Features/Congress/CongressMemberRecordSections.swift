@@ -16,6 +16,10 @@ struct CongressMemberRecordSections: View {
     /// Read only once the record has loaded (the rows' "You voted" and the voted-alike line): a page whose record never
     /// loads needs no vote store.
     @EnvironmentObject private var voteStore: BillVoteStore
+    /// Read only for Their bills' rows: the day each bill was introduced, for NEW (UX-29).
+    @EnvironmentObject private var billsStore: BillsStore
+    /// The history-window setting: a New bill's row shows NEW only when it was introduced inside it (UX-29).
+    @Environment(\.billNewStampWindow) private var newStampWindow
 
     private typealias Copy = CongressMemberRecordCopy
 
@@ -142,7 +146,15 @@ struct CongressMemberRecordSections: View {
                             if index > 0 {
                                 HairlineRule()
                             }
-                            let row = CongressMemberRecordBillRow(bill: bill, now: now)
+                            let row = CongressMemberRecordBillRow(
+                                bill: bill,
+                                now: now,
+                                showsNewStamp: BillsManifestItem.Facts.isIntroduced(
+                                    billsStore.introducedDate(forGUID: bill.guid),
+                                    within: newStampWindow,
+                                    now: now
+                                )
+                            )
                             NavigationLink {
                                 Self.billDestination(guid: bill.guid)
                             } label: {
@@ -324,13 +336,20 @@ struct CongressMemberRecordVoteRow: View {
 
 /// A Their bills row (UX-39d): the docket line with the number, the chamber and the status stamp from the bills
 /// manifest (VETOED for a standing veto, ENDED WITH THE 119TH CONGRESS for a New or Updated bill of an ended Congress),
-/// then the title, and the chevron. One VoiceOver element: "House bill 12, Extends a school meals program. New."
+/// then the title, and the chevron. One VoiceOver element: "House bill 12, Extends a school meals program. New." A New
+/// bill shows NEW only when it was introduced inside the history-window setting, as on its slip and page (UX-29,
+/// approved 2026-11-23); otherwise the row has no stamp and reads "House bill 12, Extends a school meals program."
 struct CongressMemberRecordBillRow: View {
     let bill: MemberRecordBill
     var now: Date = CongressCalendar.now()
+    /// The bill was introduced inside the history-window setting (`BillsStore.introducedDate(forGUID:)`): only then
+    /// may a New bill show NEW. False when the day is not known.
+    var showsNewStamp = false
 
     private var stampKind: StatusStamp.Kind? {
-        bill.status.flatMap { StatusStamp.Kind.docket(status: $0, vetoed: bill.vetoed, endedCongress: bill.endedCongress(at: now)) }
+        bill.status.flatMap {
+            StatusStamp.Kind.docket(status: $0, vetoed: bill.vetoed, endedCongress: bill.endedCongress(at: now), showsNew: showsNewStamp)
+        }
     }
 
     var accessibilityLabel: String {
@@ -340,7 +359,13 @@ struct CongressMemberRecordBillRow: View {
     var body: some View {
         HStack(alignment: .center, spacing: BillboardStyle.Space.s) {
             VStack(alignment: .leading, spacing: 6) {
-                DocketLine(number: bill.number, status: bill.status, vetoed: bill.vetoed, endedCongress: bill.endedCongress(at: now))
+                DocketLine(
+                    number: bill.number,
+                    status: bill.status,
+                    vetoed: bill.vetoed,
+                    endedCongress: bill.endedCongress(at: now),
+                    showsNewStamp: showsNewStamp
+                )
                 if let title = bill.title {
                     Text(title)
                         .textRole(.body)

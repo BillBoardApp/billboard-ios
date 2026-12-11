@@ -186,15 +186,14 @@ struct BillBoardTab: View {
         }
     }
 
-    /// The list's inputs as the stores hold them now: the session's window for the list, the setting for NEW (UX-29).
+    /// The list's inputs as the stores hold them now, with the session's window for the list.
     private func makeDerivedCollectionsInput() -> BillBoardDerivedCollections.Input {
         .current(
             billsStore: billsStore,
             readState: readState,
             profile: userStore.profile,
             voteStore: voteStore,
-            historyWindow: selectedBillboardHistoryWindow,
-            newStampWindow: configuredBillboardHistoryWindow
+            historyWindow: selectedBillboardHistoryWindow
         )
     }
 

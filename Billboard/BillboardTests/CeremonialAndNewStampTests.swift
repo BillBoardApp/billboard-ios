@@ -4,9 +4,9 @@ import XCTest
 
 /// UX-29 (approved 2026-11-23): ceremonial resolutions (the manifest's `isCommemorative`) carry the Ceremonial tag and
 /// come last on the Bills list; NEW shows only on a bill introduced (the manifest's `introducedDate`) inside the
-/// history-window setting, on every slip and the bill page; the Bills badge counts only stamped cards (NEW inside the
-/// window, UPDATED), never a ceremonial resolution's; and a slip with no stamp leaves the status word out of its
-/// sentence. The facts reach each bill from its manifest row (`Bill.manifestFacts`), and the bills cache keeps them.
+/// history-window setting, on every slip and the bill page, and on a member page's Their bills and the Weekly Brief;
+/// the Bills badge counts only stamped cards (NEW inside the window, UPDATED, a group lead that passed a chamber), never
+/// a ceremonial resolution's; and a slip with no stamp leaves the status word out of its sentence. The facts reach each bill from its manifest row (`Bill.manifestFacts`), and the bills cache keeps them.
 @MainActor
 final class CeremonialAndNewStampTests: XCTestCase {
     private static let house = "BILLS-119hr1234"
@@ -326,6 +326,18 @@ final class CeremonialAndNewStampTests: XCTestCase {
         XCTAssertEqual(DocketLine(number: "H.R. 1234", status: .updated, showsNewStamp: false).accessibilityText, "House bill 1234. Updated.")
     }
 
+    /// On one line, a docket line whose New bill has no stamp stands as tall as a stamped one, so the title under it
+    /// starts at the same height on every slip of the list. A line with no status is unchanged.
+    func testADocketLineWithoutItsNewStampKeepsTheStampsHeight() {
+        func height(_ line: DocketLine) -> CGFloat {
+            UIHostingController(rootView: line).sizeThatFits(in: CGSize(width: 358, height: 1000)).height
+        }
+        let stamped = height(DocketLine(number: "H.R. 1234", status: .new))
+        XCTAssertEqual(height(DocketLine(number: "H.R. 1234", status: .new, showsNewStamp: false)), stamped, accuracy: 0.5)
+        XCTAssertEqual(height(DocketLine(number: "H.R. 1234", status: .updated)), stamped, accuracy: 0.5)
+        XCTAssertLessThan(height(DocketLine(number: "H.R. 1234", status: nil)), stamped - 2)
+    }
+
     // MARK: - (d) A group follows its status lead
 
     func testAGroupLedByANewMemberTakesTheLeadsIntroductionDay() {
@@ -429,11 +441,10 @@ final class CeremonialAndNewStampTests: XCTestCase {
         profile: UserProfile,
         dismissed: Set<UUID> = [],
         companions: CompanionGroupIndex = .empty,
-        historyWindow: BillboardHistoryWindow = .oneWeek,
-        newStampWindow: BillboardHistoryWindow = .oneWeek
+        historyWindow: BillboardHistoryWindow = .oneWeek
     ) -> BillBoardDerivedCollections {
         BillBoardDerivedCollections.derive(from: input(
-            bills, profile: profile, dismissed: dismissed, companions: companions, historyWindow: historyWindow, newStampWindow: newStampWindow
+            bills, profile: profile, dismissed: dismissed, companions: companions, historyWindow: historyWindow
         ))
     }
 
@@ -442,8 +453,7 @@ final class CeremonialAndNewStampTests: XCTestCase {
         profile: UserProfile,
         dismissed: Set<UUID> = [],
         companions: CompanionGroupIndex = .empty,
-        historyWindow: BillboardHistoryWindow = .oneWeek,
-        newStampWindow: BillboardHistoryWindow = .oneWeek
+        historyWindow: BillboardHistoryWindow = .oneWeek
     ) -> BillBoardDerivedCollections.Input {
         BillBoardDerivedCollections.Input(
             bills: bills,
@@ -452,9 +462,7 @@ final class CeremonialAndNewStampTests: XCTestCase {
             historyWindow: historyWindow,
             voteStatesByBillID: [:],
             companions: companions,
-            starterFeedEnabled: true,
-            newStampWindow: newStampWindow,
-            now: now
+            starterFeedEnabled: true
         )
     }
 
@@ -484,7 +492,7 @@ final class CeremonialAndNewStampTests: XCTestCase {
         let derived = derive(plain + [resolution], profile: starter)
         XCTAssertEqual(derived.liveBoardItems.count, StarterFeed.cardLimit)
         XCTAssertFalse(derived.liveBoardItems.contains { $0.bill.isCeremonial })
-        XCTAssertEqual(derived.badgeCount, 15)
+        XCTAssertEqual(derived.listBadge(), 15)
     }
 
     func testAGroupCardStaysAheadOfACeremonialResolution() {
@@ -540,13 +548,13 @@ final class CeremonialAndNewStampTests: XCTestCase {
         for profile in [reader, starter] {
             let derived = derive(bills, profile: profile)
             XCTAssertEqual(derived.liveBoardItems.count, 6, "every card is on the list")
-            XCTAssertEqual(derived.badgeCount, 2, "H.R. 1 NEW and H.R. 3 UPDATED")
-            XCTAssertEqual(homeBadge(bills, profile: profile), derived.badgeCount, "the tab badge counts the same cards")
+            XCTAssertEqual(derived.listBadge(), 2, "H.R. 1 NEW and H.R. 3 UPDATED")
+            XCTAssertEqual(homeBadge(bills, profile: profile), derived.listBadge(), "the tab badge counts the same cards")
 
             // The setting reaches H.R. 2; the window the list was widened to for the session never does.
-            XCTAssertEqual(derive(bills, profile: profile, newStampWindow: .fourWeeks).badgeCount, 3)
+            XCTAssertEqual(derived.listBadge(newStampWindow: .fourWeeks), 3)
             XCTAssertEqual(homeBadge(bills, profile: profile, newStampWindow: .fourWeeks), 3)
-            XCTAssertEqual(derive(bills, profile: profile, historyWindow: .fourWeeks).badgeCount, 2)
+            XCTAssertEqual(derive(bills, profile: profile, historyWindow: .fourWeeks).listBadge(), 2)
             XCTAssertEqual(homeBadge(bills, profile: profile, historyWindow: .fourWeeks), 2)
         }
     }
@@ -558,11 +566,11 @@ final class CeremonialAndNewStampTests: XCTestCase {
         let insideLead = [bill(Self.primary, facts: facts(introduced: 60), hoursAgo: 5), bill(Self.senate, facts: facts(introduced: 1), hoursAgo: 1)]
         let derived = derive(insideLead, profile: reader, companions: companions)
         XCTAssertEqual(derived.liveBoardItems.first?.statusLead?.guid, Self.senate, "precondition: the Senate bill leads")
-        XCTAssertEqual(derived.badgeCount, 1)
+        XCTAssertEqual(derived.listBadge(), 1)
         XCTAssertEqual(homeBadge(insideLead, profile: reader, companions: companions), 1)
 
         let earlierLead = [bill(Self.primary, facts: facts(introduced: 1), hoursAgo: 5), bill(Self.senate, facts: facts(introduced: 60), hoursAgo: 1)]
-        XCTAssertEqual(derive(earlierLead, profile: reader, companions: companions).badgeCount, 0)
+        XCTAssertEqual(derive(earlierLead, profile: reader, companions: companions).listBadge(), 0)
         XCTAssertEqual(homeBadge(earlierLead, profile: reader, companions: companions), 0)
 
         // A lead that passed its chamber counts ("passed a chamber"); an outcome does not.
@@ -573,7 +581,36 @@ final class CeremonialAndNewStampTests: XCTestCase {
         XCTAssertFalse(StatusStamp.Kind.companionLead(number: "S. 456", status: .failed).countsOnBillsBadge)
         XCTAssertFalse(StatusStamp.Kind.ended(congress: 119).countsOnBillsBadge)
         let passedLead = [bill(Self.primary, facts: facts(introduced: 60), hoursAgo: 5), bill(Self.senate, status: .passed, facts: facts(introduced: 60), hoursAgo: 1)]
-        XCTAssertEqual(derive(passedLead, profile: reader, companions: companions).badgeCount, 1, "S. 456 PASSED on the open House bill's card")
+        XCTAssertEqual(derive(passedLead, profile: reader, companions: companions).listBadge(), 1, "S. 456 PASSED on the open House bill's card")
+        XCTAssertEqual(homeBadge(passedLead, profile: reader, companions: companions), 1)
+    }
+
+    /// A group whose primary passed its chamber shows plain PASSED on its open member's card, and counts as when the
+    /// other member leads: whichever bill is the primary, the same card counts.
+    func testAGroupLedByItsPassedPrimaryCounts() throws {
+        let group = BillCompanionGroup(primaryGuid: Self.primary, memberGuids: [Self.primary, Self.senate], relationship: "identical")
+        let companions = CompanionGroupIndex(groups: [group])
+        let bills = [
+            bill(Self.primary, status: .passed, facts: facts(introduced: 60), hoursAgo: 1),
+            bill(Self.senate, facts: facts(introduced: 60), hoursAgo: 5)
+        ]
+        let derived = derive(bills, profile: reader, companions: companions)
+        let card = try XCTUnwrap(derived.liveBoardItems.first)
+        XCTAssertEqual(derived.liveBoardItems.count, 1)
+        XCTAssertEqual(card.bill.guid, Self.senate, "precondition: the open Senate bill is the card")
+        XCTAssertEqual(card.statusLead?.guid, Self.primary, "precondition: the primary leads")
+        XCTAssertEqual(
+            StatusStamp.Kind.docket(DocketStampInputs(bill: card.bill, lead: card.statusLead, newWindow: .oneWeek, now: now)),
+            .passed,
+            "the slip stamps plain PASSED"
+        )
+        XCTAssertEqual(derived.listBadge(), 1)
+        XCTAssertEqual(homeBadge(bills, profile: reader, companions: companions), 1)
+
+        XCTAssertTrue(StatusStamp.Kind.passed.countsOnBillsBadge)
+        XCTAssertFalse(StatusStamp.Kind.becameLaw.countsOnBillsBadge)
+        XCTAssertFalse(StatusStamp.Kind.vetoed.countsOnBillsBadge)
+        XCTAssertFalse(StatusStamp.Kind.failed.countsOnBillsBadge)
     }
 
     // MARK: - (j) The read state without the read alerts
@@ -609,5 +646,105 @@ final class CeremonialAndNewStampTests: XCTestCase {
         let store = UserDefaultsReadStateStore(defaults: defaults)
         store.save(ReadStateSnapshot(dismissedBillIDs: [skipped]), scope: .user("reader"))
         XCTAssertEqual(store.load(scope: .user("reader")).dismissedBillIDs, [skipped])
+    }
+
+    // MARK: - (k) Their bills and the Weekly Brief
+
+    /// The store answers a bill's introduction day by guid from its manifest row, for a bill outside the window and for
+    /// a text-version guid too; else from a loaded copy of the bill; nil when neither says.
+    func testTheStoreAnswersABillsIntroductionDayByGuid() async throws {
+        let scope = "ceremonial-tests-\(UUID().uuidString)"
+        addTeardownBlock { BillsStore.clearCachedBills(scope: scope) }
+        let service = FakeBillsService()
+        service.cachedManifest = []
+        service.manifestResults = [.success([
+            row(Self.house, updatedAt: iso(daysAgo: 200), facts: facts(introduced: 200)),
+            row("BILLS-119hr9", updatedAt: iso(daysAgo: 1))
+        ])]
+        let store = BillsStore(bills: [], cacheScope: scope, service: service, preferencesService: FakePreferencesService())
+        await store.load(loadFullManifest: true, historyWindow: .oneWeek)
+        XCTAssertNil(store.bill(forGUID: Self.house), "precondition: the row is outside the window, so no bill is held")
+
+        XCTAssertEqual(store.introducedDate(forGUID: Self.house), day(200))
+        XCTAssertEqual(store.introducedDate(forGUID: " BILLS-119hr1234ih "), day(200), "a text version stands for its bill")
+        XCTAssertNil(store.introducedDate(forGUID: "BILLS-119hr9"), "its row does not say")
+        XCTAssertNil(store.introducedDate(forGUID: "BILLS-119hr77"), "no row")
+        XCTAssertNil(store.introducedDate(forGUID: ""))
+        await settleBillsCache(scope: scope)
+
+        let held = BillsStore(bills: [bill(Self.senate, facts: facts(introduced: 2))], service: FakeBillsService(), preferencesService: FakePreferencesService())
+        XCTAssertEqual(held.introducedDate(forGUID: Self.senate), day(2), "a loaded copy says it")
+    }
+
+    /// Their bills on a member's page and the Weekly Brief's bills stamp NEW as the slips do: only on a New bill
+    /// introduced inside the history-window setting, never on one whose day is not known. The line then reads without
+    /// the status word; other stamps are unchanged.
+    func testTheirBillsAndTheBriefStampNewOnlyInsideTheWindow() {
+        func recordBill(_ status: BillStatus) -> MemberRecordBill {
+            MemberRecordBill(guid: Self.house, congress: 119, typeCode: "hr", number: "H.R. 1234", title: "Clean Energy Reporting Act", status: status, vetoed: false)
+        }
+        XCTAssertEqual(
+            CongressMemberRecordBillRow(bill: recordBill(.new), now: now, showsNewStamp: true).accessibilityLabel,
+            "House bill 1234, Clean Energy Reporting Act. New."
+        )
+        XCTAssertEqual(CongressMemberRecordBillRow(bill: recordBill(.new), now: now).accessibilityLabel, "House bill 1234, Clean Energy Reporting Act.")
+        XCTAssertEqual(
+            CongressMemberRecordBillRow(bill: recordBill(.updated), now: now).accessibilityLabel,
+            "House bill 1234, Clean Energy Reporting Act. Updated.",
+            "only NEW waits on the day"
+        )
+
+        let item = WeeklyDigestItem(
+            id: "bill|1234",
+            kind: .bill,
+            title: "Clean Energy Reporting Act",
+            eyebrow: "New Nov 19",
+            summary: "Introduced in the House.",
+            detail: nil,
+            reason: nil,
+            accent: .attention,
+            billState: .new,
+            billGuid: "BILLS-119hr1234ih",
+            primaryMemberBioguideID: nil
+        )
+        XCTAssertTrue(WeeklyBriefItemView(item: item, now: now, showsNewStamp: true).accessibilityText.contains("House bill 1234. New. "))
+        let unstamped = WeeklyBriefItemView(item: item, now: now).accessibilityText
+        XCTAssertTrue(unstamped.contains("House bill 1234. Last updated November 19."), unstamped)
+
+        // The brief's page asks the day by the item's guid and measures it against the setting.
+        let digest = WeeklyDigest(
+            id: "2026-11-15",
+            title: "Your week in Congress",
+            summary: "One bill.",
+            weekStart: now.addingTimeInterval(-6 * 24 * 60 * 60),
+            weekEnd: now,
+            publishedAt: now,
+            source: .remote,
+            isRead: false,
+            stats: [],
+            sections: [WeeklyDigestSection(kind: .needsAttention, title: "Needs Your Attention", subtitle: nil, items: [item])]
+        )
+        func page(introduced days: Int?, window: BillboardHistoryWindow = .oneWeek) -> String {
+            let introducedDay = days.map { self.day($0) }
+            return AccessibilityTreeText.text(
+                of: NavigationStack {
+                    WeeklyBriefDocument(digest: digest, introducedDate: { $0 == "BILLS-119hr1234ih" ? introducedDay : nil })
+                        .environment(\.billNewStampWindow, window)
+                },
+                size: CGSize(width: 390, height: 3000)
+            )
+        }
+        XCTAssertTrue(page(introduced: 1).contains("House bill 1234. New. "), page(introduced: 1))
+        XCTAssertTrue(page(introduced: 30).contains("House bill 1234. Last updated"), page(introduced: 30))
+        XCTAssertTrue(page(introduced: 30, window: BillboardHistoryWindow(rawValue: 35)).contains("House bill 1234. New. "))
+        XCTAssertTrue(page(introduced: nil).contains("House bill 1234. Last updated"), page(introduced: nil))
+    }
+}
+
+extension BillBoardDerivedCollections {
+    /// The Bills badge for the list's cards (`BillsListBadge`), as the tab badge counts it with the history-window
+    /// setting `newStampWindow` at `now`: the tests compare it with `TabBadgeCalculator`'s count.
+    func listBadge(newStampWindow: BillboardHistoryWindow = .oneWeek, now: Date = CongressCalendar.now()) -> Int {
+        BillsListBadge.count(liveBoardItems, newWindow: newStampWindow, now: now)
     }
 }

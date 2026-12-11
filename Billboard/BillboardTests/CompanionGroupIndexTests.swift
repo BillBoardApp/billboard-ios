@@ -252,7 +252,7 @@ final class CompanionGroupIndexTests: XCTestCase {
         XCTAssertEqual(card.memberBills.map(\.guid), [Self.house, Self.senate])
         XCTAssertEqual(card.companionNumbersLabel, "H.R. 900 · S. 456")
         XCTAssertEqual(card.date, FlexibleISO8601.parse(bills[0].storedAt), "the card is dated by the member that moved")
-        XCTAssertEqual(derived.badgeCount, 2, "one per card")
+        XCTAssertEqual(derived.listBadge(), 2, "one per card")
 
         // Without the index: one card per bill, and the out-of-window House bill is not shown.
         let perBill = BillBoardDerivedCollections.derive(from: BillBoardDerivedCollections.Input(

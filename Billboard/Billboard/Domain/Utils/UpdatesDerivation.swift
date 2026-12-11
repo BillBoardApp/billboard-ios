@@ -178,7 +178,8 @@ enum BillboardQueueDerivation {
 
     /// The Bills badge: the cards the list shows (`BillBoardDerivedCollections.listItems`, with the starter feed's
     /// 15-card cap) that carry a stamp it counts (`BillsListBadge`): NEW on a bill introduced inside `newStampWindow`,
-    /// the history-window setting, or UPDATED, never on a ceremonial resolution (UX-29, approved 2026-11-23).
+    /// the history-window setting, UPDATED, or a group's lead that passed a chamber, never on a ceremonial resolution
+    /// (UX-29, approved 2026-11-23).
     /// `historyWindow` is the list's window, which the session may have widened.
     nonisolated static func badgeCount(
         bills: [Bill],

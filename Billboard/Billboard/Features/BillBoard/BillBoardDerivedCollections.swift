@@ -12,9 +12,6 @@ struct BillBoardDerivedCollections: Sendable {
     /// The list is the starter feed (spec D 2.5.4): ordered for it and capped at
     /// `StarterFeed.cardLimit` cards.
     var isStarterFeed: Bool = false
-    /// The Bills badge: the cards on the list whose stamp it counts (`BillsListBadge`). `TabBadgeCalculator` counts
-    /// the same cards (`BillboardQueueDerivation.badgeCount`).
-    var badgeCount: Int = 0
 
     static let empty = BillBoardDerivedCollections(
         snapshot: BillboardQueueSnapshot(pendingBills: []),
@@ -40,11 +37,6 @@ struct BillBoardDerivedCollections: Sendable {
         /// detail also takes the bill off the list, but it is a vote, not a skip, so the Skipped list
         /// leaves it out. Only `skippedItems(from:)` reads it.
         var abstainedGuids: Set<String> = []
-        /// The history-window setting, never the window `historyWindow` was widened to for the session: a New bill
-        /// shows NEW, and counts on the badge, only when it was introduced inside it (UX-29, approved 2026-11-23).
-        var newStampWindow: BillboardHistoryWindow = .default
-        /// When the list is derived, for the NEW stamps the badge counts (the slips read the same clock).
-        var now: Date = CongressCalendar.now()
     }
 
     nonisolated static func derive(from input: Input) -> BillBoardDerivedCollections {
@@ -110,9 +102,7 @@ struct BillBoardDerivedCollections: Sendable {
             watchList: watchList,
             votedRecent: votedRecent,
             passedSubscribed: passedSubscribed,
-            isStarterFeed: isStarterFeed,
-            // The cards shown, so the starter feed's cap is counted as the list shows it.
-            badgeCount: BillsListBadge.count(liveBoardItems, newWindow: input.newStampWindow, now: input.now)
+            isStarterFeed: isStarterFeed
         )
 
         #if DEBUG
@@ -319,14 +309,14 @@ struct BillBoardDerivedCollections: Sendable {
 extension BillBoardDerivedCollections.Input {
     /// The Bills list's inputs as the stores hold them now. The list (`BillBoardTab`) and the tour's first card
     /// (`TabsBar.openFirstBillsCard`) both build them here, so the tour opens the card the list shows first.
-    /// `historyWindow` is the list's window (the session may have widened it); `newStampWindow` is the setting.
+    /// `historyWindow` is the list's window (the session may have widened it). The slips read the history-window
+    /// setting for NEW themselves (`\.billNewStampWindow`), and the tab badge gets it in its snapshot.
     static func current(
         billsStore: BillsStore,
         readState: AppReadState,
         profile: UserProfile,
         voteStore: BillVoteStore,
-        historyWindow: BillboardHistoryWindow,
-        newStampWindow: BillboardHistoryWindow
+        historyWindow: BillboardHistoryWindow
     ) -> Self {
         Self(
             bills: billsStore.activeManifestBills,
@@ -334,8 +324,7 @@ extension BillBoardDerivedCollections.Input {
             userProfile: profile,
             historyWindow: historyWindow,
             voteStatesByBillID: voteStore.statesByBillId,
-            companions: billsStore.companionGroupIndex,
-            newStampWindow: newStampWindow
+            companions: billsStore.companionGroupIndex
         )
     }
 }
@@ -343,10 +332,10 @@ extension BillBoardDerivedCollections.Input {
 // MARK: - The Bills badge (UX-29)
 
 /// The Bills badge (UX-29, approved 2026-11-23): the cards on the Bills list that carry a stamp it counts, NEW on a
-/// bill introduced inside the history-window setting, UPDATED, or a companion lead that reads one of them or that
-/// passed a chamber (`StatusStamp.Kind.countsOnBillsBadge`), and never a ceremonial resolution's card. Each card's stamp is its slip's
-/// (`DocketStampInputs`, from the card's bill or its group's status lead), so the badge agrees with what the list
-/// stamps.
+/// bill introduced inside the history-window setting, UPDATED, or a group's lead that passed a chamber, whichever
+/// member is the primary (`StatusStamp.Kind.countsOnBillsBadge`), and never a ceremonial resolution's card. Each card's
+/// stamp is its slip's (`DocketStampInputs`, from the card's bill or its group's status lead), so the badge agrees with
+/// what the list stamps.
 nonisolated enum BillsListBadge {
     /// How many of `items`, the list's cards, the badge counts.
     static func count(_ items: [BillBoardItem], newWindow: BillboardHistoryWindow, now: Date) -> Int {
