@@ -6,7 +6,7 @@ import XCTest
 /// (backend services/scripts/sendDistrictNotice.ts, `noticeApnsPayload`). A tap waits in `PendingPushDeepLink` like
 /// any other until navigation is allowed, then opens the Profile tab at its root with Profile's own Where you vote
 /// editor, so the Where you vote line shows what it saved. While the app is open it shows by the master switch only
-/// (D13).
+/// (REL-46).
 @MainActor
 final class DistrictCheckPushTests: XCTestCase {
     /// The payload the backend sends.

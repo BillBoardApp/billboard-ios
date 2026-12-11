@@ -391,7 +391,7 @@ final class APIRequestShapeTests: XCTestCase {
         XCTAssertEqual(transport.requests.map(\.label), ["CivicProfileService civic-profile", "WeeklyDigestService latest"])
     }
 
-    /// UX-28 (D59): the read after a tap on the Sunday push asks `weekly-digests/latest?trigger=push`; every other
+    /// UX-28 (approved 2026-11-23): the read after a tap on the Sunday push asks `weekly-digests/latest?trigger=push`; every other
     /// read has no query.
     @MainActor
     func testOnlyThePushTapsBriefReadCarriesTheTrigger() async throws {

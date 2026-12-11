@@ -211,7 +211,7 @@ struct Bill: Identifiable, Codable, Sendable {
     var billID: String?
     // Optional attribution for Congress stats (used in Congress info views)
     var sponsorMemberID: UUID?
-    /// The sponsor's name and seat from the processed bill (project decision D70: the processed bill only, not the
+    /// The sponsor's name and seat from the processed bill (a project decision of 2026-11-23: the processed bill only, not the
     /// manifest), for a sponsor the members manifest does not list. Nil for a bill from a manifest row, for a bill the
     /// server has not rewritten since it began storing them, and for a bill cached without the key.
     var sponsorDetail: SponsorDetail?

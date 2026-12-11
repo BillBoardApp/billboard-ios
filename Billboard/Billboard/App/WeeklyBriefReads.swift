@@ -63,7 +63,7 @@ final class WeeklyBriefReads {
 
     /// A tap on the Sunday push, where its pending link opens Updates (`PushDeepLinkRouter`), on a cold launch too:
     /// one read with `trigger=push`, even when this week's brief is here, so the server counts every open (a project
-    /// decision, D59). The brief keeps its read state.
+    /// decision of 2026-11-23). The brief keeps its read state.
     func readAfterPushTap(store: WeeklyDigestStore, profile: UserProfile) {
         startPushRead { await store.refresh(profile: profile, trigger: .push) }
     }

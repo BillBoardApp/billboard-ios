@@ -300,7 +300,7 @@ enum CongressTabModel {
         followedIDs.contains(UUID.deterministic(from: member.id))
     }
 
-    /// The followed members split around the user's own (UX-39b, project decision D11): Your representatives lists
+    /// The followed members split around the user's own (UX-39b, a project decision of 2026-11-23): Your representatives lists
     /// the representatives, so Members you follow lists only the others, and each member shows once.
     struct FollowedMembersSplit: Equatable {
         /// The followed members the manifest lists who are not the user's representatives, in roster order.

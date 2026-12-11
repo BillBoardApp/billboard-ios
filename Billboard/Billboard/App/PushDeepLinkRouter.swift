@@ -92,7 +92,7 @@ struct PushDeepLinkRouter: ViewModifier {
 
     /// Opens a pending push that names no bills: the Weekly Brief on Updates, the district check on Profile
     /// (`openWhereYouVote`). False for a bill or alert push, which opens a bill. A tapped Weekly Brief push also asks
-    /// for its one read of the brief (`readWeeklyBrief`; UX-28, D59). A pending link opens once, so each tap reads once.
+    /// for its one read of the brief (`readWeeklyBrief`; UX-28, approved 2026-11-23). A pending link opens once, so each tap reads once.
     static func openPendingWithoutBills(
         _ pending: PendingPushDeepLink.Kind,
         appState: AppState,

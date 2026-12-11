@@ -5,7 +5,7 @@ import UIKit
 import XCTest
 @testable import Billboard
 
-/// Your record on Profile, counted in weeks (UX-41 concept 3; D84 a, D85 a, D86 a): the score's week fields and how
+/// Your record on Profile, counted in weeks (UX-41 concept 3, approved 2026-11-23): the score's week fields and how
 /// they decode, the weeks strip, the section's states (never a false 0 or "Citizen", UX-39 N11), and the frozen
 /// streak copy. Renders are attached to the result bundle for review, in light and dark at the default size and AX5.
 /// No network, no credentials, no baselines.
@@ -398,7 +398,7 @@ final class YourRecordTests: XCTestCase {
         }
     }
 
-    // MARK: - D85 (a): the frozen day-streak bonus
+    // MARK: - The frozen day-streak bonus (approved 2026-11-23)
 
     /// No copy in the app says the score grows through "your best streak" any more: not How it works, not the
     /// figures, and not any string compiled into the app (searched in the app's own binaries, with a sentence that

@@ -3,7 +3,7 @@ import XCTest
 @testable import Billboard
 
 /// The brief's reads for the Sunday push (UX-28): on arrival while the app runs, only for a release other than the
-/// brief on hand; on a tap, one read with `trigger=push` (a project decision, D59), as the tap's pending link opens
+/// brief on hand; on a tap, one read with `trigger=push` (a project decision of 2026-11-23), as the tap's pending link opens
 /// Updates. That `TabsBar` passes these to `PushDeepLinkRouter` and observes `billboardWeeklyBriefPushReceived` is
 /// checked in review.
 ///

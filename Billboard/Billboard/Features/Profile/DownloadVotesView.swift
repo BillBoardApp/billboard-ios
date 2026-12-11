@@ -4,7 +4,7 @@ import os
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The words of Download my votes (UX-40 L7, approved with D32 to D36 on 2026-11-23). The privacy policy names the
+/// The words of Download my votes (UX-40 L7, approved on 2026-11-23). The privacy policy names the
 /// way here as Profile → Settings → Download my votes (approved 2026-11-25), so the Settings row keeps this title.
 enum DownloadVotesCopy {
     static let rowTitle = "Download my votes"

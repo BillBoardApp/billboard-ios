@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The notice above Members you follow when followed members have left Congress (REL-46 A4, project decisions D73
-/// and D74): a RecordNotice with the NOT FOUND stamp, "1 member you follow left Congress.", and, when one or two left
+/// The notice above Members you follow when followed members have left Congress (REL-46 A4, project decisions
+/// of 2026-11-23): a RecordNotice with the NOT FOUND stamp, "1 member you follow left Congress.", and, when one or two left
 /// and this device kept their names, "Jane Doe is no longer in Congress."; then Unfollow, which unfollows them all in
 /// one save, and, when the user has an address and a representative they do not follow, Follow your representatives.
 /// Nothing is followed or unfollowed without a tap. A save that fails says so under the buttons (UX-48).

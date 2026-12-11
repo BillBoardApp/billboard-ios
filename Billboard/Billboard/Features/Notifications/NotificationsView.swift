@@ -228,7 +228,7 @@ struct NotificationsView: View {
         .navigationTitle("Updates")
         .navigationBarTitleDisplayMode(.inline)
         .onReceive(Self.didChange(recentActionsStore.$rows)) { _ in
-            // A list that arrives while Updates shows is seen (D64).
+            // A list that arrives while Updates shows is seen (approved 2026-11-23).
             guard isActive else { return }
             recentActionsStore.markAllSeen()
         }
@@ -242,7 +242,7 @@ struct NotificationsView: View {
             Task { await refreshPushAuthorizationStatus() }
         }
         .task(id: isActive) {
-            // The brief always shows in Updates (D53): Profile's Weekly Brief switch is only the Sunday push's.
+            // The brief always shows in Updates (approved 2026-11-23): Profile's Weekly Brief switch is only the Sunday push's.
             guard isActive else { return }
             await weeklyDigestStore.refresh(profile: userStore.profile)
         }
@@ -398,7 +398,7 @@ extension NotificationsView {
         return howToGetOne ? .howToGetOne : .hidden
     }
 
-    // MARK: Recent actions copy (UX-35, D61 to D65, approved 2026-11-23)
+    // MARK: Recent actions copy (UX-35, approved 2026-11-23)
 
     /// The section's head (kept).
     static let recentActionsTitle = "Recent actions"

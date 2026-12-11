@@ -36,7 +36,7 @@ struct CivicHonor: Codable, Equatable, Identifiable {
 }
 
 /// `GET /civic-score` (hand-written: the generated contract has no CivicScore type). The day fields stay for
-/// apps 1.1 and 1.2; app 1.3 shows the weeks (UX-41 concept 3) and the frozen day-streak bonus (D85 a,
+/// apps 1.1 and 1.2; app 1.3 shows the weeks (UX-41 concept 3) and the frozen day-streak bonus (approved 2026-11-23,
 /// `streakBonus`).
 struct CivicScore: Codable, Equatable {
     let civicScore: Int

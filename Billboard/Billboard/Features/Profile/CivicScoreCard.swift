@@ -19,7 +19,7 @@ struct CivicRankSummary: Equatable {
     /// counts weeks instead.
     let figures: [Ledger.Row]
     /// VOTES, BEST STREAK, HONORS, each "+260". The streak row is the day-streak bonus, frozen at the switch to
-    /// weeks (D85 a: 5 points a day of the best streak until then, never lowered, as the score never goes down);
+    /// weeks (approved 2026-11-23: 5 points a day of the best streak until then, never lowered, as the score never goes down);
     /// it is left out when the bonus is 0, so a user who first voted after the freeze sees no "Best streak +0".
     let breakdown: [Ledger.Row]
     /// The honors' names, for their stamps.

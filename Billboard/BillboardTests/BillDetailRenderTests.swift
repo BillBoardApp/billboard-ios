@@ -1799,7 +1799,7 @@ final class BillDetailRenderTests: XCTestCase {
     }
 
     /// A sponsor the members list does not name is named from the bill's own details (REL-46 A3; project decisions
-    /// D70, D72): the member roll row with the initials (no photo), the letter-led affiliation, "No longer in
+    /// of 2026-11-23): the member roll row with the initials (no photo), the letter-led affiliation, "No longer in
     /// Congress." under it once the list can tell, nothing at the trailing edge and no link, so VoiceOver reads one
     /// element with no button trait: "Sponsor: Representative Avery Quinn, Republican, Texas's 7th district. No
     /// longer in Congress."
@@ -1855,7 +1855,7 @@ final class BillDetailRenderTests: XCTestCase {
         }
     }
 
-    /// "No longer in Congress." only once the members list can tell (D72; `CongressMembersManifestStore.canTellWhoLeft`):
+    /// "No longer in Congress." only once the members list can tell (approved 2026-11-23; `CongressMembersManifestStore.canTellWhoLeft`):
     /// not before it loads, not after a failed load (a list kept from the cache can be out of date), not under a part
     /// of a Congress (fewer than 400 House members or 90 senators, as in early January), and never for a sponsor it
     /// names. Without it the row still names the sponsor, with no extra line.
@@ -1935,7 +1935,7 @@ final class BillDetailRenderTests: XCTestCase {
 
     /// App 1.2 does not read the sponsor's details, so a bill it loaded after the server began storing them was cached
     /// without them, with current details: no manifest row has it fetched again, and a bill that has ended rarely
-    /// changes (D71). When the members list looks whole and does not name the sponsor, the bill is fetched once more
+    /// changes (approved 2026-11-23). When the members list looks whole and does not name the sponsor, the bill is fetched once more
     /// for them (REL-46 A3), once a launch: a bill the server has none for is not fetched each time it opens, a failed
     /// look says nothing and is tried again at the next open, and a sponsor the list names, a part of a Congress or no
     /// list fetches nothing.

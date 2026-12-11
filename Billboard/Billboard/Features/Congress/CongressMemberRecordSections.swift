@@ -358,7 +358,7 @@ struct CongressMemberRecordBillRow: View {
     }
 }
 
-/// The member page record's copy (UX-39d, approved as D17 on 2026-11-23; the per-Congress subhead and the Present and
+/// The member page record's copy (UX-39d, approved on 2026-11-23; the per-Congress subhead and the Present and
 /// Not voting VoiceOver lines approved on 2026-11-26). Glossary terms: "votes and bills", "in Billboard". No judging
 /// word for a position.
 enum CongressMemberRecordCopy {
@@ -371,11 +371,11 @@ enum CongressMemberRecordCopy {
     static let couldNotLoadMessage = "Check your connection and try again."
     static let tryAgain = "Try again"
     static let showMore = "Show more"
-    /// The loading line under How they voted. Not in D17's list: awaiting the maintainers' approval.
+    /// The loading line under How they voted. Not in the list approved on 2026-11-23: awaiting the maintainers' approval.
     static let loading = "Loading their votes and bills…"
 
     /// Their bills' subhead, one per Congress, newest first: "Bills they sponsored in the 120th Congress, in
-    /// Billboard." It replaces D17's 119th-only line, which stops being true once the list spans two Congresses.
+    /// Billboard." It replaces the 119th-only line approved on 2026-11-23, which stops being true once the list spans two Congresses.
     static func sponsoredSubhead(congress: Int) -> String {
         "Bills they sponsored in the \(SpokenForm.ordinal(congress)) Congress, in Billboard."
     }

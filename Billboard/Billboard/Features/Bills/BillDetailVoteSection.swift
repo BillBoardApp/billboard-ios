@@ -303,7 +303,7 @@ struct VoteReasonPicker: View {
         + "\(shownReasonMinimum) or more. You can skip this."
 
     /// After an Abstain: the server counts only a Yea's or a Nay's reasons in Why people voted. "Your reason", so it
-    /// is not read as the Abstain itself being hidden: Abstains are counted (a project decision of 2026-11-23, D24).
+    /// is not read as the Abstain itself being hidden: Abstains are counted (a project decision of 2026-11-23).
     static let abstainHint = "Your reason isn't shown to other people. You can skip this."
 
     static func hint(for voteType: VoteType?) -> String {

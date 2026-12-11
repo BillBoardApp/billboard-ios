@@ -165,7 +165,7 @@ actor VoterMapGeometryLoader {
     static let shared = VoterMapGeometryLoader()
 
     /// The Congresses that have district maps of their own, as `VoterMapDistricts_<ST>_<congress>.json`, for
-    /// the states that drew new lines for them (REL-46, D82). The base files (`VoterMapDistricts_<ST>.json`)
+    /// the states that drew new lines for them (REL-46, approved 2026-11-23). The base files (`VoterMapDistricts_<ST>.json`)
     /// hold the 119th Congress's districts, which every other state keeps. A Congress's maps need its number
     /// here as well as their files.
     static let redrawnDistrictCongresses = [120]

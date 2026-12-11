@@ -400,7 +400,7 @@ final class CongressMemberCongressCountsTests: XCTestCase {
         XCTAssertEqual(rows(member), ["Sponsored in 120th Congress=1", "Supported in 120th Congress=4"])
     }
 
-    /// No counts anywhere: no rows, so the page has no Tracked by Billboard section (REL-46 D8).
+    /// No counts anywhere: no rows, so the page has no Tracked by Billboard section (REL-46, approved 2026-11-12).
     @MainActor
     func testAMemberWithNoCountsHasNoTrackedRows() throws {
         let payload = try processedPayload(

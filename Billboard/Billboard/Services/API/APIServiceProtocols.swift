@@ -168,7 +168,7 @@ extension CivicService {
 
 protocol WeeklyDigestServicing: Sendable {
     /// This week's brief, or nil for the empty answer. `trigger` is `.push` only for the read after a tap on the
-    /// Sunday push (UX-28, D59), and nil for every other read.
+    /// Sunday push (UX-28, approved 2026-11-23), and nil for every other read.
     func fetchLatest(trigger: WeeklyDigestFetchTrigger?) async throws -> WeeklyDigest?
 }
 

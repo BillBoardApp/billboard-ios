@@ -109,7 +109,7 @@ final class VoterMapGeometryLoaderTests: XCTestCase {
         XCTAssertEqual(decoded.featureBounds.maxY, 25)
     }
 
-    // MARK: - Maps by the bill's Congress (REL-46 A7, D82)
+    // MARK: - Maps by the bill's Congress (REL-46 A7, approved 2026-11-23)
 
     /// The nine states that drew new House maps for the 120th Congress, with their seats (the same for the 119th
     /// and 120th Congresses, from the 2020 census).

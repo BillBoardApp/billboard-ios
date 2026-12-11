@@ -51,7 +51,7 @@ struct CivicRankSheetContent: View {
     var phase: CivicLoadPhase = .loaded
     var onRetry: () -> Void = {}
 
-    /// D85 (a): the day-streak bonus is frozen, so the score no longer grows through the best streak.
+    /// Approved 2026-11-23: the day-streak bonus is frozen, so the score no longer grows through the best streak.
     static let howItWorks = [
         "Your Civic Score grows through voting and one-time Honors earned along the way. It never goes down.",
         "Weeks you voted counts the weeks, Sunday to Saturday Eastern time, in which you voted on at least one bill.",

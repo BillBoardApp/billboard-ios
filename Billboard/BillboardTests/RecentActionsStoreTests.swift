@@ -235,7 +235,7 @@ final class RecentActionsStoreTests: XCTestCase {
         XCTAssertEqual(vetoed.officialNumber, "H.J.Res. 140")
         XCTAssertEqual(vetoed.billStatus, .passed, "the status keeps its value")
         XCTAssertTrue(vetoed.vetoed)
-        XCTAssertEqual(vetoed.yourVote, .abstain, "an Abstain is a vote (D61)")
+        XCTAssertEqual(vetoed.yourVote, .abstain, "an Abstain is a vote (approved 2026-11-23)")
         XCTAssertNil(vetoed.voteTiming)
         XCTAssertFalse(vetoed.watched)
     }
@@ -397,7 +397,7 @@ final class RecentActionsStoreTests: XCTestCase {
         XCTAssertFalse(harness.store.isLoading)
     }
 
-    // MARK: - Clear and Undo (D65 a)
+    // MARK: - Clear and Undo (approved 2026-11-23)
 
     /// Clear is this device's alone: the store holds no vote or preferences service, so it can write neither. That
     /// Updates' Clear and Clear all write no vote and no preference and keep every watch is checked through the real
@@ -512,7 +512,7 @@ final class RecentActionsStoreTests: XCTestCase {
         XCTAssertEqual(relaunched.seenRowIDs.count, 300)
     }
 
-    // MARK: - Seen (D64 a)
+    // MARK: - Seen (approved 2026-11-23)
 
     func testShowingUpdatesMarksEveryRowSeen() async throws {
         let rows = try Self.decodedFixture()

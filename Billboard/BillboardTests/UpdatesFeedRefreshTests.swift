@@ -5,7 +5,7 @@ import XCTest
 /// When the Updates screen reads a store after it changes. A store's `@Published` publisher sends before the write
 /// (willSet), so a handler that reads the store from it sees the old value; `NotificationsView.didChange(_:)` delivers
 /// on the next main-queue turn, once the write is done (APPF-31). Updates marks the rows seen this way when a new
-/// Recent actions list arrives while it shows (UX-35, D64), so the rows marked are the new list's.
+/// Recent actions list arrives while it shows (UX-35, approved 2026-11-23), so the rows marked are the new list's.
 final class UpdatesFeedRefreshTests: XCTestCase {
     /// Runs what was already queued on the main queue, which is where the publisher delivers.
     @MainActor

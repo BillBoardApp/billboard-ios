@@ -998,7 +998,7 @@ final class BillVoteStoreTests: XCTestCase {
         XCTAssertEqual(confirmed.calls, [])
     }
 
-    /// Project decision D4 with a phone clock behind the server's: the server still holds the Nay that a change to Yea
+    /// The project decision of 2026-11-23, with a phone clock behind the server's: the server still holds the Nay that a change to Yea
     /// replaced, and its time, by the server's clock, is after the change's send time, by the phone's. It is the
     /// replaced vote, told by its vote, so the change is not undone: the vote stays shown and not saved. So does an
     /// earlier vote not saved yet in between (a Yea, then an Abstain, both failing): the server may hold either.

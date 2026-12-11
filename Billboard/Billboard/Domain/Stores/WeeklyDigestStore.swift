@@ -4,7 +4,7 @@ import os
 
 /// The Weekly Brief on Updates: the server's brief only (UX-28, a project decision of 2026-11-23). The app builds
 /// no brief on the device and posts no notification of its own; the server sends the Sunday push. The brief always
-/// shows in Updates: Profile's Weekly Brief switch controls only that push (a project decision, D53).
+/// shows in Updates: Profile's Weekly Brief switch controls only that push (a project decision of 2026-11-23).
 @MainActor
 final class WeeklyDigestStore: ObservableObject {
     @Published private(set) var digest: WeeklyDigest?
@@ -148,7 +148,7 @@ final class WeeklyDigestStore: ObservableObject {
         persistDigest(digest)
     }
 
-    /// A tap on the Sunday push not counted yet (UX-28, D59): the store's next read goes to the server, even with
+    /// A tap on the Sunday push not counted yet (UX-28, approved 2026-11-23): the store's next read goes to the server, even with
     /// this week's brief here, and carries `trigger=push`.
     private var isPushOpenWaiting = false
 

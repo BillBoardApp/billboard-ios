@@ -4,7 +4,7 @@ import XCTest
 @testable import Billboard
 
 /// UX-40 L4: the Civic Profile's six diverging theme bars (Civic Record spec 3.27, approved sample of 2026-11-23,
-/// decisions D29 to D31). The bars' geometry at the ends, at the middle and either side of it; the approved words;
+/// decisions of the same day). The bars' geometry at the ends, at the middle and either side of it; the approved words;
 /// what VoiceOver reads on Profile and on a member page's Compare to you, as in the approved sample's transcript; and
 /// renders at the default text size, AX3 and AX5, light and dark.
 @MainActor
@@ -219,7 +219,7 @@ final class ThemeBarsTests: XCTestCase {
         XCTAssertFalse(ThemeBarTrack(marks: [ThemeBarTrack.Mark(value: 0.75, style: .solid), nil]).isEmpty)
     }
 
-    // MARK: - Words (D31)
+    // MARK: - Words (approved 2026-11-23)
 
     func testTheApprovedWords() {
         XCTAssertEqual(ThemeBarsCopy.votes(12), "12 votes")
@@ -255,7 +255,7 @@ final class ThemeBarsTests: XCTestCase {
         }
     }
 
-    /// The direction is said only to VoiceOver (D29) and comes from the value, as the bar is drawn: exactly halfway
+    /// The direction is said only to VoiceOver (approved 2026-11-23) and comes from the value, as the bar is drawn: exactly halfway
     /// is "in the middle", and a displayed 5 just under halfway is toward the left-hand word.
     func testTheDirectionInWords() {
         XCTAssertEqual(ThemeBarsCopy.direction(.individualVsCommunity, value: 0.66), "toward Community")

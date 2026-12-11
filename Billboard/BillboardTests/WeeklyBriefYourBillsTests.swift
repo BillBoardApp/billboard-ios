@@ -1,7 +1,7 @@
 import XCTest
 @testable import Billboard
 
-/// "Your bills this week" in the Weekly Brief (UX-41 concept 4, D87 (a)) and the brief's end line.
+/// "Your bills this week" in the Weekly Brief (UX-41 concept 4, approved 2026-11-23) and the brief's end line.
 ///
 /// The server adds a top-level `yourBills` list (billboard-backend #36): the bills the reader voted on that moved in
 /// the week. It keeps those bills in the sections too, so apps 1.1 and 1.2 still see a complete brief, and serves a

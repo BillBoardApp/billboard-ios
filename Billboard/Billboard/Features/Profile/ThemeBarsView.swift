@@ -14,7 +14,7 @@ struct ThemeChartDataset {
     var style: Style = .solid
 }
 
-/// The bars' words (UX-40 L4, approved copy D31): "theme", "votes" and, for a member, "votes and bills"; never
+/// The bars' words (UX-40 L4, copy approved 2026-11-23): "theme", "votes" and, for a member, "votes and bills"; never
 /// "axis", "lean" or "signal" (glossary 2.4.1).
 enum ThemeBarsCopy {
     /// A theme without a score yet (spec D 2.4.2).
@@ -56,7 +56,7 @@ enum ThemeBarsCopy {
         return notEnoughData + figureSeparator + shortfall
     }
 
-    /// Which way a score is from the middle, for VoiceOver only (D29): "toward Community", "toward Individual", or
+    /// Which way a score is from the middle, for VoiceOver only (approved 2026-11-23): "toward Community", "toward Individual", or
     /// "in the middle" for exactly halfway (0.5). Taken from the value, as the bar is drawn, so a 5 (0.389 up to
     /// 0.5) is toward the left-hand word and a 6 toward the right-hand one.
     static func direction(_ axis: CivicProfileAxis, value: Double) -> String {

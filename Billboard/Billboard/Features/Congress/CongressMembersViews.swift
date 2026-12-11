@@ -681,7 +681,7 @@ struct CongressMemberProfileView: View {
 
 /// The member page's content (spec 4.59), without the scroll view so it can be rendered in tests: the
 /// front matter (the 72 pt monogram or photo with the party disc, the name in `billTitle`, the docket
-/// line led by the party letter) and its double rule, then ruled sections led by the record (UX-39d, D15):
+/// line led by the party letter) and its double rule, then ruled sections led by the record (UX-39d, approved 2026-11-23):
 /// How they voted, Their bills, Bio, Service, Career activity, Tracked by Billboard, and the Civic Profile
 /// last. The Basics ledger is gone: the docket line says the party, state, district and chamber.
 struct CongressMemberPageContent: View {

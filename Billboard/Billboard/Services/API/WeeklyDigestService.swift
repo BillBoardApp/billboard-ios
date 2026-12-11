@@ -1,6 +1,6 @@
 import Foundation
 
-/// Why the app reads the brief, sent as `GET /weekly-digests/latest?trigger=` (UX-28, a project decision, D59). Only
+/// Why the app reads the brief, sent as `GET /weekly-digests/latest?trigger=` (UX-28, a project decision of 2026-11-23). Only
 /// the read after a tap on the Sunday push sends one, `push`, which the server adds to an anonymous count of opens.
 enum WeeklyDigestFetchTrigger: String, Equatable, Sendable {
     case push

@@ -8,7 +8,7 @@ struct AboutInfo: Equatable {
     static let websiteBaseURLKey = "WEBSITE_BASE_URL"
     static let roadmapPath = "roadmap.html"
     static let privacyPath = "privacy.html"
-    /// The app's public repository (approved D1, decision 17 of 2026-11-08): shown whatever the build's website key,
+    /// The app's public repository (approved 2026-11-08): shown whatever the build's website key,
     /// since billboard-ios is public.
     static let sourceCodeURL = URL(string: "https://github.com/BillBoardApp/billboard-ios")!
 
@@ -17,7 +17,7 @@ struct AboutInfo: Equatable {
     /// Senate roll calls from senate.gov. The app shows no headlines: the priority resolver's
     /// Bedrock model reads news headlines (Google News search of AP, Reuters and NPR), picks the
     /// "In the news" bills and writes the reason shown under the chip, hence "chosen with AI". "open-source" since
-    /// 1.3, the first release built from the public repository (approved D3, decision 17 of 2026-11-08).
+    /// 1.3, the first release built from the public repository (approved 2026-11-08).
     static let disclaimer = "Billboard is an independent, open-source app and is not affiliated with Congress or any government agency. Bill information comes from Congress.gov and GovInfo, roll-call votes from Congress.gov and the U.S. Senate, and In the news picks are chosen with AI from public news headlines."
 
     /// "Version 1.2 (45)".
@@ -123,7 +123,7 @@ struct AboutView: View {
             }
             .recordListRows()
 
-            // The website links need the build's website key; the source code link (D1) is always there.
+            // The website links need the build's website key; the source code link (approved 2026-11-08) is always there.
             Section {
                 if let roadmapURL = info.roadmapURL {
                     AboutLinkRow(title: "Roadmap", destination: roadmapURL)
@@ -140,7 +140,7 @@ struct AboutView: View {
             }
             .recordListRows()
 
-            // APPF-32: the notices and licences of the code the app is built with (approved D2), a screen in the app.
+            // APPF-32: the notices and licences of the code the app is built with (approved 2026-11-08), a screen in the app.
             Section {
                 NavigationLink {
                     OpenSourceLicensesView()

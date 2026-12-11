@@ -2,8 +2,8 @@ import Amplify
 import XCTest
 @testable import Billboard
 
-/// Followed members who left Congress (REL-46 A4; project decisions D73, D74): the roster guard, the stored preference
-/// values an unfollow sends, the device archive that keeps their names, the Profile count, and (UX-39b, D11) the
+/// Followed members who left Congress (REL-46 A4; project decisions of 2026-11-23): the roster guard, the stored preference
+/// values an unfollow sends, the device archive that keeps their names, the Profile count, and (UX-39b, approved 2026-11-23) the
 /// representatives left out of Members you follow. No network: the stores run on fakes, and each test's archive and
 /// cached profile are removed in teardown.
 @MainActor

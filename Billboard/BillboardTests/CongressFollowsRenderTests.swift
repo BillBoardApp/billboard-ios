@@ -5,8 +5,8 @@ import UIKit
 import XCTest
 @testable import Billboard
 
-/// Members you follow on the Congress tab with the departed-follows notice (REL-46 A4; project decisions D73, D74) and
-/// without the user's representatives (UX-39b; D11): the notice with and without names at the default size and AX5,
+/// Members you follow on the Congress tab with the departed-follows notice (REL-46 A4; project decisions of 2026-11-23) and
+/// without the user's representatives (UX-39b, approved 2026-11-23): the notice with and without names at the default size and AX5,
 /// with its VoiceOver labels; each representative shown once, the counter, the quiet line and the new empty notice;
 /// the notice's Unfollow and Follow your representatives on the real path, failures included; and the UX-48 Unfollow
 /// failure for a member who is not a representative. Renders are attached to the result bundle for review; no
