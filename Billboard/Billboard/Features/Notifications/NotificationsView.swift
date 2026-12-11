@@ -9,7 +9,7 @@ import UserNotifications
 ///
 /// Set as a record (Civic Record spec 4.49): the page title on paper, the Weekly Brief's front page first, then the
 /// section under a `SectionHeader` with ruled rows (`UpdatesRows.swift`), all in the 16 pt list gutter. Every row
-/// opens its bill with the vote panel, a decided bill's too (project decision 1); no row shows other people's votes
+/// opens its bill with the vote panel, a decided bill's too (a project decision of 2026-10-17); no row shows other people's votes
 /// (INT-11).
 struct NotificationsView: View {
     let isActive: Bool
@@ -418,7 +418,7 @@ extension NotificationsView {
     static let tryAgainTitle = "Try again"
 
     /// The page a Recent actions row opens: the companion group's page (`BillsStore.deepLinkTarget(forGUID:)`), fetched
-    /// when it is not loaded, full with the vote bar, a decided bill's too (Civic Record project decision 1).
+    /// when it is not loaded, full with the vote bar, a decided bill's too (a Civic Record project decision of 2026-10-17).
     /// `DecidedBillVotingTests` opens it from here.
     static func billPage(_ target: BillLinkTarget) -> BillDetail {
         BillDetail(billID: target.billID, linkGUID: target.guid)

@@ -5,7 +5,7 @@ struct BillBoardItem: Identifiable, Sendable {
         case bill           // New bills: the vote bar on detail
         case updated        // Updated bills: summary changed, vote again on detail
         // Passed, Became law (Finalized) or Failed bills: the vote bar on detail, as on any bill (project
-        // decision 1). The Bills list does not queue a decided bill (`BillboardQueueDerivation`).
+        // decision of 2026-10-17). The Bills list does not queue a decided bill (`BillboardQueueDerivation`).
         case passed
         // Action in Congress on a bill: opens the bill's page, with the vote bar. No list builds one
         // today; Congress actions show in Updates.

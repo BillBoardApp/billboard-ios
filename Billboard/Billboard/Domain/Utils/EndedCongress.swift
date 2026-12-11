@@ -15,7 +15,7 @@ import Foundation
 ///   resolution proposing a constitutional amendment, which goes to the states instead.
 ///
 /// Only a New or Updated bill is stamped: Became law, Vetoed, Passed and Failed are outcomes and stand over the ended
-/// stamp, as on the shared-bill page. Ended bills stay votable (project decision 1); they leave the Bills list
+/// stamp, as on the shared-bill page. Ended bills stay votable (a project decision of 2026-10-17); they leave the Bills list
 /// (`BillboardQueueDerivation`).
 nonisolated enum EndedCongress {
     /// What the rule reads of a bill (or of a Weekly Brief item, which carries no actions).

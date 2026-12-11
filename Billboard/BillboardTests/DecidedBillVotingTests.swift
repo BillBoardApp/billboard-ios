@@ -3,7 +3,7 @@ import UIKit
 import XCTest
 @testable import Billboard
 
-/// Civic Record project decision 1: voting does not end when Congress decides a bill. A Passed, Failed or
+/// A Civic Record project decision of 2026-10-17: voting does not end when Congress decides a bill. A Passed, Failed or
 /// Became law bill opens with the same vote bar as any bill from everywhere it opens (the Passed list,
 /// Search, Updates rows, topic, life-area and member lists, the Weekly Brief, pushes and deep links, and
 /// the Bills and Skipped cards and the tour, which never list one), and the decided status stays on the

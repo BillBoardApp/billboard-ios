@@ -5,8 +5,8 @@ import SwiftUI
 /// ("Checking your vote…" while the vote is read, "Couldn't check your vote on this bill." when that read
 /// failed), then the companion notes, the Watch row and, after a vote made here, the optional reasons picker
 /// (its small form after an Abstain). The vote itself is not repeated here at the default sizes: the vote panel
-/// (`BillVoteBar`) shows it, on every bill page, a decided bill's too (Civic Record project decision 1). R2's
-/// "Vote saved" label, the vote badge and the "Watch for changes" nudge are gone (project decision 9): the Watch
+/// (`BillVoteBar`) shows it, on every bill page, a decided bill's too (a Civic Record project decision of 2026-10-17). R2's
+/// "Vote saved" label, the vote badge and the "Watch for changes" nudge are gone (a project decision of 2026-10-17): the Watch
 /// row is in this section. No teal anywhere in it.
 ///
 /// From xxxLarge up the panel's strips come here, first, in the panel's order (`movedRows`, spec 3.10, 3.13):

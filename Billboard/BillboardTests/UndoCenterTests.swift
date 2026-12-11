@@ -311,7 +311,7 @@ final class UndoCenterTests: XCTestCase {
 
     /// The toast sits at the bottom edge where bill detail pins its vote bar, so opening a bill ends the
     /// undo window: the toast never covers Yea, Nay and Abstain, and a tap on Abstain never lands on
-    /// Undo. Every bill page has the bar, a passed bill's too (Civic Record project decision 1).
+    /// Undo. Every bill page has the bar, a passed bill's too (a Civic Record project decision of 2026-10-17).
     func testOpeningABillEndsTheUndoWindow() {
         let h = Harness()
         let center = h.center!

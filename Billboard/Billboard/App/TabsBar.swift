@@ -81,7 +81,7 @@ struct TabsBar: View {
         case queueBill(billID: UUID, mode: BillDetail.Mode)
 
         /// The bill page the route opens on the Bills tab. Both open with the vote bar, a decided bill
-        /// too (project decision 1): a push, deep link or share link opens `.full`.
+        /// too (a project decision of 2026-10-17): a push, deep link or share link opens `.full`.
         @MainActor
         func billDetail(in billsStore: BillsStore) -> BillDetail {
             switch self {
@@ -804,7 +804,7 @@ extension View {
 // MARK: - Tab capsule placement (Civic Record spec 3.22, 4.9)
 
 /// Set by a screen that hides the tab capsule while it shows: the bill page, whose vote panel is the only
-/// bar at its bottom edge (project decision 3). OR-reduced, so one screen asking is enough. `TabCapsuleHost`
+/// bar at its bottom edge (a project decision of 2026-10-17). OR-reduced, so one screen asking is enough. `TabCapsuleHost`
 /// reads it with `onPreferenceChange`.
 ///
 /// The slice 0 spike proved this on the simulator: the capsule hides as a bill page is pushed and comes
@@ -825,7 +825,7 @@ extension View {
     }
 
     /// Hides the tab capsule while this page is the top of its navigation stack (the bill page, project
-    /// decision 3): it leaves as the page is pushed, comes back after the page is popped, and comes back
+    /// decision of 2026-10-17): it leaves as the page is pushed, comes back after the page is popped, and comes back
     /// over a page pushed from this one.
     ///
     /// The page counts as on top again only once it has really come back: when a page pushed over it is

@@ -4,7 +4,7 @@ import XCTest
 /// REL-44: the server marks a bill that became law `Finalized`. The app treats it as a decided outcome,
 /// like Passed: off the Bills list, stamped BECAME LAW on an Updates row (UX-35), whose row counts in the
 /// Updates badge like any other, in the Passed list, a `.passed` item on Bills that opens with the vote bar
-/// (Civic Record project decision 1), and shown as "Became law", in the Weekly Brief too.
+/// (a Civic Record project decision of 2026-10-17), and shown as "Became law", in the Weekly Brief too.
 @MainActor
 final class FinalizedStatusTests: XCTestCase {
     private static let house = "BILLS-119hjres131"
@@ -178,7 +178,7 @@ final class FinalizedStatusTests: XCTestCase {
         let item = BillBoardDerivedCollections.boardItems(cards: [law], bills: [law], companions: .empty).first
         guard let item, case .passed = item.type else { return XCTFail("the Bills item is a decided item") }
         XCTAssertEqual(item.skipTarget, .closedBill(law.id))
-        XCTAssertEqual(BillDetail.Mode(opening: item.type), .full, "voting stays open on a law (project decision 1)")
+        XCTAssertEqual(BillDetail.Mode(opening: item.type), .full, "voting stays open on a law (a project decision of 2026-10-17)")
         guard case .updated = BillBoardDerivedCollections.boardItemType(for: bill("BILLS-119hr2", .updated)) else {
             return XCTFail("updated")
         }
