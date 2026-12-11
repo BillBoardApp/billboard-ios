@@ -8,10 +8,11 @@ import SwiftUI
 ///
 /// The line is one VoiceOver element: "House bill 1234. New.", with "Watching." when the mark shows. A
 /// vetoed bill's stamp reads VETOED (project decision 2026-11-19): "House bill 131. Vetoed." A New or Updated
-/// bill whose Congress ended reads ENDED WITH THE 119TH CONGRESS (REL-46). A New bill introduced before the
-/// history-window setting has no stamp, and the line reads "House bill 1234." alone (UX-29, approved 2026-11-23;
-/// `showsNewStamp`). A bill of an earlier Congress than the one
-/// in office prints its Congress after the chamber, "H.R. 1 · HOUSE · 119TH", read "House bill 1, 119th Congress".
+/// bill whose Congress ended reads ENDED WITH THE 119TH CONGRESS (REL-46). A Passed bill that has passed only one
+/// chamber reads PASSED HOUSE or PASSED SENATE (UX-38, `passedChamber`): "House bill 77. Passed the House." A New bill
+/// introduced before the history-window setting has no stamp, and the line reads "House bill 1234." alone (UX-29,
+/// approved 2026-11-23; `showsNewStamp`). A bill of an earlier Congress than the one in office prints its Congress
+/// after the chamber, "H.R. 1 · HOUSE · 119TH", read "House bill 1, 119th Congress".
 /// Every bill number in it is read in its spoken form, the companions' too ("Identical to House bill
 /// 900", spec 1.7).
 /// When the line does not fit, and at every accessibility text size, the stamp moves onto its own
@@ -35,6 +36,9 @@ struct DocketLine: View {
     /// The number of the companion whose status the group shows, when it is not the first: the stamp
     /// then reads "S. 456 PASSED".
     var companionLead: String? = nil
+    /// The one chamber that passed the bill (or the group's status lead), when it is Passed and has passed only that one
+    /// (`Bill.passedOneChamberOnly`, UX-38): the stamp reads PASSED HOUSE, or "S. 456 PASSED SENATE".
+    var passedChamber: PassedChamber? = nil
     /// The binoculars mark, shown only on a watched bill whose status is Updated (it replaces R2's
     /// pulsing glow).
     var isWatched = false
@@ -79,6 +83,7 @@ struct DocketLine: View {
         endedCongress: Int? = nil,
         congressTag: String? = nil,
         companionLead: String? = nil,
+        passedChamber: PassedChamber? = nil,
         isWatched: Bool = false,
         companions: Companions? = nil,
         showsNewStamp: Bool = true
@@ -90,6 +95,7 @@ struct DocketLine: View {
         self.vetoed = vetoed
         self.endedCongress = endedCongress
         self.companionLead = companionLead
+        self.passedChamber = passedChamber
         self.isWatched = isWatched
         self.companions = companions
         self.showsNewStamp = showsNewStamp
@@ -102,6 +108,7 @@ struct DocketLine: View {
         vetoed: Bool = false,
         endedCongress: Int? = nil,
         congressTag: String? = nil,
+        passedChamber: PassedChamber? = nil,
         isWatched: Bool = false,
         companions: Companions? = nil,
         showsNewStamp: Bool = true
@@ -113,6 +120,7 @@ struct DocketLine: View {
             vetoed: vetoed,
             endedCongress: endedCongress,
             congressTag: congressTag,
+            passedChamber: passedChamber,
             isWatched: isWatched,
             companions: companions,
             showsNewStamp: showsNewStamp
@@ -138,7 +146,14 @@ struct DocketLine: View {
 
     private var stampKind: StatusStamp.Kind? {
         guard let status else { return nil }
-        return .docket(status: status, vetoed: vetoed, endedCongress: endedCongress, companionLead: companionLead, showsNew: showsNewStamp)
+        return .docket(
+            status: status,
+            vetoed: vetoed,
+            endedCongress: endedCongress,
+            companionLead: companionLead,
+            passedChamber: passedChamber,
+            showsNew: showsNewStamp
+        )
     }
 
     /// The tag to print and read: only with a number to follow.
@@ -147,7 +162,8 @@ struct DocketLine: View {
     }
 
     /// What VoiceOver reads for the line: "House bill 1234. New.", "House bill 10 and Senate bill 10.
-    /// Senate bill 10 passed.", "House bill 1234. Updated. Watching. Identical to House bill 900.", for an older
+    /// Senate bill 10 passed.", "House bill 77. Passed the House.", "House bill 1234. Updated. Watching. Identical to
+    /// House bill 900.", for an older
     /// bill "House bill 1, 119th Congress. Ended with the 119th Congress.", and "House bill 1234." for a New bill
     /// introduced before the history window (no stamp).
     var accessibilityText: String {
@@ -255,6 +271,8 @@ struct DocketLine: View {
         DocketLine(number: "H.R. 1235", status: .new, showsNewStamp: false)
         DocketLine(number: "S. 88", status: .updated, isWatched: true)
         DocketLine(numbers: ["H.R. 10", "S. 10"], chamber: nil, status: .passed, companionLead: "S. 10")
+        DocketLine(number: "H.R. 77", status: .passed, passedChamber: .house)
+        DocketLine(numbers: ["H.R. 10", "S. 10"], chamber: nil, status: .passed, companionLead: "S. 10", passedChamber: .senate)
         DocketLine(number: "H.R. 77", status: .finalized, companions: .init(["H.R. 900"]))
         DocketLine(number: "H.R. 131", status: .failed, vetoed: true)
         DocketLine(number: "H.R. 4521", status: .updated, endedCongress: 119, congressTag: "119th")

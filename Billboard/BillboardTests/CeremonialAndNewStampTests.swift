@@ -490,7 +490,7 @@ final class CeremonialAndNewStampTests: XCTestCase {
         let plain = (1...15).map { bill("BILLS-119hr\(100 + $0)", facts: facts(introduced: 0), hoursAgo: Double($0) + 1) }
         let resolution = bill("BILLS-119hres1", facts: facts(introduced: 0, ceremonial: true), hoursAgo: 0.5, isPriority: true)
         let derived = derive(plain + [resolution], profile: starter)
-        XCTAssertEqual(derived.liveBoardItems.count, StarterFeed.cardLimit)
+        XCTAssertEqual(derived.liveBoardItems.count, BillsListCap.cardsPerWeek)
         XCTAssertFalse(derived.liveBoardItems.contains { $0.bill.isCeremonial })
         XCTAssertEqual(derived.listBadge(), 15)
     }

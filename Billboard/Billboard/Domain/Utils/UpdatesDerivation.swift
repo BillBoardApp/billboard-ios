@@ -5,13 +5,26 @@ struct BillboardQueueSnapshot: Sendable {
     let pendingBills: [Bill]
 }
 
-/// The starter feed (spec D 2.5.4): when the profile follows no topics and no life areas (followed
-/// members do not count), the Bills list shows new bills instead of an empty list (in the news first, then
-/// newest, ceremonial resolutions last; never by vote count, INT-11).
-nonisolated enum StarterFeed {
-    /// At most this many cards; the Bills badge counts the same list.
-    static let cardLimit = 15
+/// The Bills list's sliding cap (UX-38, approved 2026-11-23; the starter feed's since spec D 2.5.4): at most 15 cards
+/// for each week of the window the list shows, counted after votes, skips and companion groups, so a vote or a skip
+/// brings the next card in and "Show one more week" makes room for 15 more. The Bills badge counts only cards inside it.
+/// The list says nothing about the cards past it.
+nonisolated enum BillsListCap {
+    /// The cards a week of the window holds.
+    static let cardsPerWeek = 15
 
+    /// The most cards the list shows for `window`: 15 per week, a part week counted as a whole one (10 days hold 30).
+    static func limit(for window: BillboardHistoryWindow) -> Int {
+        let weeks = max(1, (window.rawValue + 6) / 7)
+        return cardsPerWeek * weeks
+    }
+}
+
+/// The starter feed (spec D 2.5.4): when the profile follows no topics and no life areas (followed
+/// members do not count), the Bills list shows new bills instead of an empty list (bills that passed one chamber
+/// first, then in the news, followed members' bills, the newest, and ceremonial resolutions last; never by vote count,
+/// INT-11), within the list's cap (`BillsListCap`).
+nonisolated enum StarterFeed {
     /// True when `profile` gets the starter feed: a signed-in profile (a non-empty id; the
     /// placeholder used before the profile loads keeps the topic feed) that follows no topics and no
     /// life areas, with `FeatureFlags.starterFeed` on.
@@ -34,12 +47,14 @@ nonisolated enum StarterFeed {
 }
 
 enum BillboardQueueDerivation {
-    /// The pending bills for the Bills list: in the history window, not voted, not skipped, open (not
-    /// Passed, Became law or Failed: `BillStatus.isDecided`), of the Congress in office (`currentCongress`; an
-    /// earlier Congress's bills are past bills, REL-46), and eligible for the profile (topics, life areas and
-    /// members it follows, or an active priority; for a profile that follows no topics or life areas, the starter
-    /// feed's eligibility). The list's order (ceremonial resolutions last) and the starter feed's 15-card cap are
-    /// applied by `BillBoardDerivedCollections.listItems`.
+    /// The pending bills for the Bills list: in the history window (the row's `storedAt`), not voted, not skipped, open
+    /// (`isOpen`: of the Congress in office, `currentCongress`, since an earlier Congress's bills are past bills,
+    /// REL-46; and not decided, `BillStatus.isDecided`, unless Passed by one chamber only, UX-38), and eligible for the
+    /// profile (topics, life areas and members it follows, or an active priority; for a profile that follows no topics
+    /// or life areas, the starter feed's eligibility). A bill that passed one chamber follows the same rules as every
+    /// other bill: it stays while its row is inside the window. The list's order (passed a chamber, then in the news,
+    /// then newest, ceremonial resolutions last) and its cap (`BillsListCap`) are applied by
+    /// `BillBoardDerivedCollections.listItems`.
     nonisolated static func snapshot(
         bills: [Bill],
         dismissedBillIDs: Set<UUID>,
@@ -76,12 +91,22 @@ enum BillboardQueueDerivation {
             }
             guard !dismissedBillIDs.contains(bill.id) else { continue }
             guard isEligible(bill) else { continue }
-            if bill.billStatus.isDecided || bill.isFromEarlierCongress(than: currentCongress) { continue }
+            guard isOpen(bill, currentCongress: currentCongress) else { continue }
 
             pendingBills.append(bill)
         }
 
         return BillboardQueueSnapshot(pendingBills: pendingBills)
+    }
+
+    /// Whether `bill` is still open to the Bills list: of the Congress in office (`currentCongress`; an earlier
+    /// Congress's bills are closed whatever their status, REL-46, checked first), and not decided (Passed, Became law
+    /// or Failed: `BillStatus.isDecided`) unless it is a Passed bill that has passed only one chamber and is not vetoed
+    /// (`Bill.passedOneChamberOnly`, UX-38, approved 2026-11-23). A Passed bill whose row has no passage days stays
+    /// closed, as before.
+    nonisolated static func isOpen(_ bill: Bill, currentCongress: Int) -> Bool {
+        if bill.isFromEarlierCongress(than: currentCongress) { return false }
+        return !bill.billStatus.isDecided || bill.passedOneChamberOnly != nil
     }
 
     /// Whether a bill may be on the Bills list for `profile`: the topic feed's check
@@ -115,10 +140,11 @@ enum BillboardQueueDerivation {
             UpdatesDerivation.isUserVoted(bill, voteIndex: voteIndex, voteLookup: voteLookup)
         }
 
-        /// Passed, Became law (Finalized, REL-44) or Failed, or of a Congress that has ended (REL-46), whatever its
-        /// status. A group shares its Congress, so all its members close together.
+        /// Of a Congress that has ended (REL-46), whatever its status, or Passed, Became law (Finalized, REL-44) or
+        /// Failed, except a Passed bill that has passed only one chamber (UX-38): see `isOpen`. A group shares its
+        /// Congress, so all its members close together.
         func isClosed(_ bill: Bill) -> Bool {
-            bill.billStatus.isDecided || bill.isFromEarlierCongress(than: currentCongress)
+            !BillboardQueueDerivation.isOpen(bill, currentCongress: currentCongress)
         }
 
         /// A bill in no group, checked as without groups.
@@ -132,7 +158,7 @@ enum BillboardQueueDerivation {
 
         /// A group's card, or nil when the group is not queued. A group is shown when any member is
         /// in the history window, and hidden when any member is voted or dismissed or every member is
-        /// decided (Passed, Became law or Failed). Its card is an open member's bill: the primary's when it is open and among
+        /// closed (`isClosed`: decided, except Passed by one chamber only). Its card is an open member's bill: the primary's when it is open and among
         /// `members` (the store adds each visible bill's partner), else the first recent open member's,
         /// else the first open member's. So a closed House bill does not hide its open Senate companion,
         /// just as a closed Senate bill does not hide its open House companion.
@@ -176,11 +202,11 @@ enum BillboardQueueDerivation {
         return BillboardQueueSnapshot(pendingBills: pendingBills)
     }
 
-    /// The Bills badge: the cards the list shows (`BillBoardDerivedCollections.listItems`, with the starter feed's
-    /// 15-card cap) that carry a stamp it counts (`BillsListBadge`): NEW on a bill introduced inside `newStampWindow`,
-    /// the history-window setting, UPDATED, or a group's lead that passed a chamber, never on a ceremonial resolution
-    /// (UX-29, approved 2026-11-23).
-    /// `historyWindow` is the list's window, which the session may have widened.
+    /// The Bills badge, for any feed: the cards the list shows (`BillBoardDerivedCollections.listItems`, inside its cap,
+    /// `BillsListCap`) that carry a stamp it counts (`BillsListBadge`): NEW on a bill introduced inside
+    /// `newStampWindow`, the history-window setting, UPDATED, or passed a chamber (PASSED HOUSE, or a group's lead that
+    /// passed one), never on a ceremonial resolution (UX-29 and UX-38, approved 2026-11-23).
+    /// `historyWindow` is the list's window, which the session may have widened; it also sets the cap.
     nonisolated static func badgeCount(
         bills: [Bill],
         dismissedBillIDs: Set<UUID>,
@@ -206,7 +232,8 @@ enum BillboardQueueDerivation {
             bills: bills,
             companions: voteIndex.companions,
             profile: userProfile,
-            isStarterFeed: StarterFeed.isActive(for: userProfile, isEnabled: starterFeedEnabled)
+            isStarterFeed: StarterFeed.isActive(for: userProfile, isEnabled: starterFeedEnabled),
+            historyWindow: historyWindow
         )
         return BillsListBadge.count(items, newWindow: newStampWindow, now: now)
     }

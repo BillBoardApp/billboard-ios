@@ -5,7 +5,8 @@ struct BillBoardItem: Identifiable, Sendable {
         case bill           // New bills: the vote bar on detail
         case updated        // Updated bills: summary changed, vote again on detail
         // Passed, Became law (Finalized) or Failed bills: the vote bar on detail, as on any bill (project
-        // decision of 2026-10-17). The Bills list does not queue a decided bill (`BillboardQueueDerivation`).
+        // decision of 2026-10-17). The only decided bill the Bills list shows is a Passed bill that has passed one
+        // chamber only (UX-38, `Bill.passedOneChamberOnly`); the rest are closed (`BillboardQueueDerivation.isOpen`).
         case passed
         // Action in Congress on a bill: opens the bill's page, with the vote bar. No list builds one
         // today; Congress actions show in Updates.
@@ -38,6 +39,14 @@ struct BillBoardItem: Identifiable, Sendable {
     /// "Bill numbers H.R. 900 and S. 456, identical bills" for a group, nil for a single bill.
     var companionAccessibilityLabel: String? {
         companionGroup.map(CompanionGroupIndex.accessibilityLabel(for:))
+    }
+
+    /// The one chamber that passed the card's bill, or for a group its status lead (`CompanionStatusLead.passedChamber`),
+    /// whose stamp the card shows: PASSED HOUSE, "S. 456 PASSED SENATE" (UX-38). Such a card leads the Bills list
+    /// (`BillBoardDerivedCollections.plainTiers`). Nil otherwise.
+    nonisolated var passedChamber: PassedChamber? {
+        if let statusLead { return statusLead.passedChamber }
+        return bill.passedOneChamberOnly
     }
 }
 

@@ -11,8 +11,8 @@ import SwiftUI
 /// The top of the bill page (spec 4.29), like a printed bill: the docket line (number, chamber and the
 /// status stamp, a decided bill's included), the plain-language title, the official "To…" title in upright
 /// New York, "In the news" with its reason, the last-updated time, and the double rule. For a companion
-/// group (APPF-23) the docket line has every member's number and the group's status lead ("S. 456 PASSED").
-/// A vetoed bill, or a group whose lead is vetoed, is stamped VETOED (project decision 2026-11-19). A bill whose
+/// group (APPF-23) the docket line has every member's number and the group's status lead ("S. 456 PASSED"). A Passed
+/// bill, or lead, that has passed only one chamber is stamped PASSED HOUSE or PASSED SENATE (UX-38). A vetoed bill, or a group whose lead is vetoed, is stamped VETOED (project decision 2026-11-19). A bill whose
 /// Congress ended without becoming law (REL-46) has the note under its titles, in the caption face in `ink3`, with how
 /// far a passed bill got ("Passed the House only.") above it; a New or Updated one is stamped ENDED WITH THE 119TH
 /// CONGRESS.
@@ -31,6 +31,9 @@ struct BillFrontMatter: View {
         var congressTag: String?
         /// The member whose status the group shows, when it is not the primary.
         var companionLead: String? = nil
+        /// The one chamber that passed the bill (or the group's lead), when it is Passed and has passed only that one
+        /// (`Bill.passedOneChamberOnly`, UX-38): the stamp reads PASSED HOUSE, or "S. 456 PASSED SENATE".
+        var passedChamber: PassedChamber? = nil
         var title: String
         var officialTitle: String? = nil
         var isInTheNews = false
@@ -54,6 +57,7 @@ struct BillFrontMatter: View {
             endedCongress: Int? = nil,
             congressTag: String? = nil,
             companionLead: String? = nil,
+            passedChamber: PassedChamber? = nil,
             title: String,
             officialTitle: String? = nil,
             isInTheNews: Bool = false,
@@ -69,6 +73,7 @@ struct BillFrontMatter: View {
             self.endedCongress = endedCongress
             self.congressTag = congressTag
             self.companionLead = companionLead
+            self.passedChamber = passedChamber
             self.title = title
             self.officialTitle = officialTitle
             self.isInTheNews = isInTheNews
@@ -102,6 +107,7 @@ struct BillFrontMatter: View {
                 endedCongress: stamp.endedCongress,
                 congressTag: bill.olderCongressTag(at: now),
                 companionLead: stamp.companionLead,
+                passedChamber: stamp.passedChamber,
                 title: bill.title,
                 officialTitle: bill.displayOfficialTitle,
                 isInTheNews: bill.hasActivePriority,
@@ -115,7 +121,14 @@ struct BillFrontMatter: View {
 
         /// The docket line's stamp (`StatusStamp.Kind.docket`): nil for a New bill introduced before the window.
         var stamp: StatusStamp.Kind? {
-            .docket(status: status, vetoed: vetoed, endedCongress: endedCongress, companionLead: companionLead, showsNew: showsNewStamp)
+            .docket(
+                status: status,
+                vetoed: vetoed,
+                endedCongress: endedCongress,
+                companionLead: companionLead,
+                passedChamber: passedChamber,
+                showsNew: showsNewStamp
+            )
         }
 
         /// The ended note's lines, the one-chamber line first; empty when the bill's Congress has not ended.
@@ -201,6 +214,7 @@ struct BillFrontMatter: View {
                     endedCongress: content.endedCongress,
                     congressTag: content.congressTag,
                     companionLead: content.companionLead,
+                    passedChamber: content.passedChamber,
                     showsNewStamp: content.showsNewStamp
                 )
                 .accessibilityIdentifier(Self.numberIdentifier)
@@ -1025,6 +1039,7 @@ struct BillCompanionMemberRow: View {
                     congress: bill?.congressNumber ?? BillDisplayFormatting.congress(fromGuid: memberGuid),
                     currentCongress: CongressCalendar.currentCongress(at: now)
                 ),
+                passedChamber: bill?.passedOneChamberOnly,
                 showsNewStamp: bill?.isIntroduced(within: newWindow, now: now) ?? true
             )
 

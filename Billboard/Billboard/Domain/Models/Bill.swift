@@ -59,7 +59,8 @@ enum BillStatus: String, Codable, Sendable {
 
 extension BillStatus {
     /// Congress has decided the bill: Passed, Became law (`Finalized`, REL-44) or Failed. A decided
-    /// bill is not on the Bills list; an Updates row stamps it (UX-35).
+    /// bill is not on the Bills list, except a Passed bill that has passed only one chamber (UX-38,
+    /// `BillboardQueueDerivation.isOpen`); an Updates row stamps it (UX-35).
     nonisolated var isDecided: Bool {
         switch self {
         case .passed, .finalized, .failed:

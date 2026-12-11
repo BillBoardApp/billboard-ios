@@ -4,8 +4,8 @@ import XCTest
 
 /// The starter feed (spec D 2.5.4): a profile that follows no topics and no life areas sees new bills
 /// (in the window, allowed by the bill-type setting, plus every bill in the news),
-/// in Home order with followed members' bills pulled forward after the news, capped at 15 cards;
-/// the Bills badge counts the same list.
+/// in Home order with followed members' bills pulled forward after the news, capped at 15 cards a week of the window
+/// like every Bills list (UX-38, approved 2026-11-23); the Bills badge counts the same list.
 @MainActor
 final class StarterFeedTests: XCTestCase {
     private let starter = UserProfile.placeholder().updating(id: "user-1")
@@ -48,13 +48,14 @@ final class StarterFeedTests: XCTestCase {
         dismissed: Set<UUID> = [],
         votes: [String: VoteState] = [:],
         companions: CompanionGroupIndex = .empty,
-        enabled: Bool = true
+        enabled: Bool = true,
+        historyWindow: BillboardHistoryWindow = .oneWeek
     ) -> BillBoardDerivedCollections {
         BillBoardDerivedCollections.derive(from: BillBoardDerivedCollections.Input(
             bills: bills,
             dismissedBillIDs: dismissed,
             userProfile: profile,
-            historyWindow: .oneWeek,
+            historyWindow: historyWindow,
             voteStatesByBillID: votes,
             companions: companions,
             starterFeedEnabled: enabled
@@ -65,7 +66,8 @@ final class StarterFeedTests: XCTestCase {
         _ bills: [Bill],
         profile: UserProfile,
         dismissed: Set<UUID> = [],
-        companions: CompanionGroupIndex = .empty
+        companions: CompanionGroupIndex = .empty,
+        historyWindow: BillboardHistoryWindow = .oneWeek
     ) -> Int {
         TabBadgeCalculator.counts(for: TabBadgeCalculator.Snapshot(
             activeManifestBills: bills,
@@ -73,7 +75,7 @@ final class StarterFeedTests: XCTestCase {
             userProfile: profile,
             unseenRecentActionCount: 0,
             unreadDigestCount: 0,
-            historyWindow: .oneWeek,
+            historyWindow: historyWindow,
             voteStatesByBillID: [:],
             companions: companions
         )).home
@@ -89,7 +91,7 @@ final class StarterFeedTests: XCTestCase {
         XCTAssertFalse(StarterFeed.isActive(for: starter.updating(subscribedLifeAreas: ["Health"])))
         XCTAssertFalse(StarterFeed.isActive(for: .placeholder()), "the profile has not loaded")
         XCTAssertFalse(StarterFeed.isActive(for: starter, isEnabled: false), "FeatureFlags.starterFeed off")
-        XCTAssertEqual(StarterFeed.cardLimit, 15)
+        XCTAssertEqual(BillsListCap.cardsPerWeek, 15)
     }
 
     // MARK: - Eligibility
@@ -185,10 +187,18 @@ final class StarterFeedTests: XCTestCase {
         XCTAssertEqual(afterSkip.liveBoardItems.last?.bill.guid, "BILLS-119hr16")
         XCTAssertEqual(homeBadge(bills, profile: starter, dismissed: dismissed), afterSkip.listBadge())
 
-        // A topic feed is not capped.
+        // A topic feed is capped the same way (UX-38): 15 cards for one week, the badge counting only those.
         let topicFeed = starter.updating(subscribedSubCategories: ["Energy"])
-        XCTAssertEqual(derive(bills, profile: topicFeed).liveBoardItems.count, 20)
-        XCTAssertEqual(homeBadge(bills, profile: topicFeed), 20)
+        XCTAssertEqual(derive(bills, profile: topicFeed).liveBoardItems.count, 15)
+        XCTAssertEqual(homeBadge(bills, profile: topicFeed), 15)
+
+        // Two weeks hold 30: every one of the 20 shows, and the badge counts them all, on either feed.
+        for profile in [starter, topicFeed] {
+            let twoWeeks = derive(bills, profile: profile, historyWindow: .twoWeeks)
+            XCTAssertEqual(twoWeeks.liveBoardItems.count, 20)
+            XCTAssertEqual(twoWeeks.listBadge(), 20)
+            XCTAssertEqual(homeBadge(bills, profile: profile, historyWindow: .twoWeeks), 20)
+        }
     }
 
     func testABadgeCountsOnlyNewAndUpdatedCardsWithinTheCap() {

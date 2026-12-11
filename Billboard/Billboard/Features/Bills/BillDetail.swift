@@ -266,8 +266,9 @@ struct BillDetail: View {
 extension BillDetail.Mode {
     /// A Bills or Skipped card, or the tour's "Open this bill" (the first Bills card): an updated bill
     /// asks for a new vote, and every other card opens with Yea, Nay and Abstain. That includes a
-    /// decided bill (`.passed`: Passed, Failed or Became law; the Bills list does not queue one, but a
-    /// vote on it is allowed) and a Congress action (`.alert`), which opens its bill's page.
+    /// decided bill (`.passed`: Passed, Failed or Became law; the Bills list shows one only when it has
+    /// passed one chamber, UX-38, and a vote on any is allowed) and a Congress action (`.alert`), which opens its
+    /// bill's page.
     init(opening type: BillBoardItem.ItemType) {
         switch type {
         case .updated:

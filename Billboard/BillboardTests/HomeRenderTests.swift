@@ -103,6 +103,13 @@ final class HomeRenderTests: XCTestCase {
         return resolution
     }
 
+    /// A bill that has passed only the House (UX-38): back on the Bills list, first, stamped PASSED HOUSE.
+    private var passedHouseBill: Bill {
+        var passed = bill("BILLS-119hr77", number: "77", status: .passed, title: "Rural Broadband Access Act")
+        passed.manifestFacts = BillsManifestItem.Facts(introducedDate: "2026-09-02", passedHouseOn: "2026-11-18")
+        return passed
+    }
+
     private var items: [BillBoardItem] {
         [
             bill("BILLS-119hr1234", number: "1234", title: "Clean Energy Reporting Act"),
@@ -134,6 +141,7 @@ final class HomeRenderTests: XCTestCase {
                     BillsSearchEntryCard()
                     StarterFeedBanner(onChooseTopics: {}, onClose: {})
                     BillBoardListLine(windowTitle: "1 week")
+                    BillCard(bill: passedHouseBill)
                     ForEach(items) { item in
                         BillCard(bill: item.bill)
                     }
@@ -154,6 +162,19 @@ final class HomeRenderTests: XCTestCase {
             XCTAssertEqual(band.green, navy.green, accuracy: 0.02, variant.name)
             XCTAssertEqual(band.blue, navy.blue, accuracy: 0.02, variant.name)
             try assertNoBrandTeal(in: image, variant.name)
+        }
+    }
+
+    /// The mono line over the list says its order (UX-38, approved 2026-11-23) and wraps at AX5 rather than truncating:
+    /// inside the 16 pt gutters of a 390 pt screen it stands more than twice as tall as one line of its type.
+    func testTheListLineWrapsAtAX5() throws {
+        let width: CGFloat = 390 - 2 * BillboardStyle.Space.l
+        for variant in [Variant(scheme: .light, size: .large), Variant(scheme: .light, size: .accessibility5)] {
+            let line = try render(BillBoardListLine(windowTitle: "1 week"), variant: variant, width: width)
+            attach(line, name: "bills-list-line-\(variant.size == .large ? "light-default" : "light-AX5")")
+            guard variant.size != .large else { continue }
+            let oneLine = try render(Text("Last 1 week").textRole(.docket).padding(.top, 2), variant: variant, width: width)
+            XCTAssertGreaterThan(line.height, oneLine.height * 2, "the line wraps at AX5")
         }
     }
 
