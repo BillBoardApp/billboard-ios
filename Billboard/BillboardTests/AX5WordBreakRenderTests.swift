@@ -221,16 +221,17 @@ final class AX5WordBreakRenderTests: XCTestCase {
 
     // MARK: - The Ceremonial tag (UX-29)
 
-    /// The CEREMONIAL tag on a Bills slip on 375 pt (the 16 pt list gutter and the slip's 16 pt sides) keeps its word
-    /// whole at every accessibility size, with and without Bold Text: the word on one line is narrower than the room
-    /// inside the tag's 7 pt sides, so it never breaks as CEREMONIA / L, whether the glyph sits beside it or above it;
-    /// and the tag fits the slip. The slip is rendered at AX3 and AX5, light and dark, and at AX5 with Bold Text.
+    /// The Ceremonial tag on a Bills slip on 375 pt (the 16 pt list gutter and the slip's 16 pt sides) keeps its word
+    /// whole at every accessibility size, with and without Bold Text: the word on one line (in sentence case at these
+    /// sizes) is narrower than the room inside the tag's 7 pt sides, so it never breaks as "Ceremonia / l", whether the
+    /// glyph sits beside it or above it; and the tag fits the slip. The slip is rendered at AX3 and AX5, light and
+    /// dark, and at AX5 with Bold Text.
     func testTheCeremonialTagKeepsItsWordWholeAtAccessibilitySizes() throws {
         let slipColumn = Self.screenWidth - 2 * BillboardStyle.Space.l - 2 * BillSlip.sidePadding
         for (size, weight) in Self.wordCases {
             let name = Self.caseName(size, weight)
             let word = indexTagWordWidth(IndexTag.Kind.ceremonial.title, size: size, weight: weight)
-            XCTAssertLessThanOrEqual(word, slipColumn - 2 * 7, "\(name): CEREMONIAL is \(word) pt wide")
+            XCTAssertLessThanOrEqual(word, slipColumn - 2 * 7, "\(name): the word is \(word) pt wide")
             let tag = indexTagSize(.ceremonial, width: slipColumn, size: size, weight: weight)
             XCTAssertLessThanOrEqual(tag.width, slipColumn + 0.5, "\(name): \(tag)")
         }
@@ -402,7 +403,6 @@ final class AX5WordBreakRenderTests: XCTestCase {
         return (outside, word)
     }
 
-    /// The height of `text` in the button role at `size`, with or without Bold Text, at the Follow label's scale.
     /// The width of `word` on one line in an index tag's word role at `size`, with or without Bold Text.
     private func indexTagWordWidth(_ word: String, size: DynamicTypeSize, weight: LegibilityWeight) -> CGFloat {
         let controller = UIHostingController(
@@ -425,6 +425,7 @@ final class AX5WordBreakRenderTests: XCTestCase {
         return controller.sizeThatFits(in: CGSize(width: width, height: 2000))
     }
 
+    /// The height of `text` in the button role at `size`, with or without Bold Text, at the Follow label's scale.
     private func textHeight(_ text: String, size: DynamicTypeSize, weight: LegibilityWeight) -> CGFloat {
         let controller = UIHostingController(
             rootView: Text(text)

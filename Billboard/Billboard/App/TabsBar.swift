@@ -513,8 +513,7 @@ struct TabsBar: View {
             readState: readState,
             profile: userStore.profile,
             voteStore: billVoteStore,
-            historyWindow: selectedBillboardHistoryWindow,
-            newStampWindow: configuredBillboardHistoryWindow
+            historyWindow: selectedBillboardHistoryWindow
         )
         guard let item = BillBoardDerivedCollections.derive(from: input).liveBoardItems.first else {
             return false

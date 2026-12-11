@@ -68,6 +68,8 @@ struct DocketLine: View {
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ScaledMetric(relativeTo: .caption) private var watchedMarkSize: CGFloat = 12
+    /// A single-ruled stamp's height (`StatusStamp.singleRuledMinHeight`), scaled as the stamp's is.
+    @ScaledMetric(relativeTo: .caption2) private var stampRowMinHeight: CGFloat = StatusStamp.singleRuledMinHeight
 
     init(
         numbers: [String],
@@ -186,6 +188,14 @@ struct DocketLine: View {
             Spacer(minLength: 8)
             marks
         }
+        .frame(minHeight: keepsStampHeight ? stampRowMinHeight : nil)
+    }
+
+    /// A line with a status but no stamp (a New bill not known to be introduced inside the history-window setting,
+    /// UX-29) stands as tall as a stamp on one line, so the title under it starts where it does under a stamped line,
+    /// and slips with and without NEW line up on the list. Stacked, the line just has no stamp row.
+    private var keepsStampHeight: Bool {
+        status != nil && stampKind == nil
     }
 
     private var stacked: some View {

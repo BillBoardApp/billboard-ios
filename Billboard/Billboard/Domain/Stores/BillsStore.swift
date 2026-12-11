@@ -50,6 +50,8 @@ final class BillsStore: ObservableObject {
     private var companionMemberBillsCache: (revision: Int, byMember: [String: [Bill]])?
     /// The loaded bills by plain guid, in `bills` order (`loadedBills(ofPlainGuid:)`), for one `billsRevision`.
     private var billsByPlainGuidCache: (revision: Int, byPlainGuid: [String: [Bill]])?
+    /// The manifest rows' introduction days by plain guid (`introducedDate(forGUID:)`), for one `manifestRevision`.
+    private var introducedDateByPlainGuidCache: (revision: Int, byPlainGuid: [String: String])?
     @Published private(set) var isLoading: Bool = false
     @Published private(set) var hasLoadedOnce: Bool = false
     @Published private(set) var hasFullManifestCoverage: Bool
@@ -894,6 +896,35 @@ final class BillsStore: ObservableObject {
         return bills.first {
             $0.guid?.trimmingCharacters(in: .whitespacesAndNewlines) == normalized
         }
+    }
+
+    /// The day the bill with `guid` (a text-version guid stands for its bill) was introduced, YYYY-MM-DD: as its
+    /// manifest row says (`BillsManifestItem.Facts.introducedDate`), else as a loaded copy of the bill holds it; nil
+    /// when neither says. The member page's Their bills and the Weekly Brief stamp NEW by it as the slips do (UX-29,
+    /// approved 2026-11-23): a bill whose day is not known is not new.
+    func introducedDate(forGUID guid: String) -> String? {
+        let trimmed = guid.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let plain = CompanionGroupIndex.plainGuid(trimmed) ?? trimmed
+        if let day = manifestIntroducedDates()[plain] { return day }
+        return loadedBills(ofPlainGuid: plain).lazy.compactMap { $0.manifestFacts?.introducedDate }.first
+    }
+
+    /// The manifest rows' introduction days by plain guid, built once per `manifestRevision`: the member page and the
+    /// Weekly Brief ask once per row on every redraw.
+    private func manifestIntroducedDates() -> [String: String] {
+        if let cache = introducedDateByPlainGuidCache, cache.revision == manifestRevision {
+            return cache.byPlainGuid
+        }
+        var byPlainGuid: [String: String] = [:]
+        for item in manifestItems {
+            guard let day = item.facts.introducedDate else { continue }
+            let guid = item.guid.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !guid.isEmpty else { continue }
+            byPlainGuid[CompanionGroupIndex.plainGuid(guid) ?? guid] = day
+        }
+        introducedDateByPlainGuidCache = (manifestRevision, byPlainGuid)
+        return byPlainGuid
     }
 }
 

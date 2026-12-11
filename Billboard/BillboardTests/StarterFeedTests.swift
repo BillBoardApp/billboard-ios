@@ -175,15 +175,15 @@ final class StarterFeedTests: XCTestCase {
         XCTAssertEqual(derived.liveBoardItems.first?.bill.guid, "BILLS-119hr1")
         XCTAssertEqual(derived.liveBoardItems.last?.bill.guid, "BILLS-119hr15")
         XCTAssertEqual(derived.snapshot.pendingBills.count, 15)
-        XCTAssertEqual(derived.badgeCount, 15, "12 NEW and 3 UPDATED cards")
-        XCTAssertEqual(homeBadge(bills, profile: starter), derived.badgeCount)
+        XCTAssertEqual(derived.listBadge(), 15, "12 NEW and 3 UPDATED cards")
+        XCTAssertEqual(homeBadge(bills, profile: starter), derived.listBadge())
 
         // Skipping a card brings the 16th in; the badge follows.
         let dismissed: Set<UUID> = [bills[0].id]
         let afterSkip = derive(bills, profile: starter, dismissed: dismissed)
         XCTAssertEqual(afterSkip.liveBoardItems.count, 15)
         XCTAssertEqual(afterSkip.liveBoardItems.last?.bill.guid, "BILLS-119hr16")
-        XCTAssertEqual(homeBadge(bills, profile: starter, dismissed: dismissed), afterSkip.badgeCount)
+        XCTAssertEqual(homeBadge(bills, profile: starter, dismissed: dismissed), afterSkip.listBadge())
 
         // A topic feed is not capped.
         let topicFeed = starter.updating(subscribedSubCategories: ["Energy"])
@@ -202,7 +202,7 @@ final class StarterFeedTests: XCTestCase {
         XCTAssertEqual(derived.liveBoardItems.count, 15)
         XCTAssertFalse(derived.liveBoardItems.contains { $0.bill.billStatus.isDecided })
         XCTAssertEqual(derived.liveBoardItems.first?.bill.guid, "BILLS-119hr3")
-        XCTAssertEqual(derived.badgeCount, 15)
+        XCTAssertEqual(derived.listBadge(), 15)
         XCTAssertEqual(homeBadge(bills, profile: starter), 15)
     }
 

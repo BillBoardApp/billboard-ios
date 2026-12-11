@@ -372,6 +372,7 @@ struct WeeklyDigestDetailView: View {
                     members: WeeklyBriefDocument.members(for: digest, in: congressManifestStore.items),
                     companions: billsStore.companionGroupIndex,
                     heldVote: { [billsStore] guid in billsStore.heldVote(forBillGUID: guid) },
+                    introducedDate: { [billsStore] guid in billsStore.introducedDate(forGUID: guid) },
                     scrollToSection: { section in
                         if reduceMotion {
                             proxy.scrollTo(section, anchor: .top)
@@ -414,11 +415,15 @@ struct WeeklyBriefDocument: View {
     var companions: CompanionGroupIndex = .empty
     /// The vote the reader holds on a bill guid (`BillsStore.heldVote(forBillGUID:)`), for Your bills' reason lines.
     var heldVote: (String) -> VoteType? = { _ in nil }
+    /// The day a bill guid was introduced (`BillsStore.introducedDate(forGUID:)`): a New bill's item shows NEW only
+    /// when it was introduced inside the history-window setting, as its slip does (UX-29). None known by default.
+    var introducedDate: (String) -> String? = { _ in nil }
     /// Scrolls the page to a section (the detail's `ScrollViewReader`).
     var scrollToSection: (WeeklyBriefPage.SectionID) -> Void = { _ in }
 
     @AccessibilityFocusState private var focusedSection: WeeklyBriefPage.SectionID?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.billNewStampWindow) private var newStampWindow
 
     /// What the page shows: Your bills, then the server's sections, each bill once.
     var page: WeeklyBriefPage {
@@ -585,7 +590,15 @@ struct WeeklyBriefDocument: View {
                 if index > 0 {
                     HairlineRule()
                 }
-                WeeklyBriefItemView(item: item, member: item.primaryMemberBioguideID.flatMap { members[$0.uppercased()] })
+                WeeklyBriefItemView(
+                    item: item,
+                    member: item.primaryMemberBioguideID.flatMap { members[$0.uppercased()] },
+                    showsNewStamp: BillsManifestItem.Facts.isIntroduced(
+                        item.billGuid.flatMap(introducedDate),
+                        within: newStampWindow,
+                        now: CongressCalendar.now()
+                    )
+                )
             }
         }
         .padding(.bottom, BillboardStyle.Space.s)
@@ -689,6 +702,9 @@ struct WeeklyBriefItemView: View {
     var member: CongressMemberManifestItem? = nil
     /// Decides whether the bill's Congress has ended (REL-46).
     var now: Date = CongressCalendar.now()
+    /// The bill was introduced inside the history-window setting: only then may a New bill show NEW, as on its slip
+    /// (UX-29, approved 2026-11-23). False when the day is not known; the docket line then reads without "New".
+    var showsNewStamp = false
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -709,10 +725,17 @@ struct WeeklyBriefItemView: View {
         let ended = item.endedCongress(at: now)
         guard item.kind == .bill else { return nil }
         if let number = item.billNumber {
-            return DocketLine(number: number, status: status, vetoed: vetoed, endedCongress: ended, congressTag: item.olderCongressTag(at: now))
+            return DocketLine(
+                number: number,
+                status: status,
+                vetoed: vetoed,
+                endedCongress: ended,
+                congressTag: item.olderCongressTag(at: now),
+                showsNewStamp: showsNewStamp
+            )
         }
         guard let status else { return nil }
-        return DocketLine(numbers: [], chamber: nil, status: status, vetoed: vetoed, endedCongress: ended)
+        return DocketLine(numbers: [], chamber: nil, status: status, vetoed: vetoed, endedCongress: ended, showsNewStamp: showsNewStamp)
     }
 
     private var memberAffiliation: String? {

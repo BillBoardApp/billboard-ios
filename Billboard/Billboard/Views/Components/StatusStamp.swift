@@ -97,12 +97,14 @@ struct StatusStamp: View {
             )
         }
 
-        /// The Bills badge counts the card that carries this stamp (UX-29, approved 2026-11-23): NEW, UPDATED, or a
-        /// companion lead that reads one of them ("S. 456 UPDATED") or that passed a chamber ("S. 456 PASSED", on the
-        /// card of an open member of its group). Never VETOED, FAILED, BECAME LAW or an ended Congress.
+        /// The Bills badge counts the card that carries this stamp (UX-29, approved 2026-11-23): NEW, UPDATED, PASSED
+        /// (passed a chamber), or a companion lead that reads one of them ("S. 456 UPDATED", "S. 456 PASSED"). A decided
+        /// bill is never a card itself, so PASSED and "S. 456 PASSED" stand on the card of an open member of a group whose
+        /// lead passed: PASSED when the lead is the group's primary, which the stamp does not name. Never VETOED, FAILED,
+        /// BECAME LAW or an ended Congress.
         nonisolated var countsOnBillsBadge: Bool {
             switch self {
-            case .new, .updated:
+            case .new, .updated, .passed:
                 return true
             case let .companionLead(_, status, vetoed):
                 return !vetoed && (status == .new || status == .updated || status == .passed)
@@ -225,7 +227,11 @@ struct StatusStamp: View {
     }
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @ScaledMetric(relativeTo: .caption2) private var singleMinHeight: CGFloat = 20
+    /// A single-ruled stamp's least height at the default text size; it scales with the text. A docket line whose New
+    /// bill has no stamp keeps this height, so the slip's title starts where a stamped slip's does.
+    nonisolated static let singleRuledMinHeight: CGFloat = 20
+
+    @ScaledMetric(relativeTo: .caption2) private var singleMinHeight: CGFloat = StatusStamp.singleRuledMinHeight
     @ScaledMetric(relativeTo: .caption2) private var doubleMinHeight: CGFloat = 22
     @ScaledMetric(relativeTo: .caption2) private var sealMinHeight: CGFloat = 28
 

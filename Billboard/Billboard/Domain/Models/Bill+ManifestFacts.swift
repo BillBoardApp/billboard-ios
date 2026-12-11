@@ -47,7 +47,9 @@ nonisolated extension BillsManifestItem.Facts {
 /// is the bill's, or for a companion group the status lead's (`CompanionStatusLead`): the status, the veto, the ended
 /// Congress, the lead's number when it is not the primary, and whether NEW may show. NEW shows only on a bill
 /// introduced inside the history-window setting (UX-29, approved 2026-11-23); a group's is the lead's, whose status the
-/// stamp shows.
+/// stamp shows. Among New members the lead is the one stored last, so in the rare group where an older New member was
+/// stored after a companion introduced this week (a reprocess, say), the card shows no NEW rather than lend the
+/// companion's day to a lead that "S. 456 NEW" would name.
 nonisolated struct DocketStampInputs: Equatable, Sendable {
     var status: BillStatus
     var vetoed = false

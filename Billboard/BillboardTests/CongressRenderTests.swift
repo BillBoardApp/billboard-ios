@@ -757,6 +757,26 @@ final class CongressRenderTests: XCTestCase {
         BillVoteStore(cache: BillVoteCache(config: BillVoteCache.Config(persistenceKey: nil)), service: FakeBillVotesService())
     }
 
+    /// A bills store holding the bills `guids` names, introduced `daysAgo` Eastern days ago (today by default): Their
+    /// bills stamps NEW only on a New bill introduced inside the history-window setting, and reads the day from the
+    /// store (UX-29).
+    private func recordBillsStore(introduced guids: [String] = ["BILLS-120hr12"], daysAgo: Int = 0) -> BillsStore {
+        let today = EasternDay.key(daysBefore: daysAgo, CongressCalendar.now())
+        let bills = guids.map { guid in
+            Bill(
+                id: UUID.deterministic(from: guid),
+                title: "A bill",
+                category: "Other",
+                soWhat: "",
+                billStatus: .new,
+                guid: guid,
+                userVoted: false,
+                manifestFacts: BillsManifestItem.Facts(introducedDate: today)
+            )
+        }
+        return BillsStore(bills: bills, service: FakeBillsService(), preferencesService: FakePreferencesService())
+    }
+
     /// A record of one page (`votes`, `bills`) loaded, and the user's votes read for `voteStore` (the server answers
     /// `yourVotes`). `service` answers the record (a new fake when nil).
     private func loadedRecord(
@@ -804,6 +824,7 @@ final class CongressRenderTests: XCTestCase {
         }
         .environmentObject(CivicProfileStore(service: FakeCivicService()))
         .environmentObject(voteStore)
+        .environmentObject(recordBillsStore())
     }
 
     private static let recordPageSize = CGSize(width: 390, height: 4000)
@@ -950,6 +971,32 @@ final class CongressRenderTests: XCTestCase {
         XCTAssertEqual(service.recordRequests.count, 2)
     }
 
+    /// Their bills stamps NEW, and reads "New", only on a New bill the bills store says was introduced inside the
+    /// history-window setting, as its slip does (UX-29, approved 2026-11-23); a bill introduced earlier, or whose day
+    /// the store does not know, has no stamp.
+    func testTheirBillsStampsNewOnlyOnABillIntroducedInsideTheWindow() {
+        typealias Copy = CongressMemberRecordCopy
+        let voteStore = recordVoteStore()
+        let record = loadedRecord(votes: [], bills: fixtureRecordBills, voteStore: voteStore)
+        func label(_ billsStore: BillsStore, window: BillboardHistoryWindow = .oneWeek) -> String? {
+            let sections = NavigationStack {
+                CongressMemberRecordSections(record: record, memberName: "Jordan Ellis")
+            }
+            .environmentObject(voteStore)
+            .environmentObject(billsStore)
+            .environment(\.billNewStampWindow, window)
+            let host = AccessibilityTreeText.Host(sections, size: CGSize(width: 390, height: 4000), settle: 0.3)
+            defer { host.close() }
+            return host.label(ofIdentifier: Copy.billRowIdentifier("BILLS-120hr12"))
+        }
+        let stamped = "House bill 12, Extends a school meals program. New."
+        let plain = "House bill 12, Extends a school meals program."
+        XCTAssertEqual(label(recordBillsStore()), stamped)
+        XCTAssertEqual(label(recordBillsStore(daysAgo: 30)), plain, "introduced a month ago")
+        XCTAssertEqual(label(recordBillsStore(daysAgo: 30), window: BillboardHistoryWindow(rawValue: 35)), stamped, "a wider setting reaches it")
+        XCTAssertEqual(label(recordBillsStore(introduced: [])), plain, "a day the store does not know is not new")
+    }
+
     /// Ten rows, then ten more for each Show more, in both sections.
     func testShowMoreAddsTenRowsAtATime() {
         typealias Copy = CongressMemberRecordCopy
@@ -961,6 +1008,7 @@ final class CongressRenderTests: XCTestCase {
             CongressMemberRecordSections(record: record, memberName: "Jordan Ellis")
         }
         .environmentObject(voteStore)
+        .environmentObject(recordBillsStore())
         let host = AccessibilityTreeText.Host(sections, size: CGSize(width: 390, height: 4000), settle: 0.3)
         defer { host.close() }
 
@@ -1086,6 +1134,7 @@ final class CongressRenderTests: XCTestCase {
             let view = CongressMemberRecordSections(record: record, memberName: "Jordan Ellis")
                 .background(BillboardColors.document)
                 .environmentObject(voteStore)
+                .environmentObject(recordBillsStore())
             let width = variant.size == .accessibility5 ? Self.narrowWidth : 390
             let image = try render(view, variant: variant, width: width)
             attach(image, name: "member-record-\(variant.name)")

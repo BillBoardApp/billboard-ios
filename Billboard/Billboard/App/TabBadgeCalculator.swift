@@ -2,8 +2,8 @@ import Foundation
 
 /// Badge counts for the tab bar: the stamped cards on the Bills tab and what is new on Updates. `TabsBar` computes them
 /// off the main actor from a snapshot of its stores. The Bills badge counts the cards the list shows that carry NEW
-/// (introduced inside the history-window setting) or UPDATED, never a ceremonial resolution's (UX-29,
-/// `BillsListBadge`); for a profile that follows no topics or life areas, among the starter feed's cards (spec D
+/// (introduced inside the history-window setting), UPDATED or a group lead's PASSED, never a ceremonial resolution's
+/// (UX-29, `BillsListBadge`); for a profile that follows no topics or life areas, among the starter feed's cards (spec D
 /// 2.5.4): at most `StarterFeed.cardLimit`, the same ones the list shows.
 nonisolated enum TabBadgeCalculator {
     struct Snapshot: Sendable {
