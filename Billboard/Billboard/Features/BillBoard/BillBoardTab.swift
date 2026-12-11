@@ -76,8 +76,9 @@ struct BillBoardTab: View {
         snapshot.pendingBills
     }
 
-    // Bills on the list: in the news first, then the newest, never by vote count (INT-11). The starter
-    // feed pulls bills by followed members forward and caps the list.
+    // Bills on the list: bills that passed one chamber first, then in the news, then the newest, ceremonial
+    // resolutions last, never by vote count (INT-11); at most 15 cards per week of the window (UX-38,
+    // `BillsListCap`). The starter feed also pulls bills by followed members forward.
     private var liveBoardItems: [BillBoardItem] {
         derivedCollections.liveBoardItems
     }
@@ -306,8 +307,8 @@ struct BillBoardTab: View {
 
     /// What closing the page a queue card opened does. Every bill's page has the vote bar and Watch, a
     /// decided bill's too (a Civic Record project decision of 2026-10-17), so closing it changes nothing: it never skips the
-    /// bill or undoes a Watch set on the page. (The queue does not list decided bills today.) A Congress
-    /// action's card is taken off the list; no list builds one today.
+    /// bill or undoes a Watch set on the page, a Passed bill that has passed one chamber included (the only decided bill
+    /// the list shows, UX-38). A Congress action's card is taken off the list; no list builds one today.
     static func queueDetailReturnAction(for item: BillBoardItem) -> QueueDetailReturnAction? {
         switch item.type {
         case .alert(let alert):
@@ -602,19 +603,20 @@ struct BillBoardTab: View {
     }
 }
 
-/// The mono line over the Bills list (Civic Record spec 4.18): "LAST 1 WEEK · IN THE NEWS, THEN NEWEST"
-/// in the `docket` role, `ink3` (the role sets the capitals). VoiceOver reads INT-11's sentence: "Bills
-/// from the last 1 week. In the news first, then newest."
+/// The mono line over the Bills list (Civic Record spec 4.18): "LAST 1 WEEK · PASSED A CHAMBER, IN THE NEWS, THEN
+/// NEWEST" in the `docket` role, `ink3` (the role sets the capitals), the list's plain tiers (UX-38, approved
+/// 2026-11-23). VoiceOver reads the whole order: "Bills from the last 1 week. Bills that passed the House or Senate
+/// first, then bills in the news, then the newest. Ceremonial resolutions last." Never by vote count (INT-11).
 struct BillBoardListLine: View {
     /// The window's title as `BillboardHistoryWindow.title` gives it: "1 week", "10 days".
     let windowTitle: String
 
     var printed: String {
-        "Last \(windowTitle.lowercased()) · In the news, then newest"
+        "Last \(windowTitle.lowercased()) · Passed a chamber, in the news, then newest"
     }
 
     var spoken: String {
-        "Bills from the last \(windowTitle.lowercased()). In the news first, then newest."
+        "Bills from the last \(windowTitle.lowercased()). Bills that passed the House or Senate first, then bills in the news, then the newest. Ceremonial resolutions last."
     }
 
     var body: some View {
