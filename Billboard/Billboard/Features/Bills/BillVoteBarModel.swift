@@ -788,6 +788,8 @@ enum BillWatchCopy {
 
 /// What happens next's copy (UX-41 concept 1, `BillAfterVoteSection`), approved with the block by a project decision
 /// of 2026-11-23. The promise reuses the Watch row's caption when a block applies (UX-47).
+/// `passedWithoutRecordedVote` is How Congress voted's line too (`BillOfficialVotesSection`, a project decision of
+/// 2026-12-11): a change to its words changes both.
 enum AfterVoteCopy {
     static let title = "What happens next"
     static let latestActionLabel = "Latest action"

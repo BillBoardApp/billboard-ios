@@ -3,8 +3,9 @@ import SwiftUI
 // MARK: - How Congress voted (spec 4.45)
 //
 // The bill page's official roll calls: each chamber's tally, then how its members voted, with the user's own
-// members tagged (UX-39a) and the user's own Billboard vote in a caption above each chamber's list (UX-41 concept 2).
-// Official Congress data, not other users' votes, so INT-11 does not seal them. `CongressSplitBar`, which its tallies
+// members tagged (UX-39a) and the user's own Billboard vote in a caption above each chamber's list (UX-41 concept 2);
+// in place of a chamber that passed the bill without a recorded vote, a line that says so. Official Congress data, not
+// other users' votes, so INT-11 does not seal them. `CongressSplitBar`, which its tallies
 // draw, is in `BillDetailStatsSections.swift`.
 
 /// How Congress voted (spec 4.45): each chamber's roll call as a tally in the TallySheet style, then how
@@ -18,6 +19,18 @@ import SwiftUI
 /// (`yourVote`), never anything from the roll call, in a band of its own between dotted rules, apart from the tally
 /// above and the official list below. The same look for every vote and every outcome: `caption` in ink 2, no vote
 /// colour, no symbol. Nothing without a vote.
+///
+/// A chamber that passed this bill without a recorded vote (a voice vote or unanimous consent) has no roll call to
+/// show, so in its place the section says so with What happens next's line, approved for this section by a project
+/// decision of 2026-12-11: "The Senate passed it without a recorded vote, so there are no member votes."
+/// (`AfterVoteCopy.passedWithoutRecordedVote`). The section is per bill, as its roll calls are: the line needs this
+/// bill's own actions to show that chamber's passage, and a chamber the bill does not go through never gets one (a
+/// House resolution, whatever its Senate companion did). It never says it unless it knows, read as What happens next
+/// reads the chamber (`AfterVoteSummary.record`): a companion that holds that chamber's roll call or is not loaded, or
+/// an action that mentions a recorded vote, leaves the chamber out; so does a bill that stores a full page of actions
+/// (`storedActionsPage`), whose older ones, a recorded passage among them, may not be stored. The line stands beside a
+/// roll call: without one on this bill the section is not shown, as before (What happens next still says it after a
+/// vote).
 struct BillOfficialVotesSection: View {
     let bill: Bill
     let userStateCode: String
@@ -28,6 +41,9 @@ struct BillOfficialVotesSection: View {
     var showsRule = true
     /// When the page is drawn, which says whether the bill's Congress has ended; nil is now. Tests pin it.
     var now: Date?
+    /// A companion group's other members, each its loaded bill with details, or nil while it is not loaded; empty for a
+    /// bill in no group. They say whether a chamber without a roll call here passed the bill without a recorded vote.
+    var companions: [Bill?] = []
 
     static let title = "How Congress voted"
 
@@ -49,6 +65,47 @@ struct BillOfficialVotesSection: View {
     /// Whether the bill has any roll call to show.
     static func isShown(for bill: Bill) -> Bool {
         !CongressChamberTally.tallies(for: bill).isEmpty
+    }
+
+    /// The most actions a processed bill stores: one congress.gov page, the newest first (the server's fetch stores only
+    /// the newest 250).
+    static let storedActionsPage = 250
+
+    /// What the section shows for one chamber: its roll call, or the line that says it passed the bill without one.
+    enum ChamberEntry: Equatable {
+        case rollCall(CongressChamberTally)
+        case passedWithoutRecordedVote(CongressChamber, line: String)
+
+        var chamber: CongressChamber {
+            switch self {
+            case .rollCall(let tally): return tally.chamber
+            case .passedWithoutRecordedVote(let chamber, _): return chamber
+            }
+        }
+    }
+
+    /// Each chamber the section shows, House first: a roll call this bill carries, else What happens next's line for a
+    /// chamber this bill goes through whose passage its own actions show and that `AfterVoteSummary.record` reads as
+    /// passed without a recorded vote. Empty without a roll call: the section is not shown then (`isShown`). No line on a
+    /// bill that stores a full page of actions: a recorded passage may be among the older ones it does not store.
+    static func entries(for bill: Bill, companions: [Bill?] = []) -> [ChamberEntry] {
+        let tallies = CongressChamberTally.tallies(for: bill)
+        guard !tallies.isEmpty else { return [] }
+        let mayLine = bill.actions.count < storedActionsPage
+        let chambers = AfterVoteSummary.chambers(of: [bill])
+        return [CongressChamber.house, .senate].compactMap { chamber in
+            if let tally = tallies.first(where: { $0.chamber == chamber }) { return .rollCall(tally) }
+            guard mayLine, chambers.contains(chamber),
+                  AfterVoteSummary.actionsShowPassage(in: chamber, bill.actions),
+                  AfterVoteSummary.record(of: chamber, bill: bill, companions: companions) == .passedWithoutRecordedVote
+            else { return nil }
+            return .passedWithoutRecordedVote(chamber, line: AfterVoteCopy.passedWithoutRecordedVote(in: chamber))
+        }
+    }
+
+    /// The line's id in each chamber: "bill.congress.senate.passedWithoutRecordedVote".
+    static func passedWithoutRecordedVoteIdentifier(for chamber: CongressChamber) -> String {
+        "\(CongressChamberTallyView.identifier(for: chamber)).passedWithoutRecordedVote"
     }
 
     /// The user's senators and House member on this bill's roll calls.
@@ -114,16 +171,27 @@ struct BillOfficialVotesSection: View {
     }
 
     var body: some View {
-        let tallies = CongressChamberTally.tallies(for: bill)
-        if !tallies.isEmpty {
+        let entries = Self.entries(for: bill, companions: companions)
+        if !entries.isEmpty {
             let yours = yourMembers
             let pages = manifestByID
             RecordSection(Self.title, showsRule: showsRule) {
                 VStack(alignment: .leading, spacing: BillboardStyle.Space.xxl) {
-                    ForEach(tallies, id: \.chamber) { tally in
-                        VStack(alignment: .leading, spacing: BillboardStyle.Space.m) {
-                            CongressChamberTallyView(tally: tally)
-                            memberVotes(for: tally.chamber, yours: yours, pages: pages)
+                    ForEach(entries, id: \.chamber) { entry in
+                        switch entry {
+                        case .rollCall(let tally):
+                            VStack(alignment: .leading, spacing: BillboardStyle.Space.m) {
+                                CongressChamberTallyView(tally: tally)
+                                memberVotes(for: tally.chamber, yours: yours, pages: pages)
+                            }
+                        case .passedWithoutRecordedVote(let chamber, let line):
+                            // What happens next's note style: body, ink 2.
+                            Text(line)
+                                .textRole(.body)
+                                .foregroundStyle(BillboardColors.secondaryText)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityIdentifier(Self.passedWithoutRecordedVoteIdentifier(for: chamber))
                         }
                     }
                 }
