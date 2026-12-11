@@ -239,6 +239,11 @@ struct Bill: Identifiable, Codable, Sendable {
     var congressSenateNayCount: Int?
     var officialVotes: OfficialVotesBreakdown?
     var isProcessedDetailHydrated: Bool?
+    /// What the bill's manifest row says of it beyond its status (`BillsManifestItem.Facts`): whether it is a ceremonial
+    /// resolution, the day it was introduced, its chamber passages and Congress's latest action. Nil when no manifest
+    /// row has been seen for it, as for a bill loaded only from GET /processed-bill, which carries no facts, and a bill
+    /// cached before them. The row is the authority: each one seen replaces them (`BillsStore.applyingManifestRowFacts`).
+    var manifestFacts: BillsManifestItem.Facts?
 
     struct BillAction: Codable, Hashable, Sendable {
         let actionCode: String?
@@ -318,7 +323,8 @@ struct Bill: Identifiable, Codable, Sendable {
         congressSenateYeaCount: Int? = nil,
         congressSenateNayCount: Int? = nil,
         officialVotes: OfficialVotesBreakdown? = nil,
-        isProcessedDetailHydrated: Bool? = nil
+        isProcessedDetailHydrated: Bool? = nil,
+        manifestFacts: BillsManifestItem.Facts? = nil
     ) {
         self.id = id
         self.title = title
@@ -364,6 +370,7 @@ struct Bill: Identifiable, Codable, Sendable {
         self.congressSenateYeaCount = congressSenateYeaCount ?? officialSenate?.yea
         self.congressSenateNayCount = congressSenateNayCount ?? officialSenate?.nay
         self.isProcessedDetailHydrated = isProcessedDetailHydrated
+        self.manifestFacts = manifestFacts
     }
 }
 
@@ -492,7 +499,8 @@ extension Bill {
             priorityReason: priorityReason,
             priorityExpiresAt: priorityExpiresAt,
             officialVotes: officialVotes,
-            isProcessedDetailHydrated: isProcessedDetailHydrated
+            isProcessedDetailHydrated: isProcessedDetailHydrated,
+            manifestFacts: manifestFacts
         )
         // The init fills missing Congress counts from `officialVotes`; keep the stored ones exactly.
         copy.congressHouseYeaCount = congressHouseYeaCount

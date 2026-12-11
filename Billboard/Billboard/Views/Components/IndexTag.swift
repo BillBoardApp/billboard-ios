@@ -22,6 +22,9 @@ struct IndexTag: View {
         /// (`BillSlipContent.interestTags`): the topic's word and glyph, and VoiceOver hears both kinds.
         case topicAndLifeArea(String)
         case identicalBills
+        /// A ceremonial resolution's slip (`Bill.isCeremonial`; UX-29, approved 2026-11-23): "Ceremonial" (the
+        /// `tagLabel` role prints CEREMONIAL), read "Ceremonial resolution".
+        case ceremonial
         /// Any other tag: the word, an optional symbol (drawn in its outline form) and what VoiceOver
         /// reads (the word when nil).
         case custom(title: String, systemImage: String?, spoken: String?)
@@ -34,13 +37,15 @@ struct IndexTag: View {
             case let .lifeArea(name): return name
             case let .topicAndLifeArea(name): return name
             case .identicalBills: return "Identical bills"
+            case .ceremonial: return "Ceremonial"
             case let .custom(title, _, _): return title
             }
         }
 
         /// One glyph per kind (spec 2.10): `newspaper`, `person`, `tag` (a topic, and a topic that is also a
-        /// followed life area), `square.grid.2x2` (a life area), `doc.on.doc`. Life areas had `house`, which also
-        /// reads as the House of Representatives (UX-39f, approved 2026-11-23).
+        /// followed life area), `square.grid.2x2` (a life area), `doc.on.doc`, `scroll` (a ceremonial resolution, a
+        /// proclamation). Life areas had `house`, which also reads as the House of Representatives (UX-39f, approved
+        /// 2026-11-23).
         var systemImage: String? {
             switch self {
             case .inTheNews: return "newspaper"
@@ -48,6 +53,7 @@ struct IndexTag: View {
             case .topic, .topicAndLifeArea: return "tag"
             case .lifeArea: return "square.grid.2x2"
             case .identicalBills: return "doc.on.doc"
+            case .ceremonial: return "scroll"
             case let .custom(_, systemImage, _): return systemImage.map(IndexTag.outlineSymbol)
             }
         }
@@ -57,6 +63,7 @@ struct IndexTag: View {
             case let .topic(name): return "Topic: \(name)"
             case let .lifeArea(name): return "Life area: \(name)"
             case let .topicAndLifeArea(name): return "Topic and life area: \(name)"
+            case .ceremonial: return "Ceremonial resolution"
             case let .custom(title, _, spoken): return spoken ?? title
             default: return title
             }
@@ -250,6 +257,7 @@ struct SelectableTag: View {
             IndexTag(.lifeArea("Housing"))
             IndexTag(.topicAndLifeArea("Transportation"))
             IndexTag(.identicalBills)
+            IndexTag(.ceremonial)
         }
         HStack {
             SelectableTag(title: "Energy", isSelected: false) {}

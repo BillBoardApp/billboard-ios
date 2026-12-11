@@ -1545,7 +1545,9 @@ final class BillDetailRenderTests: XCTestCase {
         official: String? = BillDetailRenderTests.officialTitle,
         vetoed: Bool? = nil,
         extraActions: [Bill.BillAction] = [],
-        guid: String = "BILLS-119hr1234"
+        guid: String = "BILLS-119hr1234",
+        // Inside the 1-week history window by default, so the page keeps NEW (UX-29).
+        introducedDate: String? = EasternDay.key(for: CongressCalendar.now())
     ) -> Bill {
         let officialVotes = Bill.OfficialVotesBreakdown(house: houseVote(members: houseMembers), senate: nil, lastSyncedAt: nil, source: nil, completeness: nil)
         return Bill(
@@ -1585,7 +1587,8 @@ final class BillDetailRenderTests: XCTestCase {
             congressHouseYeaCount: 231,
             congressHouseNayCount: 196,
             officialVotes: officialVotes,
-            isProcessedDetailHydrated: true
+            isProcessedDetailHydrated: true,
+            manifestFacts: BillsManifestItem.Facts(introducedDate: introducedDate)
         )
     }
 
@@ -1603,7 +1606,9 @@ final class BillDetailRenderTests: XCTestCase {
         )),
         ("became-law", BillFrontMatter.Content(bill: documentBill(status: .finalized))),
         ("no-number", BillFrontMatter.Content(numbers: [], status: .failed, title: "A bill with no number")),
-        ("vetoed", BillFrontMatter.Content(bill: documentBill(status: .failed, vetoed: true)))
+        ("vetoed", BillFrontMatter.Content(bill: documentBill(status: .failed, vetoed: true))),
+        // Introduced weeks before the 1-week setting: New, but no stamp (UX-29).
+        ("new-introduced-earlier", BillFrontMatter.Content(bill: documentBill(introducedDate: "2026-10-09")))
     ]
 
     /// Front matter in light, dark, AX3 and AX5: the docket line (with the stamp on its own line at
@@ -1649,6 +1654,10 @@ final class BillDetailRenderTests: XCTestCase {
         XCTAssertTrue(bare.contains("Failed"), "a bill with no number keeps its stamp: \(bare)")
         let vetoed = AccessibilityTreeText.text(of: onDocument(BillFrontMatter(Self.frontMatters[4].content)))
         XCTAssertTrue(vetoed.contains("House bill 1234. Vetoed."), "project decision 2026-11-19: \(vetoed)")
+        // A New bill introduced before the history-window setting has no stamp and no status word (UX-29).
+        let earlier = AccessibilityTreeText.Host(onDocument(BillFrontMatter(Self.frontMatters[5].content)))
+        XCTAssertEqual(earlier.label(ofIdentifier: BillFrontMatter.numberIdentifier), "House bill 1234.")
+        earlier.close()
 
         let utc = TimeZone(identifier: "UTC")!
         let date = FlexibleISO8601.parse(Self.storedAt)!

@@ -35,7 +35,7 @@ struct BillBoardTab: View {
 
     /// What closing a queue card's bill page does (`queueDetailReturnAction(for:)`).
     enum QueueDetailReturnAction: Equatable {
-        /// A Congress action's card (`.alert`): mark the action read and take it off the list.
+        /// A Congress action's card (`.alert`): take the action off the list.
         case dismissAlert(UUID)
     }
 
@@ -186,15 +186,15 @@ struct BillBoardTab: View {
         }
     }
 
-    /// The list's inputs as the stores hold them now.
+    /// The list's inputs as the stores hold them now: the session's window for the list, the setting for NEW (UX-29).
     private func makeDerivedCollectionsInput() -> BillBoardDerivedCollections.Input {
-        BillBoardDerivedCollections.Input(
-            bills: billboardSourceBills,
-            dismissedBillIDs: readState.dismissedBillIDs,
-            userProfile: userStore.profile,
+        .current(
+            billsStore: billsStore,
+            readState: readState,
+            profile: userStore.profile,
+            voteStore: voteStore,
             historyWindow: selectedBillboardHistoryWindow,
-            voteStatesByBillID: voteStore.statesByBillId,
-            companions: billsStore.companionGroupIndex
+            newStampWindow: configuredBillboardHistoryWindow
         )
     }
 
@@ -308,7 +308,7 @@ struct BillBoardTab: View {
     /// What closing the page a queue card opened does. Every bill's page has the vote bar and Watch, a
     /// decided bill's too (a Civic Record project decision of 2026-10-17), so closing it changes nothing: it never skips the
     /// bill or undoes a Watch set on the page. (The queue does not list decided bills today.) A Congress
-    /// action's card is marked read; no list builds one today.
+    /// action's card is taken off the list; no list builds one today.
     static func queueDetailReturnAction(for item: BillBoardItem) -> QueueDetailReturnAction? {
         switch item.type {
         case .alert(let alert):
@@ -336,8 +336,7 @@ struct BillBoardTab: View {
         withAnimation(billboardQueueSettleAnimation(reduceMotion: reduceMotion)) {
             switch returnAction {
             case .dismissAlert(let alertID):
-                readState.markBillAlertRead(alertID)
-                billAlertsStore.remove(alertID)
+                _ = billAlertsStore.remove(alertID)
             }
         }
     }

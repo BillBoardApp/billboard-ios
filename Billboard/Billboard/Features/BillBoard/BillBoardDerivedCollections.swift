@@ -12,9 +12,12 @@ struct BillBoardDerivedCollections: Sendable {
     /// The list is the starter feed (spec D 2.5.4): ordered for it and capped at
     /// `StarterFeed.cardLimit` cards.
     var isStarterFeed: Bool = false
+    /// The Bills badge: the cards on the list whose stamp it counts (`BillsListBadge`). `TabBadgeCalculator` counts
+    /// the same cards (`BillboardQueueDerivation.badgeCount`).
+    var badgeCount: Int = 0
 
     static let empty = BillBoardDerivedCollections(
-        snapshot: BillboardQueueSnapshot(pendingBills: [], newCount: 0, updatedCount: 0),
+        snapshot: BillboardQueueSnapshot(pendingBills: []),
         voteIdentityIndex: UpdatesDerivation.VoteIdentityIndex(votedGuids: [], votedIdentityKeys: []),
         liveBoardItems: [],
         watchList: [],
@@ -37,6 +40,11 @@ struct BillBoardDerivedCollections: Sendable {
         /// detail also takes the bill off the list, but it is a vote, not a skip, so the Skipped list
         /// leaves it out. Only `skippedItems(from:)` reads it.
         var abstainedGuids: Set<String> = []
+        /// The history-window setting, never the window `historyWindow` was widened to for the session: a New bill
+        /// shows NEW, and counts on the badge, only when it was introduced inside it (UX-29, approved 2026-11-23).
+        var newStampWindow: BillboardHistoryWindow = .default
+        /// When the list is derived, for the NEW stamps the badge counts (the slips read the same clock).
+        var now: Date = CongressCalendar.now()
     }
 
     nonisolated static func derive(from input: Input) -> BillBoardDerivedCollections {
@@ -63,8 +71,13 @@ struct BillBoardDerivedCollections: Sendable {
             starterFeedEnabled: input.starterFeedEnabled
         )
         let isStarterFeed = StarterFeed.isActive(for: userProfile, isEnabled: input.starterFeedEnabled)
-        let rankedItems = Self.boardItems(cards: snapshot.pendingBills, bills: bills, companions: companions)
-        let liveBoardItems = isStarterFeed ? Self.starterFeedItems(rankedItems, profile: userProfile) : rankedItems
+        let liveBoardItems = Self.listItems(
+            cards: snapshot.pendingBills,
+            bills: bills,
+            companions: companions,
+            profile: userProfile,
+            isStarterFeed: isStarterFeed
+        )
         let pendingBills = liveBoardItems.map(\.bill)
         let watchList = companions.collapsed(bills.filter { $0.userWatched }).sorted { a, b in
             let da = a.lastVotedAt ?? Date.distantPast
@@ -91,18 +104,15 @@ struct BillBoardDerivedCollections: Sendable {
         }
         let passedSubscribed = Self.passedSubscribed(bills: bills, profile: userProfile, companions: companions)
         let next = BillBoardDerivedCollections(
-            snapshot: BillboardQueueSnapshot(
-                pendingBills: pendingBills,
-                // The starter feed's cap drops cards, so count the ones shown (the badge does too).
-                newCount: isStarterFeed ? pendingBills.filter { $0.billStatus == .new }.count : snapshot.newCount,
-                updatedCount: isStarterFeed ? pendingBills.filter { $0.billStatus == .updated }.count : snapshot.updatedCount
-            ),
+            snapshot: BillboardQueueSnapshot(pendingBills: pendingBills),
             voteIdentityIndex: voteIndex,
             liveBoardItems: liveBoardItems,
             watchList: watchList,
             votedRecent: votedRecent,
             passedSubscribed: passedSubscribed,
-            isStarterFeed: isStarterFeed
+            isStarterFeed: isStarterFeed,
+            // The cards shown, so the starter feed's cap is counted as the list shows it.
+            badgeCount: BillsListBadge.count(liveBoardItems, newWindow: input.newStampWindow, now: input.now)
         )
 
         #if DEBUG
@@ -131,8 +141,40 @@ struct BillBoardDerivedCollections: Sendable {
         }
     }
 
+    /// The Bills list's cards in its order: Home order (`boardItems`) with the ceremonial resolutions last
+    /// (`ceremonialLast`), or for the starter feed its order and cap (`starterFeedItems`). The list and the badge
+    /// (`BillboardQueueDerivation.badgeCount`) both take their cards from here, so the badge counts the cards the list
+    /// shows.
+    nonisolated static func listItems(
+        cards: [Bill],
+        bills: [Bill],
+        companions: CompanionGroupIndex,
+        profile: UserProfile,
+        isStarterFeed: Bool
+    ) -> [BillBoardItem] {
+        let ranked = boardItems(cards: cards, bills: bills, companions: companions)
+        return isStarterFeed ? starterFeedItems(ranked, profile: profile) : ceremonialLast(ranked)
+    }
+
+    /// `items` with the cards of ceremonial resolutions (`Bill.isCeremonial`, the card's bill) after every other card,
+    /// each part in its own order (UX-29, approved 2026-11-23): a ceremonial resolution in the news still comes after
+    /// the newest plain bill.
+    nonisolated static func ceremonialLast(_ items: [BillBoardItem]) -> [BillBoardItem] {
+        var plain: [BillBoardItem] = []
+        var ceremonial: [BillBoardItem] = []
+        for item in items {
+            if item.bill.isCeremonial {
+                ceremonial.append(item)
+            } else {
+                plain.append(item)
+            }
+        }
+        return plain + ceremonial
+    }
+
     /// Home items for the queue's cards in Home order. Without groups: one per bill, ranked by
-    /// `rankBillsForBoard`. With groups: see `groupedBoardItems`.
+    /// `rankBillsForBoard`. With groups: see `groupedBoardItems`. The Bills list puts the ceremonial
+    /// resolutions last (`listItems`).
     nonisolated static func boardItems(cards: [Bill], bills: [Bill], companions: CompanionGroupIndex) -> [BillBoardItem] {
         guard companions.isEmpty else {
             return groupedBoardItems(cards: cards, bills: bills, companions: companions)
@@ -190,7 +232,8 @@ struct BillBoardDerivedCollections: Sendable {
 
     /// The starter feed's list (spec D 2.5.4) from Home-ranked items: bills with an active priority
     /// first, then bills by members the profile follows (sponsor or cosponsor, any member of a group),
-    /// then the rest, each part in Home order; at most `StarterFeed.cardLimit` cards.
+    /// then the rest, and the ceremonial resolutions last (UX-29, `ceremonialLast`), each part in Home order; at most
+    /// `StarterFeed.cardLimit` cards, so a ceremonial resolution shows only when fewer other cards fill the list.
     nonisolated static func starterFeedItems(_ items: [BillBoardItem], profile: UserProfile) -> [BillBoardItem] {
         func bills(of item: BillBoardItem) -> [Bill] {
             item.memberBills.isEmpty ? [item.bill] : item.memberBills
@@ -198,9 +241,12 @@ struct BillBoardDerivedCollections: Sendable {
         var priority: [BillBoardItem] = []
         var followedMember: [BillBoardItem] = []
         var rest: [BillBoardItem] = []
+        var ceremonial: [BillBoardItem] = []
         for item in items {
             let itemBills = bills(of: item)
-            if itemBills.contains(where: \.hasActivePriority) {
+            if item.bill.isCeremonial {
+                ceremonial.append(item)
+            } else if itemBills.contains(where: \.hasActivePriority) {
                 priority.append(item)
             } else if itemBills.contains(where: { $0.matchesSubscribedMembers(profile) }) {
                 followedMember.append(item)
@@ -208,12 +254,12 @@ struct BillBoardDerivedCollections: Sendable {
                 rest.append(item)
             }
         }
-        return Array((priority + followedMember + rest).prefix(StarterFeed.cardLimit))
+        return Array((priority + followedMember + rest + ceremonial).prefix(StarterFeed.cardLimit))
     }
 
     /// Bills the user skipped that would be back on the Bills list if put back (the Skipped tile in
     /// Search bills, spec D 2.1.2): cards of the loaded window that are hidden only by a dismissal,
-    /// in Home order, without the starter feed's cap. A card the user abstained on (any of its guids
+    /// in Home order with the ceremonial resolutions last, without the starter feed's cap. A card the user abstained on (any of its guids
     /// in `abstainedGuids`) is not a skip and is left out.
     nonisolated static func skippedItems(from input: Input) -> [BillBoardItem] {
         guard !input.dismissedBillIDs.isEmpty else { return [] }
@@ -228,7 +274,7 @@ struct BillBoardDerivedCollections: Sendable {
             voteLookup: voteLookup,
             starterFeedEnabled: input.starterFeedEnabled
         )
-        let items = boardItems(cards: undismissed.pendingBills, bills: input.bills, companions: input.companions)
+        let items = ceremonialLast(boardItems(cards: undismissed.pendingBills, bills: input.bills, companions: input.companions))
         return items.filter { item in
             var ids: Set<UUID> = [item.id, item.bill.id]
             ids.formUnion(item.memberBills.map(\.id))
@@ -267,5 +313,50 @@ struct BillBoardDerivedCollections: Sendable {
         case .new:
             return .bill
         }
+    }
+}
+
+extension BillBoardDerivedCollections.Input {
+    /// The Bills list's inputs as the stores hold them now. The list (`BillBoardTab`) and the tour's first card
+    /// (`TabsBar.openFirstBillsCard`) both build them here, so the tour opens the card the list shows first.
+    /// `historyWindow` is the list's window (the session may have widened it); `newStampWindow` is the setting.
+    static func current(
+        billsStore: BillsStore,
+        readState: AppReadState,
+        profile: UserProfile,
+        voteStore: BillVoteStore,
+        historyWindow: BillboardHistoryWindow,
+        newStampWindow: BillboardHistoryWindow
+    ) -> Self {
+        Self(
+            bills: billsStore.activeManifestBills,
+            dismissedBillIDs: readState.dismissedBillIDs,
+            userProfile: profile,
+            historyWindow: historyWindow,
+            voteStatesByBillID: voteStore.statesByBillId,
+            companions: billsStore.companionGroupIndex,
+            newStampWindow: newStampWindow
+        )
+    }
+}
+
+// MARK: - The Bills badge (UX-29)
+
+/// The Bills badge (UX-29, approved 2026-11-23): the cards on the Bills list that carry a stamp it counts, NEW on a
+/// bill introduced inside the history-window setting, UPDATED, or a companion lead that reads one of them or that
+/// passed a chamber (`StatusStamp.Kind.countsOnBillsBadge`), and never a ceremonial resolution's card. Each card's stamp is its slip's
+/// (`DocketStampInputs`, from the card's bill or its group's status lead), so the badge agrees with what the list
+/// stamps.
+nonisolated enum BillsListBadge {
+    /// How many of `items`, the list's cards, the badge counts.
+    static func count(_ items: [BillBoardItem], newWindow: BillboardHistoryWindow, now: Date) -> Int {
+        items.reduce(0) { total, item in total + (counts(item, newWindow: newWindow, now: now) ? 1 : 0) }
+    }
+
+    /// Whether the badge counts `item`.
+    static func counts(_ item: BillBoardItem, newWindow: BillboardHistoryWindow, now: Date) -> Bool {
+        guard !item.bill.isCeremonial else { return false }
+        let inputs = DocketStampInputs(bill: item.bill, lead: item.statusLead, newWindow: newWindow, now: now)
+        return StatusStamp.Kind.docket(inputs)?.countsOnBillsBadge == true
     }
 }

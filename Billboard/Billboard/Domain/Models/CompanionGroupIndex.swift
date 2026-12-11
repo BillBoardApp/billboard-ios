@@ -118,6 +118,9 @@ nonisolated struct CompanionStatusLead: Equatable, Sendable {
     /// The lead member's "Passed the Senate only." (`Bill.oneChamberLine(at:)`); nil when another member's actions
     /// show a passage, since the group then got further than the lead's one chamber.
     var oneChamberLine: String?
+    /// The day the lead member was introduced, from its manifest row (`Bill.manifestFacts`): the group's NEW stamp
+    /// shows only when it is inside the history-window setting (UX-29, approved 2026-11-23). Nil when unknown.
+    var introducedDate: String?
     let isPrimary: Bool
     /// The lead member's official number, e.g. "S. 456".
     let billNumber: String
@@ -381,6 +384,7 @@ nonisolated struct CompanionGroupIndex: Sendable, Equatable {
             endedCongress: EndedCongress.stampCongress(for: record, at: now),
             endedNote: EndedCongress.note(for: record, at: now),
             oneChamberLine: partnerPassed ? nil : EndedCongress.oneChamberLine(for: record, at: now),
+            introducedDate: bill?.manifestFacts?.introducedDate,
             isPrimary: guid == group.primaryGuid,
             billNumber: Self.billNumber(forGUID: guid)
         )

@@ -88,8 +88,19 @@ final class HomeRenderTests: XCTestCase {
             billType: "hr",
             billID: number,
             userVoted: false,
-            isPriority: status == .new
+            isPriority: status == .new,
+            // Introduced today, so the New slip keeps its NEW stamp (UX-29).
+            manifestFacts: BillsManifestItem.Facts(introducedDate: EasternDay.key(for: CongressCalendar.now()))
         )
+    }
+
+    /// A ceremonial resolution on the Bills list (UX-29): last, with the Ceremonial tag, and no NEW stamp since it
+    /// was introduced weeks before the 1-week setting.
+    private var ceremonialBill: Bill {
+        var resolution = bill("BILLS-119hres345", number: "345", title: "Designating the week of October 5 as National Library Week")
+        resolution.billType = "hres"
+        resolution.manifestFacts = BillsManifestItem.Facts(isCommemorative: true, introducedDate: "2026-09-30")
+        return resolution
     }
 
     private var items: [BillBoardItem] {
@@ -126,6 +137,7 @@ final class HomeRenderTests: XCTestCase {
                     ForEach(items) { item in
                         BillCard(bill: item.bill)
                     }
+                    BillCard(bill: ceremonialBill)
                     BillBoardExpandHistoryCard(isExpanding: false, action: {})
                 }
                 .padding(.horizontal, BillboardStyle.Space.l)
@@ -261,6 +273,11 @@ final class HomeRenderTests: XCTestCase {
             SlipVariant(name: "long-sponsor", content: BillSlipContent(
                 title: "Rural Broadband Access Act of 2026", numbers: ["H.R. 77"], status: .updated,
                 tags: [.memberYouFollow], sponsor: longSponsor, lastUpdated: daysAgo(4)
+            )),
+            // UX-29: a ceremonial resolution introduced before the window: the CEREMONIAL tag, no stamp.
+            SlipVariant(name: "ceremonial", content: BillSlipContent(
+                title: "Designating the week of October 5 as National Library Week", numbers: ["H.Res. 345"], status: .new,
+                tags: [.memberYouFollow, .ceremonial], sponsor: jordan, lastUpdated: daysAgo(9), showsNewStamp: false
             ))
         ]
     }
@@ -494,10 +511,12 @@ final class HomeRenderTests: XCTestCase {
         XCTAssertEqual(grouped.tags.count, 1 + BillSlipContent.maximumInterestTags)
         XCTAssertTrue(grouped.isWatched, "a watched member watches the group")
 
-        let primaryLead = CompanionStatusLead(guid: "BILLS-119hr900", status: .new, isPrimary: true, billNumber: "H.R. 900")
+        let primaryLead = CompanionStatusLead(
+            guid: "BILLS-119hr900", status: .new, introducedDate: EasternDay.key(for: CongressCalendar.now()), isPrimary: true, billNumber: "H.R. 900"
+        )
         let primaryLed = BillSlipContent(bill: bill, profile: profile, companion: BillCompanionDisplay(group: group, statusLead: primaryLead))
         XCTAssertNil(primaryLed.companionLead, "the primary leads: a plain stamp")
-        XCTAssertEqual(primaryLed.stamp, .new)
+        XCTAssertEqual(primaryLed.stamp, .new, "introduced inside the window (UX-29)")
 
         let member = BillSlipContent(bill: bill, profile: profile, numberSubtitle: "Identical to S. 456")
         XCTAssertEqual(member.subtitle, "Identical to S. 456")

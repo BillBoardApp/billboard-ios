@@ -214,7 +214,6 @@ final class SkipUndoTests: XCTestCase {
         XCTAssertTrue(harness.readState.dismissedBillIDs.isSuperset(of: [
             newBill.id, updated.id, passed.id, UUID.deterministic(from: Self.house), UUID.deterministic(from: Self.senate)
         ]))
-        XCTAssertTrue(harness.readState.readBillAlertIDs.contains(action.id))
         XCTAssertEqual(harness.alerts.alerts, [])
         XCTAssertTrue(harness.store.isWatched(billID: updated.id), "skipping an updated bill keeps its watch")
         XCTAssertTrue(harness.store.isWatched(billID: passed.id), "so does a passed bill's, once the skip commits (UX-47)")
@@ -255,8 +254,7 @@ final class SkipUndoTests: XCTestCase {
             groups: [Self.group],
             alerts: [older, target, newest]
         )
-        // Something already read and dismissed before, which Undo must leave alone.
-        harness.readState.markBillAlertRead(older.id)
+        // Something already dismissed before, which Undo must leave alone.
         harness.readState.dismissAllBills([UUID.deterministic(from: "BILLS-119hr77")])
 
         let readStateBefore = harness.readState.exportSnapshot()
@@ -270,7 +268,7 @@ final class SkipUndoTests: XCTestCase {
             ("group card", .openBill(Self.group.primaryBillID)),
             ("passed bill", .closedBill(newBill.id)),
             ("action in Congress", .alert(target.id)),
-            ("read action", .alert(older.id))
+            ("older action", .alert(older.id))
         ]
         for (name, target) in cases {
             harness.skipWithUndo([target])
@@ -286,7 +284,6 @@ final class SkipUndoTests: XCTestCase {
             XCTAssertEqual(harness.alerts.alerts, alertsBefore, "\(name): same alerts in the same order")
             XCTAssertEqual(harness.cachedAlerts, cachedAlertsBefore, "\(name): the cached alerts")
         }
-        XCTAssertTrue(harness.readState.readBillAlertIDs.contains(older.id), "an alert read before stays read")
         XCTAssertNil(harness.center.toast)
     }
 
@@ -410,10 +407,6 @@ final class SkipUndoTests: XCTestCase {
         readState.undismissBills([a])
 
         XCTAssertEqual(publishes, 2, "one dismissal and one undismissal publish; the no-ops do not")
-        XCTAssertTrue(readState.markBillAlertRead(a))
-        XCTAssertFalse(readState.markBillAlertRead(a))
-        readState.markBillAlertsUnread([a, b])
-        XCTAssertEqual(readState.readBillAlertIDs, [])
         subscription.cancel()
     }
 

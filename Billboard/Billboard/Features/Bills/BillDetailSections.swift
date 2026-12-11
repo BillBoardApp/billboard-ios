@@ -43,6 +43,9 @@ struct BillFrontMatter: View {
         /// "The 119th Congress ended on January 3, 2027. This bill did not become law. To move forward it would have
         /// to be introduced again." (`Bill.endedNote(at:)`, REL-46).
         var endedNote: String?
+        /// False when the bill (or the group's status lead) is New but was not introduced inside the history-window
+        /// setting: the docket line then has no stamp (UX-29, approved 2026-11-23).
+        var showsNewStamp = true
 
         init(
             numbers: [String],
@@ -57,7 +60,8 @@ struct BillFrontMatter: View {
             newsReason: String? = nil,
             lastUpdated: Date? = nil,
             oneChamberLine: String? = nil,
-            endedNote: String? = nil
+            endedNote: String? = nil,
+            showsNewStamp: Bool = true
         ) {
             self.numbers = numbers
             self.status = status
@@ -72,32 +76,46 @@ struct BillFrontMatter: View {
             self.lastUpdated = lastUpdated
             self.oneChamberLine = oneChamberLine
             self.endedNote = endedNote
+            self.showsNewStamp = showsNewStamp
         }
 
         /// `now` decides whether the bill's Congress has ended (REL-46). The stamp, the ended note and the one-chamber
         /// line come from one bill: a group's status lead, else the page's bill. So a group whose Senate member became
         /// law reads S. 12 BECAME LAW with no "did not become law" note, and a group whose lead passed waits for
-        /// February 1 as that bill would.
-        init(bill: Bill, companion: BillCompanionDisplay? = nil, now: Date = CongressCalendar.now()) {
+        /// February 1 as that bill would. `newWindow` is the history-window setting: NEW shows only on a bill (or a
+        /// lead) introduced inside it, as on its slip (`DocketStampInputs`, UX-29).
+        init(
+            bill: Bill,
+            companion: BillCompanionDisplay? = nil,
+            newWindow: BillboardHistoryWindow = .default,
+            now: Date = CongressCalendar.now()
+        ) {
             let lead = companion?.statusLead
             let reason = bill.priorityReason?.trimmingCharacters(in: .whitespacesAndNewlines)
             let note = lead.map(\.endedNote) ?? bill.endedNote(at: now)
             let oneChamberLine = lead.map(\.oneChamberLine) ?? bill.oneChamberLine(at: now)
+            let stamp = DocketStampInputs(bill: bill, lead: lead, newWindow: newWindow, now: now)
             self.init(
                 numbers: companion?.numbers ?? bill.officialBillNumber.map { [$0] } ?? [],
-                status: lead?.status ?? bill.billStatus,
-                vetoed: lead?.vetoed ?? bill.isVetoed,
-                endedCongress: lead.map(\.endedCongress) ?? bill.endedCongress(at: now),
+                status: stamp.status,
+                vetoed: stamp.vetoed,
+                endedCongress: stamp.endedCongress,
                 congressTag: bill.olderCongressTag(at: now),
-                companionLead: lead.flatMap { $0.isPrimary ? nil : $0.billNumber },
+                companionLead: stamp.companionLead,
                 title: bill.title,
                 officialTitle: bill.displayOfficialTitle,
                 isInTheNews: bill.hasActivePriority,
                 newsReason: bill.hasActivePriority && reason?.isEmpty == false ? reason : nil,
                 lastUpdated: FlexibleISO8601.parse(bill.storedAt),
                 oneChamberLine: note == nil ? nil : oneChamberLine,
-                endedNote: note
+                endedNote: note,
+                showsNewStamp: stamp.showsNew
             )
+        }
+
+        /// The docket line's stamp (`StatusStamp.Kind.docket`): nil for a New bill introduced before the window.
+        var stamp: StatusStamp.Kind? {
+            .docket(status: status, vetoed: vetoed, endedCongress: endedCongress, companionLead: companionLead, showsNew: showsNewStamp)
         }
 
         /// The ended note's lines, the one-chamber line first; empty when the bill's Congress has not ended.
@@ -122,8 +140,13 @@ struct BillFrontMatter: View {
         self.onTitleBottom = onTitleBottom
     }
 
-    init(bill: Bill, companion: BillCompanionDisplay? = nil, onTitleBottom: ((CGFloat) -> Void)? = nil) {
-        self.content = Content(bill: bill, companion: companion)
+    init(
+        bill: Bill,
+        companion: BillCompanionDisplay? = nil,
+        newWindow: BillboardHistoryWindow = .default,
+        onTitleBottom: ((CGFloat) -> Void)? = nil
+    ) {
+        self.content = Content(bill: bill, companion: companion, newWindow: newWindow)
         self.onTitleBottom = onTitleBottom
     }
 
@@ -177,13 +200,14 @@ struct BillFrontMatter: View {
                     vetoed: content.vetoed,
                     endedCongress: content.endedCongress,
                     congressTag: content.congressTag,
-                    companionLead: content.companionLead
+                    companionLead: content.companionLead,
+                    showsNewStamp: content.showsNewStamp
                 )
                 .accessibilityIdentifier(Self.numberIdentifier)
                 .padding(.bottom, 10)
-            } else {
+            } else if let stamp = content.stamp {
                 // No number to file it under: the stamp alone keeps the decided status on the page.
-                StatusStamp(status: content.status, vetoed: content.vetoed, endedCongress: content.endedCongress)
+                StatusStamp(stamp)
                     .padding(.bottom, 10)
             }
 
@@ -852,6 +876,8 @@ struct BillCompanionMembersSection: View {
 
     @EnvironmentObject private var billsStore: BillsStore
     @EnvironmentObject private var congressManifestStore: CongressMembersManifestStore
+    /// The history-window setting, for each member's NEW stamp (UX-29).
+    @Environment(\.billNewStampWindow) private var newStampWindow
     @State private var failedMembers: Set<String> = []
 
     var body: some View {
@@ -866,7 +892,8 @@ struct BillCompanionMembersSection: View {
                         bill: memberBill(member),
                         isHydrated: isHydrated(member),
                         isUnavailable: failedMembers.contains(member),
-                        sponsor: memberBill(member).flatMap { BillCompanionMemberRow.sponsor(for: $0) }
+                        sponsor: memberBill(member).flatMap { BillCompanionMemberRow.sponsor(for: $0) },
+                        newWindow: newStampWindow
                     )
                 }
             }
@@ -966,7 +993,10 @@ struct BillCompanionMemberRow: View {
     let isUnavailable: Bool
     /// The member bill's sponsor, from the members manifest or the bill's own details (`sponsor(for:)`).
     var sponsor: BillSponsorRow.Content? = nil
-    /// Decides whether the member's Congress has ended and is older than the one in office (REL-46).
+    /// The history-window setting: the member's NEW stamp shows only when it was introduced inside it (UX-29).
+    var newWindow: BillboardHistoryWindow = .default
+    /// Decides whether the member's Congress has ended and is older than the one in office (REL-46), and whether it
+    /// was introduced inside `newWindow`.
     var now: Date = CongressCalendar.now()
 
     static let loadingText = "Loading details…"
@@ -994,7 +1024,8 @@ struct BillCompanionMemberRow: View {
                 congressTag: BillDisplayFormatting.olderCongressTag(
                     congress: bill?.congressNumber ?? BillDisplayFormatting.congress(fromGuid: memberGuid),
                     currentCongress: CongressCalendar.currentCongress(at: now)
-                )
+                ),
+                showsNewStamp: bill?.isIntroduced(within: newWindow, now: now) ?? true
             )
 
             if let bill, isHydrated {

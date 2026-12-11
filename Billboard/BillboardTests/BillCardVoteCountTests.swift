@@ -120,7 +120,8 @@ final class BillCardVoteCountTests: XCTestCase {
         // A day of the 119th Congress, so the slip has no ended stamp and no Congress tag.
         let october = try XCTUnwrap(FlexibleISO8601.parse("2026-10-15T16:00:00Z"))
         let content = BillSlipContent(bill: bill, profile: userStore.profile, sponsor: sponsor, now: october)
-        XCTAssertEqual(content.accessibilityLabel(), "Clean Energy Reporting Act. House bill 1234. New. \(sentence).")
+        // No introduction day known, so no NEW stamp and no status word (UX-29).
+        XCTAssertEqual(content.accessibilityLabel(), "Clean Energy Reporting Act. House bill 1234. \(sentence).")
 
         let card = BillCard(bill: bill).frame(width: 390).environmentObject(userStore)
         let text = AccessibilityTreeText.text(of: card)

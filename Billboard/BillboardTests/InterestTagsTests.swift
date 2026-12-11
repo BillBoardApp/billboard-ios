@@ -14,8 +14,10 @@ final class InterestTagsTests: XCTestCase {
         XCTAssertEqual(IndexTag.Kind.lifeArea("Housing").systemImage, "square.grid.2x2")
         XCTAssertEqual(IndexTag.Kind.topic("Housing").systemImage, "tag")
         XCTAssertEqual(IndexTag.Kind.topicAndLifeArea("Housing").systemImage, "tag", "the kept tag is the topic's")
-        let kinds: [IndexTag.Kind] = [.inTheNews, .memberYouFollow, .topic("Energy"), .lifeArea("Taxes"), .topicAndLifeArea("Taxes"), .identicalBills]
-        XCTAssertEqual(kinds.compactMap(\.systemImage), ["newspaper", "person", "tag", "square.grid.2x2", "tag", "doc.on.doc"])
+        let kinds: [IndexTag.Kind] = [
+            .inTheNews, .memberYouFollow, .topic("Energy"), .lifeArea("Taxes"), .topicAndLifeArea("Taxes"), .identicalBills, .ceremonial
+        ]
+        XCTAssertEqual(kinds.compactMap(\.systemImage), ["newspaper", "person", "tag", "square.grid.2x2", "tag", "doc.on.doc", "scroll"])
         XCTAssertFalse(kinds.compactMap(\.systemImage).contains("house"), "no glyph that reads as the House")
         for symbol in Set(kinds.compactMap(\.systemImage)) {
             XCTAssertNotNil(UIImage(systemName: symbol), symbol)

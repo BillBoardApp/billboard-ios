@@ -8,7 +8,9 @@ import SwiftUI
 ///
 /// The line is one VoiceOver element: "House bill 1234. New.", with "Watching." when the mark shows. A
 /// vetoed bill's stamp reads VETOED (project decision 2026-11-19): "House bill 131. Vetoed." A New or Updated
-/// bill whose Congress ended reads ENDED WITH THE 119TH CONGRESS (REL-46). A bill of an earlier Congress than the one
+/// bill whose Congress ended reads ENDED WITH THE 119TH CONGRESS (REL-46). A New bill introduced before the
+/// history-window setting has no stamp, and the line reads "House bill 1234." alone (UX-29, approved 2026-11-23;
+/// `showsNewStamp`). A bill of an earlier Congress than the one
 /// in office prints its Congress after the chamber, "H.R. 1 · HOUSE · 119TH", read "House bill 1, 119th Congress".
 /// Every bill number in it is read in its spoken form, the companions' too ("Identical to House bill
 /// 900", spec 1.7).
@@ -38,6 +40,9 @@ struct DocketLine: View {
     var isWatched = false
     /// The bill's companions, named on a second docket line ("Identical to H.R. 900" on member pages).
     var companions: Companions? = nil
+    /// False when a New bill (or a group led by a New member) was not introduced inside the history-window setting:
+    /// the line then has no stamp (`StatusStamp.Kind.docket`, UX-29). Other stamps are unchanged.
+    var showsNewStamp = true
 
     /// The other bills of a companion group, by their printed numbers.
     struct Companions: Equatable {
@@ -73,7 +78,8 @@ struct DocketLine: View {
         congressTag: String? = nil,
         companionLead: String? = nil,
         isWatched: Bool = false,
-        companions: Companions? = nil
+        companions: Companions? = nil,
+        showsNewStamp: Bool = true
     ) {
         self.numbers = numbers
         self.chamber = chamber
@@ -84,6 +90,7 @@ struct DocketLine: View {
         self.companionLead = companionLead
         self.isWatched = isWatched
         self.companions = companions
+        self.showsNewStamp = showsNewStamp
     }
 
     /// One bill: its number, with the chamber taken from the bill type.
@@ -94,7 +101,8 @@ struct DocketLine: View {
         endedCongress: Int? = nil,
         congressTag: String? = nil,
         isWatched: Bool = false,
-        companions: Companions? = nil
+        companions: Companions? = nil,
+        showsNewStamp: Bool = true
     ) {
         self.init(
             numbers: [number],
@@ -104,7 +112,8 @@ struct DocketLine: View {
             endedCongress: endedCongress,
             congressTag: congressTag,
             isWatched: isWatched,
-            companions: companions
+            companions: companions,
+            showsNewStamp: showsNewStamp
         )
     }
 
@@ -127,7 +136,7 @@ struct DocketLine: View {
 
     private var stampKind: StatusStamp.Kind? {
         guard let status else { return nil }
-        return .docket(status: status, vetoed: vetoed, endedCongress: endedCongress, companionLead: companionLead)
+        return .docket(status: status, vetoed: vetoed, endedCongress: endedCongress, companionLead: companionLead, showsNew: showsNewStamp)
     }
 
     /// The tag to print and read: only with a number to follow.
@@ -136,8 +145,9 @@ struct DocketLine: View {
     }
 
     /// What VoiceOver reads for the line: "House bill 1234. New.", "House bill 10 and Senate bill 10.
-    /// Senate bill 10 passed.", "House bill 1234. Updated. Watching. Identical to House bill 900.", and for an older
-    /// bill "House bill 1, 119th Congress. Ended with the 119th Congress."
+    /// Senate bill 10 passed.", "House bill 1234. Updated. Watching. Identical to House bill 900.", for an older
+    /// bill "House bill 1, 119th Congress. Ended with the 119th Congress.", and "House bill 1234." for a New bill
+    /// introduced before the history window (no stamp).
     var accessibilityText: String {
         let spokenNumbers = BillDisplayFormatting.naturalList(numbers.map(SpokenForm.billNumber))
         var sentences = [SpokenForm.withCongress(spokenNumbers, congressTag: shownCongressTag)]
@@ -232,6 +242,7 @@ struct DocketLine: View {
 #Preview("Docket lines") {
     VStack(alignment: .leading, spacing: 16) {
         DocketLine(number: "H.R. 1234", status: .new)
+        DocketLine(number: "H.R. 1235", status: .new, showsNewStamp: false)
         DocketLine(number: "S. 88", status: .updated, isWatched: true)
         DocketLine(numbers: ["H.R. 10", "S. 10"], chamber: nil, status: .passed, companionLead: "S. 10")
         DocketLine(number: "H.R. 77", status: .finalized, companions: .init(["H.R. 900"]))

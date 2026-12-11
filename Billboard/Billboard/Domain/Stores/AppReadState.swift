@@ -1,15 +1,33 @@
 import Combine
 import Foundation
 
+/// What `AppReadState` saves: the bills the user dismissed (skipped) on this device.
 struct ReadStateSnapshot: Codable, Equatable {
-    var readBillAlertIDs: Set<UUID>
     var dismissedBillIDs: Set<UUID>
 
-    static let empty = ReadStateSnapshot(readBillAlertIDs: [], dismissedBillIDs: [])
+    static let empty = ReadStateSnapshot(dismissedBillIDs: [])
+
+    init(dismissedBillIDs: Set<UUID>) {
+        self.dismissedBillIDs = dismissedBillIDs
+    }
+
+    /// Reads a snapshot saved by any version. One saved by 1.2 or earlier also lists the alerts read
+    /// ("readCongressUpdateIDs"), which nothing reads any more: they are dropped.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        dismissedBillIDs = try container.decode(Set<UUID>.self, forKey: .dismissedBillIDs)
+    }
+
+    /// Still writes "readCongressUpdateIDs", always empty: 1.2 requires the key, so without it a 1.2 build installed
+    /// over this one would fail to read the file and lose the user's skips.
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode([UUID](), forKey: .legacyReadAlertIDs)
+        try container.encode(dismissedBillIDs, forKey: .dismissedBillIDs)
+    }
 
     private enum CodingKeys: String, CodingKey {
-        // Preserve on-disk/JSON compatibility with the previous key name.
-        case readBillAlertIDs = "readCongressUpdateIDs"
+        case legacyReadAlertIDs = "readCongressUpdateIDs"
         case dismissedBillIDs
     }
 }
@@ -71,12 +89,11 @@ final class UserDefaultsReadStateStore: ReadStateStore {
     }
 }
 
-/// What the user has read and hidden on this device: read alerts, and dismissed bills (a skip on
-/// Bills, spec D 2.1). Stored per user in `UserDefaults`; never sent to the
-/// server, so a skipped bill shows again on another device or after a reinstall.
+/// What the user has hidden on this device: dismissed bills (a skip on Bills, spec D 2.1). Stored per
+/// user in `UserDefaults`; never sent to the server, so a skipped bill shows again on another device or
+/// after a reinstall.
 @MainActor
 final class AppReadState: ObservableObject {
-    @Published private(set) var readBillAlertIDs: Set<UUID>
     @Published private(set) var dismissedBillIDs: Set<UUID>
 
     private let scope: ReadStateScope
@@ -87,29 +104,11 @@ final class AppReadState: ObservableObject {
         self.store = store ?? UserDefaultsReadStateStore()
 
         let snapshot = self.store.load(scope: scope)
-        self.readBillAlertIDs = snapshot.readBillAlertIDs
         self.dismissedBillIDs = snapshot.dismissedBillIDs
     }
 
     func exportSnapshot() -> ReadStateSnapshot {
-        ReadStateSnapshot(readBillAlertIDs: readBillAlertIDs, dismissedBillIDs: dismissedBillIDs)
-    }
-
-    /// Marks an alert read. Returns true when it was unread, so an undo knows what to restore.
-    @discardableResult
-    func markBillAlertRead(_ id: UUID) -> Bool {
-        guard !readBillAlertIDs.contains(id) else { return false }
-        readBillAlertIDs.insert(id)
-        persist()
-        return true
-    }
-
-    /// Marks alerts unread again (Undo after a skip or Clear, spec D 2.1.2). One publish and one save.
-    func markBillAlertsUnread(_ ids: [UUID]) {
-        let read = ids.filter { readBillAlertIDs.contains($0) }
-        guard !read.isEmpty else { return }
-        readBillAlertIDs.subtract(read)
-        persist()
+        ReadStateSnapshot(dismissedBillIDs: dismissedBillIDs)
     }
 
     func markBillDismissed(_ id: UUID) {
