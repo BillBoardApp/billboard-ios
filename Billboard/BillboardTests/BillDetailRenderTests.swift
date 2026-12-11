@@ -465,7 +465,7 @@ final class BillDetailRenderTests: XCTestCase {
     /// A person's seed for the reasons' order (`VoteReasonOrder`): an account ID.
     private static let reasonSeed = "3f2a9c4e-0b1d-4e8f-9a7c-5d6e1f2a3b4c"
 
-    /// Every row of 3.13 (no read-only page: project decision 1): not voted, checking, a failed check, voted
+    /// Every row of 3.13 (no read-only page: a project decision of 2026-10-17): not voted, checking, a failed check, voted
     /// earlier (with the companion notes), a Yea or Nay made here (the reasons picker, one and three chosen),
     /// an Abstain held, an Abstain made here (its small picker, N13), and watching.
     private func yourVoteStates() -> [(name: String, view: AnyView)] {
@@ -545,7 +545,7 @@ final class BillDetailRenderTests: XCTestCase {
 
     /// Your vote opens with where the vote stands until one is held, then says nothing about it (the vote
     /// bar shows it). R2's "Vote saved", the vote badge ("Not voted yet", "Yea") and the "Watch for changes"
-    /// nudge are gone (project decision 9); the Watch row is always there.
+    /// nudge are gone (a project decision of 2026-10-17); the Watch row is always there.
     func testYourVoteOpensWithItsFirstLineAndDropsR2sExtras() {
         let expectedLine: [String: String?] = [
             "not-voted": "You haven't voted on this bill.",
@@ -1124,7 +1124,7 @@ final class BillDetailRenderTests: XCTestCase {
         .background(BillboardColors.document)
     }
 
-    /// The locked states INT-11's access has (Civic Record project decision 1: no "Voting closed", no
+    /// The locked states INT-11's access has (a Civic Record project decision of 2026-10-17: no "Voting closed", no
     /// read-only open state).
     private static let lockedStates: [(name: String, access: BillResultsAccess)] = [
         ("sealed", .locked(.notVoted)),

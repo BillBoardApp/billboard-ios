@@ -3,7 +3,7 @@ import UIKit
 import XCTest
 @testable import Billboard
 
-/// Where the tab capsule sits and when it leaves (Civic Record spec 3.10, 3.22, 4.9; project decision 3):
+/// Where the tab capsule sits and when it leaves (Civic Record spec 3.10, 3.22, 4.9; a project decision of 2026-10-17):
 /// 16 pt from the sides and 24 pt above the bottom edge (12 pt with a Home button), the Undo toast 10 pt
 /// above it, hidden on the bill page and while the keyboard is up.
 ///
@@ -211,7 +211,7 @@ final class TabCapsuleTests: XCTestCase {
         host.traits(of: "Updates") != nil && host.traits(of: "Profile") != nil
     }
 
-    /// Project decision 3: the capsule leaves as a bill page is pushed and comes back after the pop. A page
+    /// A project decision of 2026-10-17: the capsule leaves as a bill page is pushed and comes back after the pop. A page
     /// pushed over the bill page (a member page) shows it again, and popping back to the bill hides it.
     /// The four tab ids stay on the buttons.
     func testTheCapsuleHidesOnAPushedBillPageAndReturnsAfterThePop() throws {

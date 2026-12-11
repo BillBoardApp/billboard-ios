@@ -39,7 +39,7 @@ struct CongressLifeAreaInsightsListView: View {
 
 /// A life area's bills (spec 4.27): a SectionHeader with the life area's name and its bill count, its top
 /// topic groups as ink index tags, the bill slips, and "Load older bills". A bill opens the full page with
-/// the vote panel, a decided bill's too (project decision 1).
+/// the vote panel, a decided bill's too (a project decision of 2026-10-17).
 struct CongressLifeAreaDetailView: View {
     @EnvironmentObject private var readState: AppReadState
     @EnvironmentObject private var billsStore: BillsStore
@@ -101,7 +101,7 @@ struct CongressLifeAreaDetailView: View {
 
 extension CongressLifeAreaDetailView {
     /// The page a bill in a life area's list opens: the full
-    /// page with the vote bar, a decided bill's too (Civic Record project decision 1). `DecidedBillVotingTests`
+    /// page with the vote bar, a decided bill's too (a Civic Record project decision of 2026-10-17). `DecidedBillVotingTests`
     /// opens it from here.
     static func billPage(_ billID: UUID) -> BillDetail {
         BillDetail(billID: billID)

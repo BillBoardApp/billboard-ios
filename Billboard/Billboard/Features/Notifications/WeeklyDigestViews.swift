@@ -860,7 +860,7 @@ private struct WeeklyDigestBillDestinationView: View {
         Group {
             if let resolvedBillID {
                 // With the guid, the screen fetches the bill again if a manifest load drops it (APPF-26).
-                // A decided bill opens with the vote panel too (project decision 1).
+                // A decided bill opens with the vote panel too (a project decision of 2026-10-17).
                 BillDetail(billID: resolvedBillID, mode: item.billDetailMode, linkGUID: item.billGuid)
             } else if isLoading {
                 WeeklyDigestUnavailableView.loading(message: "Loading this bill.")
@@ -1054,7 +1054,7 @@ struct WeeklyDigestUnavailableView: View {
 // MARK: - Item helpers
 
 extension WeeklyDigestItem {
-    /// The vote bar the item's bill opens with: a decided bill can be voted on too (project decision 1).
+    /// The vote bar the item's bill opens with: a decided bill can be voted on too (a project decision of 2026-10-17).
     var billDetailMode: BillDetail.Mode {
         BillDetail.Mode(opening: billState)
     }

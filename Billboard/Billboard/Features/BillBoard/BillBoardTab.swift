@@ -306,7 +306,7 @@ struct BillBoardTab: View {
     }
 
     /// What closing the page a queue card opened does. Every bill's page has the vote bar and Watch, a
-    /// decided bill's too (Civic Record project decision 1), so closing it changes nothing: it never skips the
+    /// decided bill's too (a Civic Record project decision of 2026-10-17), so closing it changes nothing: it never skips the
     /// bill or undoes a Watch set on the page. (The queue does not list decided bills today.) A Congress
     /// action's card is marked read; no list builds one today.
     static func queueDetailReturnAction(for item: BillBoardItem) -> QueueDetailReturnAction? {

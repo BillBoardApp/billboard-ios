@@ -638,7 +638,7 @@ final class BillboardUITests: XCTestCase {
     }
 
     /// Opens the first card whose bill detail shows the vote bar. Every bill page has the bar, a
-    /// decided bill's too (Civic Record project decision 1); a card whose page does not show it in time
+    /// decided bill's too (a Civic Record project decision of 2026-10-17); a card whose page does not show it in time
     /// (a bill that did not load) is skipped by going back and trying the next card.
     private func openFirstVotableBill(
         in app: XCUIApplication,

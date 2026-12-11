@@ -478,7 +478,7 @@ final class HomeRenderTests: XCTestCase {
         XCTAssertEqual(content.stamp, .updated)
         XCTAssertFalse(content.showsWatchedMark)
         XCTAssertEqual(content.lastUpdated, FlexibleISO8601.parse(storedAt))
-        XCTAssertNil(content.accessibilityLabel().range(of: "Yea"), "the reader's own vote is not on the slip (project decision 5)")
+        XCTAssertNil(content.accessibilityLabel().range(of: "Yea"), "the reader's own vote is not on the slip (a project decision of 2026-10-17)")
 
         bill.userWatched = true
         XCTAssertTrue(BillSlipContent(bill: bill, profile: profile).showsWatchedMark)

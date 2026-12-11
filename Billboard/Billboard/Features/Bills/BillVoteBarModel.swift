@@ -13,7 +13,7 @@ import UIKit
 ///   is known. Watch is left alone.
 ///
 /// Every bill page shows the bar, decided bills (Passed, Failed, Became law) included: voting stays
-/// open after Congress decides (Civic Record project decision 1).
+/// open after Congress decides (a Civic Record project decision of 2026-10-17).
 struct BillVoteBarModel: Equatable {
     enum Layout: Equatable {
         /// The three buttons, with an optional caption above them and the current choice ringed
@@ -584,7 +584,7 @@ struct VoteFocusPlanner: Equatable {
 /// from other users' votes; the locked states draw the sealed tally sheet (`SealedTally`), which takes
 /// no stats.
 ///
-/// Every bill page has the vote bar, a decided bill's too (Civic Record project decision 1), so a locked
+/// Every bill page has the vote bar, a decided bill's too (a Civic Record project decision of 2026-10-17), so a locked
 /// page is always one vote away from opening: there is no "voting closed" state.
 enum BillResultsAccess: Equatable {
     /// Why Results are locked. The sealed sheet draws each with its own copy (`SealedTallyState`).

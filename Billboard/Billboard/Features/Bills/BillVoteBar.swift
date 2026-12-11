@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The vote panel at the bottom of every bill page (Civic Record spec 3.10, 3.11, 5.1; frames 4 to 8, 21 to
 /// 24): a Liquid Glass panel with 30 pt corners and 10 pt padding, and everything inside it opaque. A decided
-/// bill gets the same panel (project decision 1). `BillDetail` attaches it with `.safeAreaBar`.
+/// bill gets the same panel (a project decision of 2026-10-17). `BillDetail` attaches it with `.safeAreaBar`.
 ///
 /// - Before a vote: Yea, Nay and Abstain as ballot buttons (`BallotButtonStyle`), equal in width and height,
 ///   with the ballot box beside the word, or above it where that does not fit (from xLarge up on a 375 pt

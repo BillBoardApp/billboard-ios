@@ -1,7 +1,7 @@
 import XCTest
 @testable import Billboard
 
-/// LLM-10 (decision 1B): "Social Justice" became "Civil Rights and Liberties" and "Identity Politics" became
+/// LLM-10 (approved 2026-10-07): "Social Justice" became "Civil Rights and Liberties" and "Identity Politics" became
 /// "Heritage and Identity". The backend accepts and may still return the old names, so the app reads both and
 /// keeps only the new ones in memory: processed bills, the manifest, the disk caches, pushes and stored
 /// follows are canonicalized on the way in, and the topic picker offers (so writes send) only current names

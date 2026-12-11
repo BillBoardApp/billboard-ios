@@ -10,7 +10,7 @@ import SwiftUI
 /// Set as a list screen (Civic Record spec 4.24, frames 11 and 20): the search field in the system glass
 /// bar, then "Your lists" as one roll sheet of ruled rows with mono counts (the six coloured tiles are
 /// gone), or, while a search is typed, the results as slips under "Search results" with a mono counter.
-/// 16 pt gutter. Every bill opens with the vote panel, a decided bill's too (project decision 1); no row
+/// 16 pt gutter. Every bill opens with the vote panel, a decided bill's too (a project decision of 2026-10-17); no row
 /// or slip shows other people's votes or a vote count (INT-11).
 struct BillsSearchView: View {
     @EnvironmentObject private var billsStore: BillsStore
@@ -595,9 +595,9 @@ struct SkippedBillsList: View {
 }
 
 /// The Watching, Voted and Passed lists (spec 4.25): the list's section head with its count, then the
-/// same slips as everywhere (the Voted list shows no vote mark: INT-11, project decision 5; its title
+/// same slips as everywhere (the Voted list shows no vote mark: INT-11, a project decision of 2026-10-17; its title
 /// says what is on it). Empty: a `RecordNotice` with NOTHING YET and R2's sentence. Every bill opens with
-/// the vote panel, a passed one too (project decision 1).
+/// the vote panel, a passed one too (a project decision of 2026-10-17).
 private struct BillCollectionQuickScreen: View {
     let list: BillsSearchList
     let bills: [Bill]
@@ -660,7 +660,7 @@ struct BillCollectionList: View {
 
 extension BillsSearchView {
     /// The page a bill in Search's results, or in its Watching, Voted and Passed lists, opens: the full
-    /// page with the vote bar, a decided bill's too (Civic Record project decision 1). `DecidedBillVotingTests`
+    /// page with the vote bar, a decided bill's too (a Civic Record project decision of 2026-10-17). `DecidedBillVotingTests`
     /// opens it from here.
     static func billPage(_ billID: UUID, initialBill: Bill? = nil) -> BillDetail {
         BillDetail(billID: billID, initialBill: initialBill)

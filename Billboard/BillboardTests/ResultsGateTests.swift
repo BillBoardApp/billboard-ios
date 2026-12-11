@@ -289,7 +289,7 @@ final class ResultsGateTests: XCTestCase {
 
     /// A 1.1 Abstain on a decided bill that the server marked as a dismissal (`legacyDismiss`) is left out
     /// of what 1.2 reads, so the bill opens not voted and locked. Voting stays open on decided bills (Civic
-    /// Record project decision 1), so the user can cast it again from the page; 1.2's Abstain is a vote,
+    /// Record project decision of 2026-10-17), so the user can cast it again from the page; 1.2's Abstain is a vote,
     /// and Results open once it is stored, and again when the page is opened later.
     func testA11DismissalOnADecidedBillCanBeCastAgainAndThenUnlocks() async {
         var passed = openBill("BILLS-119hr4202")

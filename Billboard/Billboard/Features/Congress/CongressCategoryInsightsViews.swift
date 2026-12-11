@@ -40,7 +40,7 @@ struct CongressCategoryInsightsListView: View {
 
 /// A topic group's bills (spec 4.27): a SectionHeader with the group's name and its bill count, the bill
 /// slips, and "Load older bills". A bill opens the full page with the vote panel, a decided bill's too
-/// (project decision 1).
+/// (a project decision of 2026-10-17).
 struct CongressCategoryDetailView: View {
     @EnvironmentObject private var readState: AppReadState
     @EnvironmentObject private var billsStore: BillsStore
@@ -203,7 +203,7 @@ enum CongressInsightsCopy {
 
 extension CongressCategoryDetailView {
     /// The page a bill in a topic's list opens: the full
-    /// page with the vote bar, a decided bill's too (Civic Record project decision 1). `DecidedBillVotingTests`
+    /// page with the vote bar, a decided bill's too (a Civic Record project decision of 2026-10-17). `DecidedBillVotingTests`
     /// opens it from here.
     static func billPage(_ billID: UUID) -> BillDetail {
         BillDetail(billID: billID)

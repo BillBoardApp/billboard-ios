@@ -5,7 +5,7 @@ import UserNotifications
 struct BillDetail: View {
     /// Which vote bar the screen pins (spec D 2.1.4). Every bill page pins one, wherever it was opened
     /// from: a bill Congress has decided (Passed, Failed, Became law) stays open to votes (Civic Record
-    /// project decision 1), so there is no read-only bill page. `init(opening:)` picks the mode for a
+    /// project decision of 2026-10-17), so there is no read-only bill page. `init(opening:)` picks the mode for a
     /// listed item.
     enum Mode: Equatable {
         /// Yea, Nay and Abstain; "You voted Yea · Change" once voted. New and decided bills.
@@ -215,7 +215,7 @@ struct BillDetail: View {
         }
         // The vote bar is the only bar at the bottom of a bill page, in every mode: the tab capsule leaves
         // as the page is pushed, comes back after it is popped and over a page pushed from it (a member
-        // page), and stays put through a cancelled half swipe-back from either (project decision 3, spec 3.10).
+        // page), and stays put through a cancelled half swipe-back from either (a project decision of 2026-10-17, spec 3.10).
         .hidesTabCapsuleWhileOnTop()
         // The glass bar in every state, loading, load error and not found included: a deep link, a push,
         // the Weekly Brief or a bill not loaded yet often opens the page in one of those, straight from a
@@ -261,7 +261,7 @@ struct BillDetail: View {
     }
 }
 
-// MARK: - The vote bar a listed bill opens with (Civic Record project decision 1)
+// MARK: - The vote bar a listed bill opens with (a Civic Record project decision of 2026-10-17)
 
 extension BillDetail.Mode {
     /// A Bills or Skipped card, or the tour's "Open this bill" (the first Bills card): an updated bill
@@ -950,7 +950,7 @@ private struct BillDetailContent: View {
 
     /// After a vote is stored: tells the app, ends the first-vote coach mark, and arms the first-vote topic
     /// prompt, which asks once Done is tapped or the page is left (spec 4.39). Nothing more is offered: the
-    /// one-time "Watch for changes" nudge is gone (project decision 9), since the Watch row sits in Your vote.
+    /// one-time "Watch for changes" nudge is gone (a project decision of 2026-10-17), since the Watch row sits in Your vote.
     /// It also runs when the write ends after the page was left.
     private func voteDidSave(_ choice: VoteChoice, guid: String?, userID: String) {
         if let guid {
@@ -1482,7 +1482,7 @@ private struct BillDetailContent: View {
         }
         } // ScrollViewReader
         .navigationBarTitleDisplayMode(.inline)
-        // The vote panel on every bill, a decided one's too (Civic Record project decision 1), where the tab
+        // The vote panel on every bill, a decided one's too (a Civic Record project decision of 2026-10-17), where the tab
         // capsule would be (the page hides it): the only bar at the page's bottom (spec 3.10, 4.9).
         .safeAreaBar(edge: .bottom, spacing: 0) {
             BillVoteBar(

@@ -3,7 +3,7 @@ import SwiftUI
 /// A bill card on Bills, Search, the Watching, Voted, Passed and Skipped lists, topic and life-area
 /// details and member bills, drawn as a docket slip (Civic Record spec 3.4). It reads the bill, the
 /// profile's follows and the companion group the list passes down, and nothing else: it carries no
-/// vote data at all, neither other users' votes (INT-11) nor the reader's own (project decision 5).
+/// vote data at all, neither other users' votes (INT-11) nor the reader's own (a project decision of 2026-10-17).
 struct BillCard: View {
     let bill: Bill
     /// Shown as a second docket line under the bill number, e.g. "Identical to H.R. 900" on a member
@@ -31,7 +31,7 @@ struct BillCard: View {
 /// Everything a bill slip shows, worked out once from the bill (spec 3.4): the docket line, the title,
 /// the index tags, the sponsor and the last-updated date, and the one sentence VoiceOver reads. A value,
 /// so the slip can be drawn and tested without a store. No vote data: no counts, no count bucket, no
-/// combined companion count and no vote mark (INT-11; project decision 5).
+/// combined companion count and no vote mark (INT-11; a project decision of 2026-10-17).
 struct BillSlipContent: Equatable {
     /// The sponsor on the slip's stub.
     struct Sponsor: Equatable {

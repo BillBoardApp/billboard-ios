@@ -10,7 +10,7 @@ final class BillVoteBarModelTests: XCTestCase {
 
     // MARK: - Layout
 
-    /// Civic Record project decision 1: voting stays open after Congress decides a bill, so a Passed, Failed
+    /// A Civic Record project decision of 2026-10-17: voting stays open after Congress decides a bill, so a Passed, Failed
     /// or Became law bill opens with the same bar as any bill, from every list that opens one by mode
     /// (Bills and Skipped cards, the tour, the Weekly Brief); an updated bill still asks again.
     func testADecidedBillOpensWithTheThreeButtonsFromEveryListThatPicksAMode() {
