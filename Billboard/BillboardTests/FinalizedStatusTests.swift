@@ -26,12 +26,26 @@ final class FinalizedStatusTests: XCTestCase {
             guid: guid,
             userVoted: false,
             lastVotedAt: lastVotedAt,
-            isPriority: true
+            isPriority: true,
+            // Introduced today: a New bill carries NEW, so the Bills badge counts it (UX-29).
+            manifestFacts: BillsManifestItem.Facts(introducedDate: EasternDay.key(for: CongressCalendar.now()))
         )
     }
 
     private func queue(_ bills: [Bill], companions: CompanionGroupIndex = .empty) -> BillboardQueueSnapshot {
         BillboardQueueDerivation.snapshot(
+            bills: bills,
+            dismissedBillIDs: [],
+            userProfile: .placeholder(),
+            historyWindow: .oneWeek,
+            voteIndex: UpdatesDerivation.voteIdentityIndex(for: bills, voteLookup: noVotes, companions: companions),
+            voteLookup: noVotes,
+            starterFeedEnabled: false
+        )
+    }
+
+    private func badge(_ bills: [Bill], companions: CompanionGroupIndex = .empty) -> Int {
+        BillboardQueueDerivation.badgeCount(
             bills: bills,
             dismissedBillIDs: [],
             userProfile: .placeholder(),
@@ -71,7 +85,7 @@ final class FinalizedStatusTests: XCTestCase {
         let snapshot = queue([law, passed, open])
 
         XCTAssertEqual(snapshot.pendingBills.map(\.guid), ["BILLS-119hr3"])
-        XCTAssertEqual(snapshot.badgeCount, 1)
+        XCTAssertEqual(badge([law, passed, open]), 1)
     }
 
     func testALawInNoGroupIsNotQueuedWithGroups() {

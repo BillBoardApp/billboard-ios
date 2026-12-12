@@ -622,8 +622,8 @@ final class ProductTutorialTests: XCTestCase {
 
     func testTabBadgeValues() {
         XCTAssertEqual(TabBadgeAccessibility.billsValue(count: 0), "")
-        XCTAssertEqual(TabBadgeAccessibility.billsValue(count: 1), "1 bill to vote on")
-        XCTAssertEqual(TabBadgeAccessibility.billsValue(count: 15), "15 bills to vote on")
+        XCTAssertEqual(TabBadgeAccessibility.billsValue(count: 1), "1 bill with new activity")
+        XCTAssertEqual(TabBadgeAccessibility.billsValue(count: 15), "15 bills with new activity")
         XCTAssertEqual(TabBadgeAccessibility.updatesValue(count: 0), "")
         XCTAssertEqual(TabBadgeAccessibility.updatesValue(count: 1), "1 update")
         XCTAssertEqual(TabBadgeAccessibility.updatesValue(count: 4), "4 updates")

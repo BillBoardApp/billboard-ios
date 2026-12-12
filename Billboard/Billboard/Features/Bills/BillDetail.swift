@@ -312,6 +312,8 @@ private struct BillDetailContent: View {
     @Environment(\.announceToVoiceOver) private var announceToVoiceOver
     @Environment(\.announceToVoiceOverNow) private var announceToVoiceOverNow
     @Environment(\.voteStripAlert) private var voteStripAlert
+    /// The history-window setting: the front matter shows NEW only on a bill introduced inside it (UX-29).
+    @Environment(\.billNewStampWindow) private var newStampWindow
     /// Set by the tour's "Open this bill" until a vote is saved or the user taps Not now (spec D 2.5.5).
     @AppStorage(FirstRunStorage.voteCoachMarkPendingKey) private var voteCoachMarkPending = false
 
@@ -1347,7 +1349,7 @@ private struct BillDetailContent: View {
             // people voted, What happens next and Done form the post-vote block, so Done never sits
             // between a vote and the Results it opened.
             VStack(alignment: .leading, spacing: 0) {
-                BillFrontMatter(bill: bill, companion: companionDisplay) { bottom in
+                BillFrontMatter(bill: bill, companion: companionDisplay, newWindow: newStampWindow) { bottom in
                     titleBottom = bottom
                 }
 

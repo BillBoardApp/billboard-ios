@@ -392,7 +392,9 @@ final class UpdatesBadgeTests: XCTestCase {
             billStatus: status,
             guid: guid,
             userVoted: false,
-            isPriority: true
+            isPriority: true,
+            // Introduced today: a New bill carries NEW, so the Bills badge counts it (UX-29).
+            manifestFacts: BillsManifestItem.Facts(introducedDate: EasternDay.key(for: CongressCalendar.now()))
         )
     }
 

@@ -50,6 +50,8 @@ final class BillsStore: ObservableObject {
     private var companionMemberBillsCache: (revision: Int, byMember: [String: [Bill]])?
     /// The loaded bills by plain guid, in `bills` order (`loadedBills(ofPlainGuid:)`), for one `billsRevision`.
     private var billsByPlainGuidCache: (revision: Int, byPlainGuid: [String: [Bill]])?
+    /// The manifest rows' introduction days by plain guid (`introducedDate(forGUID:)`), for one `manifestRevision`.
+    private var introducedDateByPlainGuidCache: (revision: Int, byPlainGuid: [String: String])?
     @Published private(set) var isLoading: Bool = false
     @Published private(set) var hasLoadedOnce: Bool = false
     @Published private(set) var hasFullManifestCoverage: Bool
@@ -510,7 +512,7 @@ final class BillsStore: ObservableObject {
     nonisolated static let vetoedFlagFullLoadKeyBase = "BillsStore.vetoedFlagFullLoad.v1"
 
     /// Whether the one-time full load can change a bill the store holds (UX-51). Every bill the manifest lists
-    /// takes its row's veto flag on each apply (`applyingManifestVetoed`), and the only bills the store keeps
+    /// takes its row's veto flag on each apply (`applyingManifestRowFacts`), and the only bills the store keeps
     /// outside the manifest's window are voted and watched ones (`mergeIncomingBillsPreservingProtected`). So it
     /// can matter after an update (`earlierManifestCacheFound`), or when the store holds a voted or watched bill
     /// the manifest does not list: one restored from the bills cache that is outside the window. Never when the
@@ -528,7 +530,7 @@ final class BillsStore: ObservableObject {
     }
 
     /// UX-51 (project decision 2026-11-19), once per install and user after the update to 1.3: loads the full
-    /// manifest, so every bill the store holds takes its row's veto flag (`applyingManifestVetoed`). Bills held
+    /// manifest, so every bill the store holds takes its row's veto flag (`applyingManifestRowFacts`). Bills held
     /// from 1.2 have no flag, and a windowed load reaches only the bills in its window: a voted or watched
     /// vetoed bill outside it would otherwise keep FAILED on its card and its page, since opening a bill held as
     /// hydrated does not fetch it again.
@@ -651,7 +653,7 @@ final class BillsStore: ObservableObject {
         var mergedBills = changes.mergedBills
         var resolvedActiveManifestBills = changes.resolvedActiveManifestBills
         if billsRevision != computed.billsRevision {
-            mergedBills = Self.applyingManifestVetoed(update.manifest, to: Self.mergeIncomingBillsPreservingProtected(
+            mergedBills = Self.applyingManifestRowFacts(update.manifest, to: Self.mergeIncomingBillsPreservingProtected(
                 changes.visibleEntries.map(\.placeholderBill),
                 existing: bills,
                 source: .manifestRow
@@ -894,6 +896,35 @@ final class BillsStore: ObservableObject {
         return bills.first {
             $0.guid?.trimmingCharacters(in: .whitespacesAndNewlines) == normalized
         }
+    }
+
+    /// The day the bill with `guid` (a text-version guid stands for its bill) was introduced, YYYY-MM-DD: as its
+    /// manifest row says (`BillsManifestItem.Facts.introducedDate`), else as a loaded copy of the bill holds it; nil
+    /// when neither says. The member page's Their bills and the Weekly Brief stamp NEW by it as the slips do (UX-29,
+    /// approved 2026-11-23): a bill whose day is not known is not new.
+    func introducedDate(forGUID guid: String) -> String? {
+        let trimmed = guid.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let plain = CompanionGroupIndex.plainGuid(trimmed) ?? trimmed
+        if let day = manifestIntroducedDates()[plain] { return day }
+        return loadedBills(ofPlainGuid: plain).lazy.compactMap { $0.manifestFacts?.introducedDate }.first
+    }
+
+    /// The manifest rows' introduction days by plain guid, built once per `manifestRevision`: the member page and the
+    /// Weekly Brief ask once per row on every redraw.
+    private func manifestIntroducedDates() -> [String: String] {
+        if let cache = introducedDateByPlainGuidCache, cache.revision == manifestRevision {
+            return cache.byPlainGuid
+        }
+        var byPlainGuid: [String: String] = [:]
+        for item in manifestItems {
+            guard let day = item.facts.introducedDate else { continue }
+            let guid = item.guid.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !guid.isEmpty else { continue }
+            byPlainGuid[CompanionGroupIndex.plainGuid(guid) ?? guid] = day
+        }
+        introducedDateByPlainGuidCache = (manifestRevision, byPlainGuid)
+        return byPlainGuid
     }
 }
 

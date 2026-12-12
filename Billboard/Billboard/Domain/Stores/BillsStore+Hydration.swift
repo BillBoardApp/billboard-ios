@@ -7,7 +7,7 @@ extension BillsStore {
     nonisolated static let maxBillsInMemory = 2_000
 
     /// Where the incoming bill of a merge comes from, which decides what happens to the life areas the
-    /// store holds (UX-29). A source that holds the bill's current life areas replaces them, an empty
+    /// store holds (UX-29), and to its veto flag and manifest facts. A source that holds the bill's current life areas replaces them, an empty
     /// list included: the server gives a ceremonial resolution none, and a reprocess can change a bill's.
     /// Any other copy may lack them, so the store's stay as they are and a partial copy never strips a
     /// tag. The merge path says which it is, never the list itself, because `[]` is a real answer.
@@ -141,6 +141,11 @@ extension BillsStore {
         } else {
             var normalized = incoming
             Self.normalizeAbstainVoteState(&normalized)
+            // A /processed-bill response carries no manifest facts: a bill the manifest lists takes its row's (UX-29).
+            if normalized.manifestFacts == nil, let normalizedGuid, !normalizedGuid.isEmpty,
+               let row = manifestItems.first(where: { $0.guid.trimmingCharacters(in: .whitespacesAndNewlines) == normalizedGuid }) {
+                normalized.manifestFacts = row.facts
+            }
             bills.insert(normalized, at: 0)
             bills = Self.deduplicate(bills)
             if bills.count > Self.maxBillsInMemory {
@@ -334,7 +339,8 @@ extension BillsStore {
             congressSenateNayCount: incomingIsProcessed
                 ? incoming.congressSenateNayCount : incoming.congressSenateNayCount ?? existing.congressSenateNayCount,
             officialVotes: incomingIsProcessed ? incoming.officialVotes : incoming.officialVotes ?? existing.officialVotes,
-            isProcessedDetailHydrated: mergedHydrationFlag(incoming: incoming, existing: existing)
+            isProcessedDetailHydrated: mergedHydrationFlag(incoming: incoming, existing: existing),
+            manifestFacts: mergedManifestFacts(incoming: incoming, existing: existing, source: source)
         )
     }
 
@@ -370,6 +376,23 @@ extension BillsStore {
         }
         let flag = incomingHoldsCurrentFlag ? incoming.vetoed : existing.vetoed
         return flag == true ? true : nil
+    }
+
+    /// The manifest facts (UX-29, approved 2026-11-23): a manifest row's are the bill's current ones, none included,
+    /// so they replace the held ones, as its life areas and veto flag do. No other copy holds them (a /processed-bill
+    /// response carries none, and a cached copy is older than the loaded one), so the held ones stay, and the copy's
+    /// are taken only when none are held.
+    nonisolated private static func mergedManifestFacts(
+        incoming: Bill,
+        existing: Bill,
+        source: IncomingBillSource
+    ) -> BillsManifestItem.Facts? {
+        switch source {
+        case .manifestRow:
+            return incoming.manifestFacts
+        case .loadedBill, .cachedBill:
+            return existing.manifestFacts ?? incoming.manifestFacts
+        }
     }
 
     /// Hydrated when either side is, except that a manifest placeholder newer than the hydrated

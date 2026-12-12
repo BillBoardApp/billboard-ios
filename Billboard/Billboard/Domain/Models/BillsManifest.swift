@@ -26,15 +26,18 @@ nonisolated struct BillsManifestItem: Codable, Hashable, Sendable {
     /// True when the bill's veto stands (project decision 2026-11-19); nil otherwise. The server sends it
     /// only as true, beside an unchanged `billStatus`.
     let vetoed: Bool?
-    /// What the row says of the bill beyond its status (UX-29, UX-38): nothing reads it yet. Every field is optional,
-    /// so a manifest from a server before them, or a copy cached before them, decodes with none (`Facts.empty`).
+    /// What the row says of the bill beyond its status (UX-29, UX-38). Every field is optional, so a manifest from a
+    /// server before them, or a copy cached before them, decodes with none (`Facts.empty`). Each bill the row stands
+    /// for keeps them as `Bill.manifestFacts` (`BillsStore.placeholderBill(from:)`, `applyingManifestRowFacts`): the
+    /// ceremonial flag and the introduction day decide a slip's tag, its NEW stamp and its place on the Bills list.
     let facts: Facts
     let civicProfile: [String: Double]?
 
     /// The bill facts the server adds to each manifest row (server PR S1), as it sends them: the ceremonial flag only
     /// as true, the days as YYYY-MM-DD. They come from one processed bill, so the cache and the store keep or replace
-    /// them as one set. They are read and written as fields of the item, not as an object of their own.
-    nonisolated struct Facts: Hashable, Sendable {
+    /// them as one set. In a manifest they are read and written as fields of the item, not as an object of their own;
+    /// a bill (`Bill.manifestFacts`) keeps them as one object in the bills cache.
+    nonisolated struct Facts: Codable, Hashable, Sendable {
         /// True for a ceremonial resolution (one that designates a day or week, or recognizes, honors or
         /// congratulates someone); nil otherwise.
         let isCommemorative: Bool?
@@ -97,6 +100,40 @@ nonisolated struct BillsManifestItem: Codable, Hashable, Sendable {
                 passedSenateOn: Self.trimmedOrNil(passedSenateOn),
                 latestAction: action
             )
+        }
+
+        /// A bill's cached facts are display-only, like the item's own: a value of the wrong type reads as absent, the
+        /// flag only as true, and a value that is not an object at all as none, so a cached bill never fails to decode
+        /// over them.
+        init(from decoder: Decoder) throws {
+            guard let container = try? decoder.container(keyedBy: CodingKeys.self) else {
+                self.init()
+                return
+            }
+            self.init(
+                isCommemorative: (try? container.decodeIfPresent(Bool.self, forKey: .isCommemorative)) == true ? true : nil,
+                introducedDate: (try? container.decodeIfPresent(String.self, forKey: .introducedDate)) ?? nil,
+                passedHouseOn: (try? container.decodeIfPresent(String.self, forKey: .passedHouseOn)) ?? nil,
+                passedSenateOn: (try? container.decodeIfPresent(String.self, forKey: .passedSenateOn)) ?? nil,
+                latestAction: (try? container.decodeIfPresent(LatestAction.self, forKey: .latestAction)) ?? nil
+            )
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encodeIfPresent(isCommemorative, forKey: .isCommemorative)
+            try container.encodeIfPresent(introducedDate, forKey: .introducedDate)
+            try container.encodeIfPresent(passedHouseOn, forKey: .passedHouseOn)
+            try container.encodeIfPresent(passedSenateOn, forKey: .passedSenateOn)
+            try container.encodeIfPresent(latestAction, forKey: .latestAction)
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case isCommemorative
+            case introducedDate
+            case passedHouseOn
+            case passedSenateOn
+            case latestAction
         }
 
         /// How many facts are present, for the cache's choice between two copies of one date.

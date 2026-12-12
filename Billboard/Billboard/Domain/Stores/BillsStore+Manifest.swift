@@ -220,7 +220,7 @@ extension BillsStore {
             /// The entries inside the history window.
             let visibleEntries: [ManifestEntry]
             /// The visible entries' placeholder bills merged with the existing bills, each listed bill with its
-            /// row's veto flag (`applyingManifestVetoed`).
+            /// row's veto flag and facts (`applyingManifestRowFacts`).
             let mergedBills: [Bill]
             let resolvedActiveManifestBills: [Bill]
         }
@@ -237,8 +237,8 @@ extension BillsStore {
     /// `currentCompanionIndex`, builds its entries and merges their placeholder bills into
     /// `existingBills`. The visible entries include each visible grouped bill's partners, so a group's
     /// card has its primary's bill even when only the other member is in the window. Every merged bill the
-    /// manifest lists, in the window or not, then takes its row's veto flag (UX-51). Pure, so `load`
-    /// runs it off the main actor.
+    /// manifest lists, in the window or not, then takes its row's veto flag (UX-51) and facts (UX-29). Pure, so
+    /// `load` runs it off the main actor.
     nonisolated static func manifestUpdate(
         for fetched: [BillsManifestItem],
         companionGroups: [BillCompanionGroup] = [],
@@ -259,7 +259,7 @@ extension BillsStore {
             historyWindow: historyWindow,
             companions: companionIndex
         )
-        let mergedBills = applyingManifestVetoed(manifest, to: mergeIncomingBillsPreservingProtected(
+        let mergedBills = applyingManifestRowFacts(manifest, to: mergeIncomingBillsPreservingProtected(
             visibleEntries.map(\.placeholderBill),
             existing: existingBills,
             source: .manifestRow
@@ -281,29 +281,32 @@ extension BillsStore {
         )
     }
 
-    /// `bills` with each listed bill's `vetoed` taken from its manifest row, matched by guid, whether or not the
-    /// row is in the history window (UX-51, project decision 2026-11-19). The row is the authority: a row without
-    /// the flag clears it. A bill the manifest does not list is unchanged.
+    /// `bills` with each listed bill's `vetoed` (UX-51, project decision 2026-11-19) and `manifestFacts` (UX-29,
+    /// approved 2026-11-23) taken from its manifest row, matched by guid, whether or not the row is in the history
+    /// window. The row is the authority: a row without the flag clears it, and a row without facts leaves the bill
+    /// with none (`Facts.empty`). A bill the manifest does not list is unchanged.
     ///
     /// Only the window's rows are merged into the loaded bills (`manifestUpdate`), and `ensureHydrated` does not
     /// fetch a bill it holds as hydrated again, so without this copy a voted or watched bill held from 1.2 outside
-    /// the window would keep FAILED, on its card and its page, for as long as it brought no news.
-    nonisolated static func applyingManifestVetoed(_ manifest: [BillsManifestItem], to bills: [Bill]) -> [Bill] {
+    /// the window would keep FAILED, on its card and its page, for as long as it brought no news; and such a bill, a
+    /// topic page's or one restored from the cache would keep facts its row no longer has (a resolution no longer
+    /// ceremonial), or none at all.
+    nonisolated static func applyingManifestRowFacts(_ manifest: [BillsManifestItem], to bills: [Bill]) -> [Bill] {
         guard !manifest.isEmpty, !bills.isEmpty else { return bills }
-        var vetoedByGuid: [String: Bool] = [:]
-        vetoedByGuid.reserveCapacity(manifest.count)
+        var rowsByGuid: [String: (vetoed: Bool?, facts: BillsManifestItem.Facts)] = [:]
+        rowsByGuid.reserveCapacity(manifest.count)
         for item in manifest {
             let guid = item.guid.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !guid.isEmpty else { continue }
-            vetoedByGuid[guid] = item.vetoed == true
+            rowsByGuid[guid] = (item.vetoed == true ? true : nil, item.facts)
         }
         return bills.map { bill in
             guard let guid = bill.guid?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  let isVetoed = vetoedByGuid[guid] else { return bill }
-            let vetoed: Bool? = isVetoed ? true : nil
-            guard bill.vetoed != vetoed else { return bill }
+                  let row = rowsByGuid[guid] else { return bill }
+            guard bill.vetoed != row.vetoed || bill.manifestFacts != row.facts else { return bill }
             var copy = bill
-            copy.vetoed = vetoed
+            copy.vetoed = row.vetoed
+            copy.manifestFacts = row.facts
             return copy
         }
     }
@@ -397,7 +400,8 @@ extension BillsStore {
             priorityRank: item.priorityRank,
             priorityReason: item.priorityReason,
             priorityExpiresAt: item.priorityExpiresAt,
-            isProcessedDetailHydrated: false
+            isProcessedDetailHydrated: false,
+            manifestFacts: item.facts
         )
     }
 

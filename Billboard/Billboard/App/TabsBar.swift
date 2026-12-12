@@ -397,7 +397,13 @@ struct TabsBar: View {
 
     private var selectedBillboardHistoryWindow: BillboardHistoryWindow {
         appState.sessionBillboardHistoryWindow
-            ?? BillboardHistoryWindow.from(rawValue: billboardHistoryWindowDays)
+            ?? configuredBillboardHistoryWindow
+    }
+
+    /// The history-window setting: NEW shows, and counts on the Bills badge, only on a bill introduced inside it (UX-29,
+    /// approved 2026-11-23), never against the window the Bills list was widened to for the session.
+    private var configuredBillboardHistoryWindow: BillboardHistoryWindow {
+        BillboardHistoryWindow.from(rawValue: billboardHistoryWindowDays)
     }
 
     private func makeTabBadgeRefreshSnapshot() -> TabBadgeCalculator.Snapshot {
@@ -412,7 +418,8 @@ struct TabsBar: View {
             unreadDigestCount: WeeklyDigestStore.unreadDigestCount(digest: weeklyDigestStore.digest, now: Date()),
             historyWindow: selectedBillboardHistoryWindow,
             voteStatesByBillID: billVoteStore.statesByBillId,
-            companions: billsStore.companionGroupIndex
+            companions: billsStore.companionGroupIndex,
+            newStampWindow: configuredBillboardHistoryWindow
         )
     }
 
@@ -497,15 +504,16 @@ struct TabsBar: View {
     // MARK: - Tour
 
     /// The tour's "Open this bill": opens the first card on Bills in the mode a tap on it uses
-    /// (`BillDetail.Mode(opening:)`). The list is derived the way the Bills tab derives it.
+    /// (`BillDetail.Mode(opening:)`). The list is derived from the inputs the Bills tab builds
+    /// (`BillBoardDerivedCollections.Input.current`), so a ceremonial resolution is never first while another card is
+    /// on the list (UX-29).
     private func openFirstBillsCard() -> Bool {
-        let input = BillBoardDerivedCollections.Input(
-            bills: billsStore.activeManifestBills,
-            dismissedBillIDs: readState.dismissedBillIDs,
-            userProfile: userStore.profile,
-            historyWindow: selectedBillboardHistoryWindow,
-            voteStatesByBillID: billVoteStore.statesByBillId,
-            companions: billsStore.companionGroupIndex
+        let input = BillBoardDerivedCollections.Input.current(
+            billsStore: billsStore,
+            readState: readState,
+            profile: userStore.profile,
+            voteStore: billVoteStore,
+            historyWindow: selectedBillboardHistoryWindow
         )
         guard let item = BillBoardDerivedCollections.derive(from: input).liveBoardItems.first else {
             return false
@@ -772,6 +780,8 @@ struct TabsBar: View {
             recentActionsStore.cancelPushReads()
             UndoCenter.shared.commitPending()
         }
+        // Every slip and bill page under the tabs, their sheets included, stamps NEW against the setting (UX-29).
+        .environment(\.billNewStampWindow, configuredBillboardHistoryWindow)
     }
 }
 

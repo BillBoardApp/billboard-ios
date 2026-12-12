@@ -1,16 +1,13 @@
 import Foundation
 
+/// The Bills list's open cards. What the badge counts is the stamps of the cards the list shows (`BillsListBadge`).
 struct BillboardQueueSnapshot: Sendable {
     let pendingBills: [Bill]
-    let newCount: Int
-    let updatedCount: Int
-
-    nonisolated var badgeCount: Int { newCount + updatedCount }
 }
 
 /// The starter feed (spec D 2.5.4): when the profile follows no topics and no life areas (followed
 /// members do not count), the Bills list shows new bills instead of an empty list (in the news first, then
-/// newest; never by vote count, INT-11).
+/// newest, ceremonial resolutions last; never by vote count, INT-11).
 nonisolated enum StarterFeed {
     /// At most this many cards; the Bills badge counts the same list.
     static let cardLimit = 15
@@ -41,7 +38,8 @@ enum BillboardQueueDerivation {
     /// Passed, Became law or Failed: `BillStatus.isDecided`), of the Congress in office (`currentCongress`; an
     /// earlier Congress's bills are past bills, REL-46), and eligible for the profile (topics, life areas and
     /// members it follows, or an active priority; for a profile that follows no topics or life areas, the starter
-    /// feed's eligibility). The starter feed's order and 15-card cap are applied by `BillBoardDerivedCollections`.
+    /// feed's eligibility). The list's order (ceremonial resolutions last) and the starter feed's 15-card cap are
+    /// applied by `BillBoardDerivedCollections.listItems`.
     nonisolated static func snapshot(
         bills: [Bill],
         dismissedBillIDs: Set<UUID>,
@@ -68,8 +66,6 @@ enum BillboardQueueDerivation {
         }
 
         var pendingBills: [Bill] = []
-        var newCount = 0
-        var updatedCount = 0
 
         for bill in bills {
             guard let storedAt = FlexibleISO8601.parse(bill.storedAt), storedAt >= recencyCutoff else {
@@ -83,22 +79,9 @@ enum BillboardQueueDerivation {
             if bill.billStatus.isDecided || bill.isFromEarlierCongress(than: currentCongress) { continue }
 
             pendingBills.append(bill)
-
-            switch bill.billStatus {
-            case .new:
-                newCount += 1
-            case .updated:
-                updatedCount += 1
-            default:
-                break
-            }
         }
 
-        return BillboardQueueSnapshot(
-            pendingBills: pendingBills,
-            newCount: newCount,
-            updatedCount: updatedCount
-        )
+        return BillboardQueueSnapshot(pendingBills: pendingBills)
     }
 
     /// Whether a bill may be on the Bills list for `profile`: the topic feed's check
@@ -190,15 +173,14 @@ enum BillboardQueueDerivation {
             }
         }
 
-        return BillboardQueueSnapshot(
-            pendingBills: pendingBills,
-            newCount: pendingBills.filter { $0.billStatus == .new }.count,
-            updatedCount: pendingBills.filter { $0.billStatus == .updated }.count
-        )
+        return BillboardQueueSnapshot(pendingBills: pendingBills)
     }
 
-    /// The Bills badge: the new and updated cards the list shows. With the starter feed, only the
-    /// cards within its 15-card cap count, in the list's order (`BillBoardDerivedCollections`).
+    /// The Bills badge: the cards the list shows (`BillBoardDerivedCollections.listItems`, with the starter feed's
+    /// 15-card cap) that carry a stamp it counts (`BillsListBadge`): NEW on a bill introduced inside `newStampWindow`,
+    /// the history-window setting, UPDATED, or a group's lead that passed a chamber, never on a ceremonial resolution
+    /// (UX-29, approved 2026-11-23).
+    /// `historyWindow` is the list's window, which the session may have widened.
     nonisolated static func badgeCount(
         bills: [Bill],
         dismissedBillIDs: Set<UUID>,
@@ -206,7 +188,9 @@ enum BillboardQueueDerivation {
         historyWindow: BillboardHistoryWindow,
         voteIndex: UpdatesDerivation.VoteIdentityIndex,
         voteLookup: (String) -> VoteState,
-        starterFeedEnabled: Bool = FeatureFlags.starterFeed
+        starterFeedEnabled: Bool = FeatureFlags.starterFeed,
+        newStampWindow: BillboardHistoryWindow = .default,
+        now: Date = CongressCalendar.now()
     ) -> Int {
         let queue = snapshot(
             bills: bills,
@@ -217,15 +201,14 @@ enum BillboardQueueDerivation {
             voteLookup: voteLookup,
             starterFeedEnabled: starterFeedEnabled
         )
-        guard StarterFeed.isActive(for: userProfile, isEnabled: starterFeedEnabled) else { return queue.badgeCount }
-        let items = BillBoardDerivedCollections.boardItems(
+        let items = BillBoardDerivedCollections.listItems(
             cards: queue.pendingBills,
             bills: bills,
-            companions: voteIndex.companions
+            companions: voteIndex.companions,
+            profile: userProfile,
+            isStarterFeed: StarterFeed.isActive(for: userProfile, isEnabled: starterFeedEnabled)
         )
-        return BillBoardDerivedCollections.starterFeedItems(items, profile: userProfile)
-            .filter { $0.bill.billStatus == .new || $0.bill.billStatus == .updated }
-            .count
+        return BillsListBadge.count(items, newWindow: newStampWindow, now: now)
     }
 }
 

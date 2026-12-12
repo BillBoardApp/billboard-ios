@@ -47,7 +47,7 @@ struct StatusStamp: View {
         /// VETOED, whatever its status, unless it became law (`Bill.isVetoed`): a law is never VETOED. A New or
         /// Updated bill whose Congress ended (`endedCongress`, REL-46) is ENDED WITH THE 119TH CONGRESS: Became law,
         /// Vetoed, Passed and Failed are outcomes and stand over it.
-        init(status: BillStatus, vetoed: Bool = false, endedCongress: Int? = nil) {
+        nonisolated init(status: BillStatus, vetoed: Bool = false, endedCongress: Int? = nil) {
             if vetoed, status != .finalized {
                 self = .vetoed
                 return
@@ -68,11 +68,49 @@ struct StatusStamp: View {
         /// A docket line's stamp: the status's (`init(status:vetoed:endedCongress:)`), or a companion group's lead
         /// naming its member ("S. 456 PASSED"). A group whose lead has no outcome and whose Congress ended is plainly
         /// ENDED WITH THE 119TH CONGRESS: its members share the Congress, and none has an outcome.
-        static func docket(status: BillStatus, vetoed: Bool = false, endedCongress: Int? = nil, companionLead: String? = nil) -> Kind {
+        ///
+        /// Nil, no stamp at all, when the stamp would say New (plainly or as the lead's "S. 456 NEW") and `showsNew` is
+        /// false: a New bill carries NEW only when it was introduced inside the history-window setting (UX-29,
+        /// approved 2026-11-23). VETOED and ENDED stand over it, as they stand over New.
+        nonisolated static func docket(
+            status: BillStatus,
+            vetoed: Bool = false,
+            endedCongress: Int? = nil,
+            companionLead: String? = nil,
+            showsNew: Bool = true
+        ) -> Kind? {
             let plain = Kind(status: status, vetoed: vetoed, endedCongress: endedCongress)
             if case .ended = plain { return plain }
+            if !showsNew, case .new = plain { return nil }
             if let companionLead { return .companionLead(number: companionLead, status: status, vetoed: vetoed) }
             return plain
+        }
+
+        /// The stamp for `inputs` (`docket(status:vetoed:endedCongress:companionLead:showsNew:)`).
+        nonisolated static func docket(_ inputs: DocketStampInputs) -> Kind? {
+            docket(
+                status: inputs.status,
+                vetoed: inputs.vetoed,
+                endedCongress: inputs.endedCongress,
+                companionLead: inputs.companionLead,
+                showsNew: inputs.showsNew
+            )
+        }
+
+        /// The Bills badge counts the card that carries this stamp (UX-29, approved 2026-11-23): NEW, UPDATED, PASSED
+        /// (passed a chamber), or a companion lead that reads one of them ("S. 456 UPDATED", "S. 456 PASSED"). A decided
+        /// bill is never a card itself, so PASSED and "S. 456 PASSED" stand on the card of an open member of a group whose
+        /// lead passed: PASSED when the lead is the group's primary, which the stamp does not name. Never VETOED, FAILED,
+        /// BECAME LAW or an ended Congress.
+        nonisolated var countsOnBillsBadge: Bool {
+            switch self {
+            case .new, .updated, .passed:
+                return true
+            case let .companionLead(_, status, vetoed):
+                return !vetoed && (status == .new || status == .updated || status == .passed)
+            default:
+                return false
+            }
         }
 
         static let nothingYet = Kind.notice("Nothing yet", .dim)
@@ -189,7 +227,11 @@ struct StatusStamp: View {
     }
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @ScaledMetric(relativeTo: .caption2) private var singleMinHeight: CGFloat = 20
+    /// A single-ruled stamp's least height at the default text size; it scales with the text. A docket line whose New
+    /// bill has no stamp keeps this height, so the slip's title starts where a stamped slip's does.
+    nonisolated static let singleRuledMinHeight: CGFloat = 20
+
+    @ScaledMetric(relativeTo: .caption2) private var singleMinHeight: CGFloat = StatusStamp.singleRuledMinHeight
     @ScaledMetric(relativeTo: .caption2) private var doubleMinHeight: CGFloat = 22
     @ScaledMetric(relativeTo: .caption2) private var sealMinHeight: CGFloat = 28
 

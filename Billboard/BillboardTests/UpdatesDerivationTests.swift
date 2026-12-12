@@ -19,6 +19,7 @@ final class UpdatesDerivationTests: XCTestCase {
         userVote: UserVote? = nil,
         hoursAgo: Double = 1
     ) -> Bill {
+        // Introduced today: a New bill carries NEW, so the Bills badge counts it (UX-29).
         Bill(
             id: UUID.deterministic(from: guid ?? title + (type ?? "") + (number ?? "")),
             title: title,
@@ -32,7 +33,8 @@ final class UpdatesDerivationTests: XCTestCase {
             billID: number,
             userVoted: userVote?.countsAsVote == true,
             userVote: userVote,
-            isPriority: true
+            isPriority: true,
+            manifestFacts: BillsManifestItem.Facts(introducedDate: EasternDay.key(for: CongressCalendar.now()))
         )
     }
 
@@ -124,9 +126,15 @@ final class UpdatesDerivationTests: XCTestCase {
         )
 
         XCTAssertEqual(queue.pendingBills.map(\.guid), ["BILLS-119hr900", "BILLS-119hr1"])
-        XCTAssertEqual(queue.newCount, 1, "the card's own status counts")
-        XCTAssertEqual(queue.updatedCount, 1)
-        XCTAssertEqual(queue.badgeCount, 2)
+        let badge = BillboardQueueDerivation.badgeCount(
+            bills: bills,
+            dismissedBillIDs: [],
+            userProfile: .placeholder(),
+            historyWindow: .oneWeek,
+            voteIndex: index,
+            voteLookup: noVotes
+        )
+        XCTAssertEqual(badge, 2, "one per card: the group's S. 456 UPDATED lead, and H.R. 1 UPDATED")
     }
 
     // MARK: - Closed members (the card is an open member)

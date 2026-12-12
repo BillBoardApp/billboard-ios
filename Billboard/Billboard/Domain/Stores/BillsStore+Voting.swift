@@ -702,7 +702,7 @@ enum SkipTarget: Equatable {
     /// A Passed or Failed bill's Bills card: dismissed as an open bill's card is. Its watch stays (UX-47):
     /// Passed is often one chamber, and a watch is what brings the next action and Became law.
     case closedBill(UUID)
-    /// An Action in Congress alert: marked read and removed from `BillAlertsStore`.
+    /// An Action in Congress alert: removed from `BillAlertsStore`.
     case alert(UUID)
 }
 
@@ -711,15 +711,12 @@ enum SkipTarget: Equatable {
 struct SkipReceipt: Equatable {
     /// Bills this action dismissed that were not dismissed before (every companion member).
     var dismissedBillIDs: [UUID] = []
-    /// Alerts this action marked read that were unread before.
-    var readAlertIDs: [UUID] = []
     /// Alerts this action removed, with their positions in `BillAlertsStore`.
     var removedAlerts: [RemovedBillAlert] = []
 
     /// One receipt for a batch (a batch registers one undo record).
     mutating func append(_ other: SkipReceipt) {
         dismissedBillIDs += other.dismissedBillIDs.filter { !dismissedBillIDs.contains($0) }
-        readAlertIDs += other.readAlertIDs.filter { !readAlertIDs.contains($0) }
         removedAlerts += other.removedAlerts
     }
 }
@@ -734,9 +731,6 @@ extension BillsStore {
             return SkipReceipt(dismissedBillIDs: readState.dismissAllBills(companionMemberBillIDs(forBillID: billID)))
         case .alert(let alertID):
             var receipt = SkipReceipt()
-            if readState.markBillAlertRead(alertID) {
-                receipt.readAlertIDs = [alertID]
-            }
             if let removed = alertsStore?.remove(alertID) {
                 receipt.removedAlerts = [removed]
             }
@@ -744,11 +738,10 @@ extension BillsStore {
         }
     }
 
-    /// Undo: puts back exactly what `receipt` changed (dismissals, read flags, removed alerts). The
-    /// lists are derived from that state, so each card or row returns to its place.
+    /// Undo: puts back exactly what `receipt` changed (dismissals, removed alerts). The lists are derived
+    /// from that state, so each card or row returns to its place.
     func restoreSkip(_ receipt: SkipReceipt, readState: AppReadState, alertsStore: BillAlertsStore? = nil) {
         readState.undismissBills(receipt.dismissedBillIDs)
-        readState.markBillAlertsUnread(receipt.readAlertIDs)
         alertsStore?.restore(receipt.removedAlerts)
     }
 

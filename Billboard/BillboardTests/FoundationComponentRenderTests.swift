@@ -1815,7 +1815,7 @@ final class FoundationComponentRenderTests: XCTestCase {
         XCTAssertEqual(TabBadgeAccessibility.badgeText(count: 100), "99+")
         let host = AccessibilityTreeText.Host(tabCapsule().padding(16), size: CGSize(width: 375, height: 120))
         defer { host.close() }
-        XCTAssertEqual(host.strings(), ["Bills", "3 bills to vote on", "Updates", "12 updates", "Congress", "Profile"])
+        XCTAssertEqual(host.strings(), ["Bills", "3 bills with new activity", "Updates", "12 updates", "Congress", "Profile"])
         XCTAssertEqual(host.traits(of: "Bills")?.contains(.selected), true)
         XCTAssertEqual(host.traits(of: "Updates")?.contains(.selected), false)
         XCTAssertEqual(
