@@ -285,8 +285,8 @@ struct WeeklyDigestLoadingCard: View {
 }
 
 /// Shown in Updates when the Weekly Brief could not be refreshed (spec 3.26). With no brief to show, a
-/// `RecordNotice` with COULDN'T LOAD and Retry. When an earlier brief is still on screen, a caption line
-/// above its slip says so, with Retry, rather than letting it pass as this week's.
+/// `RecordNotice` with COULDN'T LOAD and Try again. When an earlier brief is still on screen, a caption line
+/// above its slip says so, with Try again, rather than letting it pass as this week's.
 struct WeeklyDigestErrorCard: View {
     let message: String
     let isShowingPreviousBrief: Bool
@@ -294,6 +294,9 @@ struct WeeklyDigestErrorCard: View {
 
     static let staleTitle = "Showing your last Weekly Brief"
     static let failedTitle = "Couldn't load your Weekly Brief"
+    /// The app's one retry word, as on every other load error (UX-39e, feature review N10; a project decision of
+    /// 2026-10-28).
+    static let tryAgainTitle = "Try again"
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ScaledMetric(relativeTo: .footnote) private var noticeIconSize: CGFloat = 13
@@ -306,14 +309,14 @@ struct WeeklyDigestErrorCard: View {
                 .couldNotLoad,
                 title: Self.failedTitle,
                 message: message,
-                action: .init(title: "Retry", accessibilityIdentifier: "updates.weeklyBrief.retry", perform: retry)
+                action: .init(title: Self.tryAgainTitle, accessibilityIdentifier: "updates.weeklyBrief.retry", perform: retry)
             )
         }
     }
 
     /// "Showing your last Weekly Brief. Can't reach Billboard right now." in `caption` `ink2`, with
-    /// `info.circle` (a notice, spec 2.10), and the Retry text button beside it (under it at accessibility
-    /// sizes).
+    /// `info.circle` (a notice, spec 2.10), and the Try again text button beside it (under it at accessibility
+    /// sizes). The button reads "Try again", as every other Try again does; the line before it names the brief.
     private var staleLine: some View {
         let note = HStack(alignment: .firstTextBaseline, spacing: 6) {
             Image(systemName: "info.circle")
@@ -328,10 +331,8 @@ struct WeeklyDigestErrorCard: View {
         }
         .accessibilityElement(children: .combine)
 
-        let retryButton = Button("Retry", action: retry)
+        let retryButton = Button(Self.tryAgainTitle, action: retry)
             .buttonStyle(BillboardButtonStyle(kind: .textButton))
-            .accessibilityLabel("Retry the Weekly Brief")
-            .accessibilityInputLabels(["Retry", "Retry the Weekly Brief"])
             .accessibilityIdentifier("updates.weeklyBrief.retry")
 
         return Group {

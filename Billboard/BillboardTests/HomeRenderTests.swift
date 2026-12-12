@@ -973,4 +973,64 @@ final class HomeRenderTests: XCTestCase {
             XCTAssertGreaterThan(image.height, 300, variant.name)
         }
     }
+
+    /// Both Weekly Brief error states say Try again, the app's one retry word (UX-39e, feature review N10; a project
+    /// decision of 2026-10-28), never Retry, printed, spoken or as a Voice Control name. The button keeps the id the
+    /// UI tests find and still reads the brief again.
+    func testWeeklyBriefErrorsSayTryAgain() throws {
+        let message = "Can't reach Billboard right now."
+        let expectedNotes = [
+            false: "Couldn't load. Couldn't load your Weekly Brief. Can't reach Billboard right now.",
+            true: "Showing your last Weekly Brief. Can't reach Billboard right now."
+        ]
+        XCTAssertEqual(WeeklyDigestErrorCard.tryAgainTitle, "Try again")
+        for isShowingPreviousBrief in [false, true] {
+            let name = isShowingPreviousBrief ? "last brief on screen" : "no brief"
+            var retries = 0
+            let host = AccessibilityTreeText.Host(
+                WeeklyDigestErrorCard(message: message, isShowingPreviousBrief: isShowingPreviousBrief) { retries += 1 }
+                    .frame(width: 375),
+                size: CGSize(width: 375, height: 600)
+            )
+            defer { host.close() }
+            let strings = host.strings()
+            XCTAssertEqual(strings, [expectedNotes[isShowingPreviousBrief] ?? "", "Try again"], "\(name): \(strings)")
+            XCTAssertFalse(strings.contains { $0.contains("Retry") }, "\(name): one retry word, Try again: \(strings)")
+            XCTAssertEqual(host.identifier(of: "Try again"), "updates.weeklyBrief.retry", name)
+            XCTAssertEqual(host.label(ofIdentifier: "updates.weeklyBrief.retry"), "Try again", name)
+            let inputLabels = host.inputLabels(of: "Try again") ?? []
+            XCTAssertFalse(inputLabels.contains { $0.contains("Retry") }, "\(name): Voice Control names \(inputLabels)")
+            XCTAssertTrue(host.activate("Try again"), name)
+            XCTAssertEqual(retries, 1, "\(name): Try again reads the brief again")
+        }
+    }
+
+    /// "Try again" is longer than the "Retry" it replaces. Beside the last-brief line on a 375 pt phone at the
+    /// default size it still gets its whole width: the button is as wide as the same button on its own.
+    func testTheLastBriefLinesTryAgainIsNotSqueezed() throws {
+        let alone = AccessibilityTreeText.Host(
+            Button(WeeklyDigestErrorCard.tryAgainTitle) {}
+                .buttonStyle(BillboardButtonStyle(kind: .textButton))
+                .fixedSize(),
+            size: CGSize(width: 375, height: 200)
+        )
+        defer { alone.close() }
+        let line = AccessibilityTreeText.Host(
+            WeeklyDigestErrorCard(
+                message: "Can't reach Billboard right now. Check your connection and try again.",
+                isShowingPreviousBrief: true,
+                retry: {}
+            )
+            .frame(width: 375),
+            size: CGSize(width: 375, height: 600)
+        )
+        defer { line.close() }
+        let natural = try XCTUnwrap(alone.frame(of: "Try again"))
+        let beside = try XCTUnwrap(line.frame(of: "Try again"))
+        let note = try XCTUnwrap(line.frame(of: "Showing your last Weekly Brief. Can't reach Billboard right now. Check your connection and try again."))
+        XCTAssertGreaterThan(natural.width, 0)
+        XCTAssertEqual(beside.width, natural.width, accuracy: 0.5, "Try again keeps its width beside the line")
+        XCTAssertLessThanOrEqual(note.maxX, beside.minX + 0.5, "the line and Try again sit side by side")
+        XCTAssertLessThanOrEqual(beside.maxX, 375.5, "Try again stays on the screen")
+    }
 }
