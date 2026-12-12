@@ -52,6 +52,9 @@ final class BillsStore: ObservableObject {
     private var billsByPlainGuidCache: (revision: Int, byPlainGuid: [String: [Bill]])?
     /// The manifest rows' introduction days by plain guid (`introducedDate(forGUID:)`), for one `manifestRevision`.
     private var introducedDateByPlainGuidCache: (revision: Int, byPlainGuid: [String: String])?
+    /// The manifest rows' passages by plain guid (`oneChamberPassage(forGUID:)`), for one `manifestRevision`: only
+    /// rows with a passage day, each with the one chamber that passed the bill, or nil when both did.
+    private var passageByPlainGuidCache: (revision: Int, byPlainGuid: [String: PassedChamber?])?
     @Published private(set) var isLoading: Bool = false
     @Published private(set) var hasLoadedOnce: Bool = false
     @Published private(set) var hasFullManifestCoverage: Bool
@@ -924,6 +927,43 @@ final class BillsStore: ObservableObject {
             byPlainGuid[CompanionGroupIndex.plainGuid(guid) ?? guid] = day
         }
         introducedDateByPlainGuidCache = (manifestRevision, byPlainGuid)
+        return byPlainGuid
+    }
+
+    /// The one chamber that passed the bill with `guid` (a text-version guid stands for its bill) when only one has:
+    /// as its manifest row's passage days say (`BillsManifestItem.Facts.oneChamberPassage`), else as a loaded copy's
+    /// say; nil when both chambers passed it, for a simple resolution, and when neither says a chamber passed it.
+    /// Whatever its status: a docket line uses it only on a stamp that would read PASSED (`StatusStamp.Kind.docket`).
+    /// The member page's Their bills, the Weekly Brief and Updates rows stamp PASSED HOUSE or PASSED SENATE by it, as
+    /// the slips do (UX-38, approved 2026-11-23).
+    func oneChamberPassage(forGUID guid: String) -> PassedChamber? {
+        let trimmed = guid.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let plain = CompanionGroupIndex.plainGuid(trimmed) ?? trimmed
+        if let fromRow = manifestPassages()[plain] { return fromRow }
+        return loadedBills(ofPlainGuid: plain).lazy.compactMap(\.oneChamberPassage).first
+    }
+
+    /// The passages of the manifest rows that have a passage day, by plain guid, built once per `manifestRevision`:
+    /// the member page, the Weekly Brief and Updates ask once per row on every redraw. A row that says both chambers
+    /// passed the bill holds nil, so a loaded copy's older days do not stand over it.
+    private func manifestPassages() -> [String: PassedChamber?] {
+        if let cache = passageByPlainGuidCache, cache.revision == manifestRevision {
+            return cache.byPlainGuid
+        }
+        var byPlainGuid: [String: PassedChamber?] = [:]
+        for item in manifestItems {
+            guard item.facts.passedHouseOn?.trimmedNonEmpty != nil || item.facts.passedSenateOn?.trimmedNonEmpty != nil else {
+                continue
+            }
+            let guid = item.guid.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !guid.isEmpty else { continue }
+            let typeCode = BillDisplayFormatting.billTypeCode(billType: item.billType, billNumber: item.billID, guid: guid)
+            byPlainGuid[CompanionGroupIndex.plainGuid(guid) ?? guid] = .some(
+                BillsManifestItem.Facts.oneChamberPassage(typeCode: typeCode, facts: item.facts)
+            )
+        }
+        passageByPlainGuidCache = (manifestRevision, byPlainGuid)
         return byPlainGuid
     }
 }

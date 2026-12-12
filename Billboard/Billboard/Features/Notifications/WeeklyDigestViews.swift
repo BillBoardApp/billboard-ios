@@ -373,6 +373,7 @@ struct WeeklyDigestDetailView: View {
                     companions: billsStore.companionGroupIndex,
                     heldVote: { [billsStore] guid in billsStore.heldVote(forBillGUID: guid) },
                     introducedDate: { [billsStore] guid in billsStore.introducedDate(forGUID: guid) },
+                    oneChamberPassage: { [billsStore] guid in billsStore.oneChamberPassage(forGUID: guid) },
                     scrollToSection: { section in
                         if reduceMotion {
                             proxy.scrollTo(section, anchor: .top)
@@ -418,6 +419,9 @@ struct WeeklyBriefDocument: View {
     /// The day a bill guid was introduced (`BillsStore.introducedDate(forGUID:)`): a New bill's item shows NEW only
     /// when it was introduced inside the history-window setting, as its slip does (UX-29). None known by default.
     var introducedDate: (String) -> String? = { _ in nil }
+    /// The one chamber that passed a bill guid when only one has (`BillsStore.oneChamberPassage(forGUID:)`): a Passed
+    /// bill's item is stamped PASSED HOUSE or PASSED SENATE, as its slip is (UX-38). None known by default.
+    var oneChamberPassage: (String) -> PassedChamber? = { _ in nil }
     /// Scrolls the page to a section (the detail's `ScrollViewReader`).
     var scrollToSection: (WeeklyBriefPage.SectionID) -> Void = { _ in }
 
@@ -597,7 +601,8 @@ struct WeeklyBriefDocument: View {
                         item.billGuid.flatMap(introducedDate),
                         within: newStampWindow,
                         now: CongressCalendar.now()
-                    )
+                    ),
+                    passedChamber: item.billGuid.flatMap(oneChamberPassage)
                 )
             }
         }
@@ -705,6 +710,9 @@ struct WeeklyBriefItemView: View {
     /// The bill was introduced inside the history-window setting: only then may a New bill show NEW, as on its slip
     /// (UX-29, approved 2026-11-23). False when the day is not known; the docket line then reads without "New".
     var showsNewStamp = false
+    /// The one chamber that passed the bill when only one has: a Passed bill's stamp then reads PASSED HOUSE or PASSED
+    /// SENATE, read "Passed the House", as on its slip (UX-38, approved 2026-11-23). Nil when not known.
+    var passedChamber: PassedChamber? = nil
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -731,11 +739,20 @@ struct WeeklyBriefItemView: View {
                 vetoed: vetoed,
                 endedCongress: ended,
                 congressTag: item.olderCongressTag(at: now),
+                passedChamber: passedChamber,
                 showsNewStamp: showsNewStamp
             )
         }
         guard let status else { return nil }
-        return DocketLine(numbers: [], chamber: nil, status: status, vetoed: vetoed, endedCongress: ended, showsNewStamp: showsNewStamp)
+        return DocketLine(
+            numbers: [],
+            chamber: nil,
+            status: status,
+            vetoed: vetoed,
+            endedCongress: ended,
+            passedChamber: passedChamber,
+            showsNewStamp: showsNewStamp
+        )
     }
 
     private var memberAffiliation: String? {
