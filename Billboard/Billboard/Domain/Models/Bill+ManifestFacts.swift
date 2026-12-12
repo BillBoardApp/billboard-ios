@@ -31,6 +31,15 @@ nonisolated extension Bill {
         guard billStatus == .passed, !isVetoed else { return nil }
         return oneChamberPassage
     }
+
+    /// The bill went further than one chamber: it became law, was vetoed, or is Passed but not by one chamber alone
+    /// (`passedOneChamberOnly` is nil: both chambers passed it, or its row has no passage day yet). Its group then has
+    /// no congressional vote left (UX-38, approved 2026-11-23), so a companion that passed only one chamber does not
+    /// bring the group back to the Bills list (`BillboardQueueDerivation`), and as the group's status lead it reads
+    /// plain PASSED (`CompanionGroupIndex.statusLead`).
+    var wentPastOneChamber: Bool {
+        (billStatus.isPassedOutcome || isVetoed) && passedOneChamberOnly == nil
+    }
 }
 
 /// A chamber that passed a bill: the PASSED HOUSE and PASSED SENATE stamps (UX-38). Its own type, not

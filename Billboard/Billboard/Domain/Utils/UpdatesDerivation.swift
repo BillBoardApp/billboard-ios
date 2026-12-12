@@ -156,19 +156,25 @@ enum BillboardQueueDerivation {
                 && !isClosed(bill)
         }
 
-        /// A group's card, or nil when the group is not queued. A group is shown when any member is
-        /// in the history window, and hidden when any member is voted or dismissed or every member is
-        /// closed (`isClosed`: decided, except Passed by one chamber only). Its card is an open member's bill: the primary's when it is open and among
-        /// `members` (the store adds each visible bill's partner), else the first recent open member's,
-        /// else the first open member's. So a closed House bill does not hide its open Senate companion,
-        /// just as a closed Senate bill does not hide its open House companion.
+        /// A group's card, or nil when the group is not queued. A group is shown when any member is in the history
+        /// window, and hidden when any member is voted or dismissed or every member is closed (`isClosed`: decided,
+        /// except Passed by one chamber only). A member that passed only one chamber is closed too when another member
+        /// went further (`Bill.wentPastOneChamber`: became law, vetoed, or Passed by both chambers): the group has no
+        /// congressional vote left (UX-38, approved 2026-11-23), so it does not come back as a card stamped BECAME
+        /// LAW, VETOED or PASSED. A New or Updated member still opens such a group, as before.
+        ///
+        /// The card is an open member's bill: the primary's when it is open and among `members` (the store adds each
+        /// visible bill's partner), else the first recent open member's, else the first open member's. So a closed
+        /// House bill does not hide its open Senate companion, just as a closed Senate bill does not hide its open
+        /// House companion.
         func card(for group: BillCompanionGroup, members: [Bill], companions: CompanionGroupIndex) -> Bill? {
             let memberIDs = Set(members.map(\.id)).union(group.memberBillIDs)
             guard members.contains(where: isRecent),
                   !members.contains(where: isVoted),
                   dismissedBillIDs.isDisjoint(with: memberIDs),
                   members.contains(where: isEligible) else { return nil }
-            let open = members.filter { !isClosed($0) }
+            let groupWentFurther = members.contains(where: \.wentPastOneChamber)
+            let open = members.filter { !isClosed($0) && !(groupWentFurther && $0.passedOneChamberOnly != nil) }
             return open.first(where: { companions.memberGuid(for: $0) == group.primaryGuid })
                 ?? open.first(where: isRecent)
                 ?? open.first

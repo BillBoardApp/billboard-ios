@@ -81,6 +81,30 @@ final class OneChamberBillsTests: XCTestCase {
         return bill(guid, status: .passed, facts: facts(house: !senateBill, senate: senateBill), hoursAgo: hoursAgo, isPriority: isPriority, topic: topic)
     }
 
+    /// A Passed bill that both chambers passed, waiting for the President.
+    private func passedBoth(_ guid: String, hoursAgo: Double = 1) -> Bill {
+        bill(guid, status: .passed, facts: facts(house: true, senate: true), hoursAgo: hoursAgo)
+    }
+
+    /// A manifest row for `guid`, updated `daysAgo` days ago.
+    private func row(_ guid: String, status: String = "Passed", daysAgo: Double = 1, facts: BillsManifestItem.Facts = .empty) -> BillsManifestItem {
+        let locator = BillsService.deriveLocator(from: guid)
+        return BillsManifestItem(
+            guid: guid,
+            congress: locator?.congress,
+            billType: locator?.billType,
+            billID: locator?.billID,
+            updatedAt: ISO8601DateFormatter().string(from: Date().addingTimeInterval(-daysAgo * 24 * 60 * 60)),
+            subCategories: ["Energy"],
+            lifeAreas: [],
+            sponsors: [],
+            cosponsors: [],
+            title: "A bill",
+            billStatus: status,
+            facts: facts
+        )
+    }
+
     private func input(
         _ bills: [Bill],
         profile: UserProfile,
@@ -244,6 +268,71 @@ final class OneChamberBillsTests: XCTestCase {
         XCTAssertTrue(derive(bothDone, profile: reader, companions: companions).liveBoardItems.isEmpty)
         // A vote on either member hides the group.
         XCTAssertTrue(derive(ledBySenate, profile: reader, votes: [Self.senate: .voted(.yea)], companions: companions).liveBoardItems.isEmpty)
+    }
+
+    /// A member that passed only its own chamber does not bring its group back when the other member went further: it
+    /// became law, was vetoed, or passed both chambers. The group has no congressional vote left, so no card stamped
+    /// BECAME LAW, VETOED or PASSED comes back, and the badge stays at 0. Either member may be the one that passed one
+    /// chamber, and the other one's row is the later, which puts the group inside the window.
+    func testAGroupWhoseOtherMemberWentFurtherStaysOff() throws {
+        let companions = CompanionGroupIndex(groups: [Self.group])
+        let wentFurther: [(label: String, bill: (String) -> Bill)] = [
+            ("became law", { self.bill($0, status: .finalized, facts: self.facts(house: true, senate: true)) }),
+            ("vetoed", { self.bill($0, status: .passed, facts: self.facts(house: true, senate: true), vetoed: true) }),
+            ("passed both chambers", { self.passedBoth($0) })
+        ]
+        for further in wentFurther {
+            for (oneChamber, other) in [(Self.primary, Self.senate), (Self.senate, Self.primary)] {
+                let bills = [passed(oneChamber, hoursAgo: 30), further.bill(other)]
+                XCTAssertTrue(bills[1].wentPastOneChamber, further.label)
+                for profile in [reader, starter] {
+                    XCTAssertEqual(guids(derive(bills, profile: profile, companions: companions)), [], "\(other) \(further.label)")
+                    XCTAssertEqual(homeBadge(bills, profile: profile, companions: companions), 0, "\(other) \(further.label)")
+                }
+            }
+        }
+
+        // Each member passed only its own chamber: neither went further, so the group is open.
+        let eachOwn = [passed(Self.primary, hoursAgo: 30), passed(Self.senate)]
+        XCTAssertEqual(guids(derive(eachOwn, profile: reader, companions: companions)), [Self.primary])
+        // A member that failed is not further: its companion that passed its own chamber still opens the group.
+        let failed = [bill(Self.primary, status: .failed), passed(Self.senate, hoursAgo: 30)]
+        XCTAssertEqual(guids(derive(failed, profile: reader, companions: companions)), [Self.senate])
+        // A New or Updated member still opens the group, as before; the card reads its lead's PASSED.
+        let updated = [bill(Self.primary, status: .updated), passedBoth(Self.senate, hoursAgo: 3)]
+        let card = try XCTUnwrap(derive(updated, profile: reader, companions: companions).liveBoardItems.first)
+        XCTAssertEqual(card.bill.guid, Self.primary)
+        XCTAssertEqual(card.statusLead?.guid, Self.senate)
+        XCTAssertNil(card.passedChamber)
+    }
+
+    /// A lead that passed only its own chamber ties at Passed with an identical bill that passed both chambers, and
+    /// wins the tie when its row is stored later. It then reads plain PASSED, not PASSED HOUSE, since its identical
+    /// bill waits for the President; the lead stays the one the server's Weekly Brief ranking picks.
+    func testALeadThatPassedOneChamberReadsPassedWhenItsIdenticalBillPassedBoth() {
+        let companions = CompanionGroupIndex(groups: [Self.group])
+        func stamp(_ card: Bill, _ lead: CompanionStatusLead) -> StatusStamp.Kind? {
+            StatusStamp.Kind.docket(DocketStampInputs(bill: card, lead: lead, newWindow: .oneWeek, now: now))
+        }
+
+        // The primary passed only the House, stored later than the Senate bill that passed both chambers.
+        let primaryBills = [passed(Self.primary, hoursAgo: 1), passedBoth(Self.senate, hoursAgo: 30)]
+        let primaryLeads = companions.statusLead(for: Self.group, memberBills: primaryBills, now: now)
+        XCTAssertEqual(primaryLeads.guid, Self.primary, "the later row wins the tie")
+        XCTAssertNil(primaryLeads.passedChamber)
+        XCTAssertEqual(stamp(primaryBills[0], primaryLeads), .passed)
+
+        // The Senate bill passed only the Senate, stored later than the primary that passed both chambers.
+        let senateBills = [passedBoth(Self.primary, hoursAgo: 30), passed(Self.senate, hoursAgo: 1)]
+        let senateLeads = companions.statusLead(for: Self.group, memberBills: senateBills, now: now)
+        XCTAssertEqual(senateLeads.guid, Self.senate)
+        XCTAssertNil(senateLeads.passedChamber)
+        XCTAssertEqual(stamp(senateBills[0], senateLeads), .companionLead(number: "S. 456", status: .passed))
+
+        // Each passed only its own chamber: the lead reads its passage, as before.
+        let eachOwn = companions.statusLead(for: Self.group, memberBills: [passed(Self.primary, hoursAgo: 30), passed(Self.senate, hoursAgo: 1)], now: now)
+        XCTAssertEqual(eachOwn.guid, Self.senate)
+        XCTAssertEqual(eachOwn.passedChamber, .senate)
     }
 
     func testWhichBillsThatPassedOneChamberStayOff() {
@@ -523,5 +612,104 @@ final class OneChamberBillsTests: XCTestCase {
         let first = try XCTUnwrap(derive(bills, profile: reader).liveBoardItems.first)
         XCTAssertEqual(first.bill.guid, "BILLS-119s2")
         XCTAssertEqual(BillDetail.Mode(opening: first.type), .full)
+    }
+
+    // MARK: - (j) Their bills, the Weekly Brief and Updates
+
+    /// The store answers the one chamber that passed a bill by guid from its manifest row, for a bill outside the
+    /// window and for a text-version guid too; else from a loaded copy of the bill; nil when both chambers passed it,
+    /// for a simple resolution, and when nothing says.
+    func testTheStoreAnswersABillsPassageByGuid() async throws {
+        let scope = "one-chamber-tests-\(UUID().uuidString)"
+        addTeardownBlock { BillsStore.clearCachedBills(scope: scope) }
+        let service = FakeBillsService()
+        service.cachedManifest = []
+        service.manifestResults = [.success([
+            row("BILLS-119hr77", daysAgo: 200, facts: facts(house: true)),
+            row(Self.senate, facts: facts(senate: true)),
+            row("BILLS-119hr6", facts: facts(house: true, senate: true)),
+            row("BILLS-119hres7", facts: facts(house: true)),
+            row("BILLS-119hr9", facts: facts())
+        ])]
+        let store = BillsStore(bills: [], cacheScope: scope, service: service, preferencesService: FakePreferencesService())
+        await store.load(loadFullManifest: true, historyWindow: .oneWeek)
+        XCTAssertNil(store.bill(forGUID: "BILLS-119hr77"), "precondition: the row is outside the window, so no bill is held")
+
+        XCTAssertEqual(store.oneChamberPassage(forGUID: "BILLS-119hr77"), .house)
+        XCTAssertEqual(store.oneChamberPassage(forGUID: " BILLS-119hr77eh "), .house, "a text version stands for its bill")
+        XCTAssertEqual(store.oneChamberPassage(forGUID: Self.senate), .senate)
+        XCTAssertNil(store.oneChamberPassage(forGUID: "BILLS-119hr6"), "both chambers passed it")
+        XCTAssertNil(store.oneChamberPassage(forGUID: "BILLS-119hres7"), "a simple resolution")
+        XCTAssertNil(store.oneChamberPassage(forGUID: "BILLS-119hr9"), "its row has no passage day")
+        XCTAssertNil(store.oneChamberPassage(forGUID: "BILLS-119hr1"), "no row")
+        XCTAssertNil(store.oneChamberPassage(forGUID: ""))
+        await settleBillsCache(scope: scope)
+
+        let held = BillsStore(bills: [passed(Self.senate)], service: FakeBillsService(), preferencesService: FakePreferencesService())
+        XCTAssertEqual(held.oneChamberPassage(forGUID: Self.senate), .senate, "a loaded copy says it")
+    }
+
+    /// Their bills on a member's page, the Weekly Brief's bills and Updates rows stamp PASSED HOUSE as the slips do
+    /// ("everywhere a status shows"), read "Passed the House". VETOED stands over it, and without a known passage the
+    /// stamp reads PASSED as before.
+    func testTheirBillsTheBriefAndUpdatesReadThePassage() {
+        func recordBill(vetoed: Bool = false) -> MemberRecordBill {
+            MemberRecordBill(
+                guid: "BILLS-119hr12", congress: 119, typeCode: "hr", number: "H.R. 12", title: "Extends a school meals program", status: .passed, vetoed: vetoed
+            )
+        }
+        XCTAssertEqual(
+            CongressMemberRecordBillRow(bill: recordBill(), now: now, passedChamber: .house).accessibilityLabel,
+            "House bill 12, Extends a school meals program. Passed the House."
+        )
+        XCTAssertEqual(CongressMemberRecordBillRow(bill: recordBill(), now: now).accessibilityLabel, "House bill 12, Extends a school meals program. Passed.")
+        XCTAssertEqual(
+            CongressMemberRecordBillRow(bill: recordBill(vetoed: true), now: now, passedChamber: .house).accessibilityLabel,
+            "House bill 12, Extends a school meals program. Vetoed."
+        )
+
+        let item = WeeklyDigestItem(
+            id: "bill|77",
+            kind: .bill,
+            title: "Rural Broadband Access Act",
+            eyebrow: "Passed Nov 18",
+            summary: "Passed the House.",
+            detail: nil,
+            reason: nil,
+            accent: .attention,
+            billState: .passed,
+            billGuid: "BILLS-119hr77",
+            primaryMemberBioguideID: nil
+        )
+        let briefItem = WeeklyBriefItemView(item: item, now: now, passedChamber: .house).accessibilityText
+        XCTAssertTrue(briefItem.contains("House bill 77. Passed the House. "), briefItem)
+        XCTAssertTrue(WeeklyBriefItemView(item: item, now: now).accessibilityText.contains("House bill 77. Passed. "))
+
+        // The brief's page asks the passage by the item's guid.
+        let digest = WeeklyDigest(
+            id: "2026-11-15",
+            title: "Your week in Congress",
+            summary: "One bill.",
+            weekStart: now.addingTimeInterval(-6 * 24 * 60 * 60),
+            weekEnd: now,
+            publishedAt: now,
+            source: .remote,
+            isRead: false,
+            stats: [],
+            sections: [WeeklyDigestSection(kind: .needsAttention, title: "Needs Your Attention", subtitle: nil, items: [item])]
+        )
+        let page = AccessibilityTreeText.text(
+            of: NavigationStack { WeeklyBriefDocument(digest: digest, oneChamberPassage: { $0 == "BILLS-119hr77" ? .house : nil }) },
+            size: CGSize(width: 390, height: 3000)
+        )
+        XCTAssertTrue(page.contains("House bill 77. Passed the House. "), page)
+
+        let updatesRow = RecentActionsStoreTests.row("r1", actionText: "Received in the Senate")
+        let stamped = UpdatesBillRow(item: updatesRow, passedChamber: .house, now: now)
+        XCTAssertEqual(stamped.docketLine.accessibilityText, "House bill 77. Passed the House.")
+        XCTAssertTrue(stamped.accessibilityText.hasPrefix("Rural Broadband Access Act. House bill 77. Passed the House. Received in the Senate"))
+        XCTAssertEqual(UpdatesBillRow(item: updatesRow, now: now).docketLine.accessibilityText, "House bill 77. Passed.")
+        let vetoedRow = RecentActionsStoreTests.row("r2", vetoed: true, actionText: "Vetoed by President")
+        XCTAssertEqual(UpdatesBillRow(item: vetoedRow, passedChamber: .house, now: now).docketLine.accessibilityText, "House bill 77. Vetoed.")
     }
 }

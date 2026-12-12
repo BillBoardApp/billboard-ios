@@ -12,10 +12,10 @@ import SwiftUI
 /// status stamp, a decided bill's included), the plain-language title, the official "To…" title in upright
 /// New York, "In the news" with its reason, the last-updated time, and the double rule. For a companion
 /// group (APPF-23) the docket line has every member's number and the group's status lead ("S. 456 PASSED"). A Passed
-/// bill, or lead, that has passed only one chamber is stamped PASSED HOUSE or PASSED SENATE (UX-38). A vetoed bill, or a group whose lead is vetoed, is stamped VETOED (project decision 2026-11-19). A bill whose
-/// Congress ended without becoming law (REL-46) has the note under its titles, in the caption face in `ink3`, with how
-/// far a passed bill got ("Passed the House only.") above it; a New or Updated one is stamped ENDED WITH THE 119TH
-/// CONGRESS.
+/// bill, or lead, that has passed only one chamber is stamped PASSED HOUSE or PASSED SENATE (UX-38). A vetoed bill,
+/// or a group whose lead is vetoed, is stamped VETOED (project decision 2026-11-19). A bill whose Congress ended
+/// without becoming law (REL-46) has the note under its titles, in the caption face in `ink3`, with how far a passed
+/// bill got ("Passed the House only.") above it; a New or Updated one is stamped ENDED WITH THE 119TH CONGRESS.
 struct BillFrontMatter: View {
     /// What the front matter shows, worked out from the bill so it can be drawn and tested without a store.
     struct Content: Equatable {

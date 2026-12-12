@@ -46,9 +46,14 @@ struct UpdatesActionDate: Equatable {
 /// reader's vote, the day they voted and Watching, and, after a Yea or a Nay, the line saying how long before the
 /// chamber's roll call they voted (UX-41 concept 2; both `caption`, `ink2`: no vote colour, the same for every
 /// outcome; an Abstain row has no timing line, decided 2026-12-04), over a hairline. No line limits at accessibility
-/// sizes. One VoiceOver element: "Rural Broadband Access Act. House bill 77. Passed. Passed the House, November 19.
-/// You voted Yea on October 26. You voted 24 days before the House did." It opens the bill with the vote panel
+/// sizes. One VoiceOver element: "Rural Broadband Access Act. House bill 77. Passed. Presented to President, November
+/// 19. You voted Yea on October 26. You voted 24 days before the House did." It opens the bill with the vote panel
 /// (`NotificationsView`).
+///
+/// A Passed bill that has passed only one chamber is stamped PASSED HOUSE or PASSED SENATE, as everywhere a status
+/// shows (`passedChamber`, UX-38, approved 2026-11-23): plain PASSED would read as finished, and a vote from the Bills
+/// list brings such a bill here. When the row's action is that passage, the row says it twice, in the stamp and in
+/// what happened: "House bill 77. Passed the House. Passed the House, November 19."
 struct UpdatesBillRow: View {
     let item: RecentAction
     /// The vote the row shows (`RecentActionsStore.shown`): this device's, else the server's.
@@ -59,6 +64,9 @@ struct UpdatesBillRow: View {
     var isVoteUnsaved = false
     /// Whether the row says Watching (`RecentActionsStore.shown`).
     var isWatched = false
+    /// The one chamber that passed the row's bill when only one has (`BillsStore.oneChamberPassage(forGUID:)`): a
+    /// Passed bill's stamp then reads PASSED HOUSE or PASSED SENATE. Nil when not known.
+    var passedChamber: PassedChamber? = nil
     /// Decides the older-Congress tag, the ended stamp (REL-46) and whether the date needs its year. The past-Congress
     /// rules' clock by default (`CongressCalendar.now()`), which the tests pin.
     var now: Date = CongressCalendar.now()
@@ -109,9 +117,9 @@ struct UpdatesBillRow: View {
         return VoteTimingFormatting.timingLine(after: vote, chamber: timing.chamber, daysBefore: timing.daysBefore)
     }
 
-    /// The docket line: the number, an older bill's Congress and only an outcome's stamp (Passed, Failed, Became law,
-    /// Vetoed) or the ended stamp. New and Updated are not stamped: the row is news about the bill, not its state on
-    /// the Bills list.
+    /// The docket line: the number, an older bill's Congress and only an outcome's stamp (Passed, or Passed House or
+    /// Passed Senate for a bill that passed one chamber, Failed, Became law, Vetoed) or the ended stamp. New and
+    /// Updated are not stamped: the row is news about the bill, not its state on the Bills list.
     var docketLine: DocketLine {
         let ended = item.endedCongress(at: now)
         let stamped = item.billStatus.flatMap { status in
@@ -122,7 +130,8 @@ struct UpdatesBillRow: View {
             status: stamped,
             vetoed: item.vetoed,
             endedCongress: ended,
-            congressTag: item.olderCongressTag(at: now)
+            congressTag: item.olderCongressTag(at: now),
+            passedChamber: passedChamber
         )
     }
 
@@ -140,8 +149,8 @@ struct UpdatesBillRow: View {
         Self.caption(vote: vote, isWatched: isWatched, voteDay: voteDay)
     }
 
-    /// "Rural Broadband Access Act. House bill 77. Passed. Passed the House, November 19. You voted Yea on October 26.
-    /// Watching. You voted 24 days before the House did."
+    /// "Rural Broadband Access Act. House bill 77. Passed. Presented to President, November 19. You voted Yea on
+    /// October 26. Watching. You voted 24 days before the House did."
     var accessibilityText: String {
         let action = actionText.spoken
         return SpokenSentences.join([
