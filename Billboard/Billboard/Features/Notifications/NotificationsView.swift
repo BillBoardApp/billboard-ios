@@ -332,7 +332,7 @@ extension NotificationsView {
         case loading
         /// Nothing followed or watched, and this week's check found no brief: one quiet line on how to get one.
         case howToGetOne
-        /// COULDN'T LOAD with Retry, when there is no brief to show.
+        /// COULDN'T LOAD with Try again, when there is no brief to show.
         case failed(message: String)
     }
 
