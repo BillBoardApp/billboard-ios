@@ -88,6 +88,21 @@ final class FinalizedStatusTests: XCTestCase {
         XCTAssertEqual(badge([law, passed, open]), 1)
     }
 
+    /// A Passed bill that has passed only the House is still open (UX-38, approved 2026-11-23): it is listed and counts as
+    /// PASSED HOUSE, while the Passed bill whose row says nothing of its passage, and the law, stay off.
+    func testAPassedBillThatPassedOneChamberIsQueuedWithoutGroups() {
+        let law = bill("BILLS-119hr1", .finalized)
+        let passed = bill("BILLS-119hr2", .passed)
+        let open = bill("BILLS-119hr3", .new)
+        var oneChamber = bill("BILLS-119hr4", .passed)
+        oneChamber.manifestFacts = BillsManifestItem.Facts(introducedDate: "2026-09-02", passedHouseOn: "2026-11-18")
+
+        let snapshot = queue([law, passed, open, oneChamber])
+
+        XCTAssertEqual(snapshot.pendingBills.map(\.guid), ["BILLS-119hr3", "BILLS-119hr4"])
+        XCTAssertEqual(badge([law, passed, open, oneChamber]), 2)
+    }
+
     func testALawInNoGroupIsNotQueuedWithGroups() {
         // With a companion index the queue takes the grouped path; a bill in no group is checked on its own.
         let law = bill("BILLS-119hr1", .finalized)

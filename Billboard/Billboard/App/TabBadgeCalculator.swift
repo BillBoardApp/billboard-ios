@@ -2,9 +2,10 @@ import Foundation
 
 /// Badge counts for the tab bar: the stamped cards on the Bills tab and what is new on Updates. `TabsBar` computes them
 /// off the main actor from a snapshot of its stores. The Bills badge counts the cards the list shows that carry NEW
-/// (introduced inside the history-window setting), UPDATED or a group lead's PASSED, never a ceremonial resolution's
-/// (UX-29, `BillsListBadge`); for a profile that follows no topics or life areas, among the starter feed's cards (spec D
-/// 2.5.4): at most `StarterFeed.cardLimit`, the same ones the list shows.
+/// (introduced inside the history-window setting), UPDATED, or passed a chamber (PASSED HOUSE, a group lead's "S. 456
+/// PASSED SENATE" or PASSED), never a ceremonial resolution's (UX-29 and UX-38, `BillsListBadge`), for any feed (the
+/// topic feed, or the starter feed for a profile that follows no topics or life areas, spec D 2.5.4) only among the
+/// cards inside the list's cap (`BillsListCap`): the same ones the list shows.
 nonisolated enum TabBadgeCalculator {
     struct Snapshot: Sendable {
         let activeManifestBills: [Bill]
@@ -60,8 +61,8 @@ nonisolated enum TabBadgeCalculator {
         }
     }
 
-    /// The Bills badge, through `BillboardQueueDerivation.badgeCount`, which builds the list's cards (the starter
-    /// feed's eligibility, order and cap included) exactly as `BillBoardDerivedCollections` does.
+    /// The Bills badge, through `BillboardQueueDerivation.badgeCount`, which builds the list's cards (each feed's
+    /// eligibility and order, and the cap for the list's window) exactly as `BillBoardDerivedCollections` does.
     private static func computeHomeBadgeCount(for snapshot: Snapshot) -> Int {
         let bills = snapshot.activeManifestBills
         let voteLookup = voteLookup(for: snapshot.voteStatesByBillID)

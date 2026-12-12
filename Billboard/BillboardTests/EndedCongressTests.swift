@@ -428,7 +428,11 @@ final class EndedCongressTests: XCTestCase {
         let old = bill("hr", .new, congress: 119, number: 1)
         let oldUpdated = bill("hr", .updated, congress: 119, number: 2)
         let current = bill("hr", .new, congress: 120, number: 3)
-        let bills = [old, oldUpdated, current]
+        // A 119th bill that has passed only the House is open to the list while the 119th is in office (UX-38), and
+        // past once it ends, like every other 119th bill.
+        var passedHouse = bill("hr", .passed, congress: 119, number: 4)
+        passedHouse.manifestFacts = BillsManifestItem.Facts(passedHouseOn: "2026-12-16")
+        let bills = [old, oldUpdated, current, passedHouse]
         let noVotes: (String) -> VoteState = { _ in .unknown }
 
         func pending(_ congress: Int, companions: CompanionGroupIndex = .empty) -> [String] {
@@ -443,13 +447,21 @@ final class EndedCongressTests: XCTestCase {
                 currentCongress: congress
             ).pendingBills.compactMap(\.guid)
         }
-        XCTAssertEqual(pending(119), ["BILLS-119hr1", "BILLS-119hr2", "BILLS-120hr3"], "before the changeover")
+        XCTAssertEqual(pending(119), ["BILLS-119hr1", "BILLS-119hr2", "BILLS-120hr3", "BILLS-119hr4"], "before the changeover")
         XCTAssertEqual(pending(120), ["BILLS-120hr3"], "ungrouped")
 
         // Grouped: an ended group is closed; a group of the Congress in office stays.
         let oldGroup = BillCompanionGroup(primaryGuid: "BILLS-119hr1", memberGuids: ["BILLS-119hr1", "BILLS-119hr2"], relationship: "identical")
         XCTAssertEqual(pending(120, companions: CompanionGroupIndex(groups: [oldGroup])), ["BILLS-120hr3"], "grouped")
-        XCTAssertEqual(pending(119, companions: CompanionGroupIndex(groups: [oldGroup])), ["BILLS-119hr1", "BILLS-120hr3"])
+        XCTAssertEqual(pending(119, companions: CompanionGroupIndex(groups: [oldGroup])), ["BILLS-119hr1", "BILLS-120hr3", "BILLS-119hr4"])
+
+        // The bill that passed the House, in a group of its own: its card while the 119th is in office, none after.
+        let passedGroup = BillCompanionGroup(primaryGuid: "BILLS-119hr4", memberGuids: ["BILLS-119hr4", "BILLS-119s4"], relationship: "identical")
+        XCTAssertEqual(
+            pending(119, companions: CompanionGroupIndex(groups: [passedGroup])),
+            ["BILLS-119hr1", "BILLS-119hr2", "BILLS-120hr3", "BILLS-119hr4"]
+        )
+        XCTAssertEqual(pending(120, companions: CompanionGroupIndex(groups: [passedGroup])), ["BILLS-120hr3"], "grouped, after the changeover")
     }
 
     func testWideningStopsOnceTheWindowReachesTheCongresssStart() {

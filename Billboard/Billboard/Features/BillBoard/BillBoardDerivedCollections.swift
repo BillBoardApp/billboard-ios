@@ -9,8 +9,7 @@ struct BillBoardDerivedCollections: Sendable {
     let watchList: [Bill]
     let votedRecent: [Bill]
     let passedSubscribed: [Bill]
-    /// The list is the starter feed (spec D 2.5.4): ordered for it and capped at
-    /// `StarterFeed.cardLimit` cards.
+    /// The list is the starter feed (spec D 2.5.4): ordered for it. Every list is capped (`BillsListCap`).
     var isStarterFeed: Bool = false
 
     static let empty = BillBoardDerivedCollections(
@@ -68,7 +67,8 @@ struct BillBoardDerivedCollections: Sendable {
             bills: bills,
             companions: companions,
             profile: userProfile,
-            isStarterFeed: isStarterFeed
+            isStarterFeed: isStarterFeed,
+            historyWindow: historyWindow
         )
         let pendingBills = liveBoardItems.map(\.bill)
         let watchList = companions.collapsed(bills.filter { $0.userWatched }).sorted { a, b in
@@ -131,8 +131,10 @@ struct BillBoardDerivedCollections: Sendable {
         }
     }
 
-    /// The Bills list's cards in its order: Home order (`boardItems`) with the ceremonial resolutions last
-    /// (`ceremonialLast`), or for the starter feed its order and cap (`starterFeedItems`). The list and the badge
+    /// The Bills list's cards in its order and inside its cap: Home order (`boardItems`) in the plain tiers
+    /// (`plainTiers`), or for the starter feed its order (`starterFeedItems`), then at most
+    /// `BillsListCap.limit(for: historyWindow)` cards, so the cut takes the ceremonial resolutions first. `historyWindow`
+    /// is the window the list shows (the session may have widened it). The list and the badge
     /// (`BillboardQueueDerivation.badgeCount`) both take their cards from here, so the badge counts the cards the list
     /// shows.
     nonisolated static func listItems(
@@ -140,31 +142,38 @@ struct BillBoardDerivedCollections: Sendable {
         bills: [Bill],
         companions: CompanionGroupIndex,
         profile: UserProfile,
-        isStarterFeed: Bool
+        isStarterFeed: Bool,
+        historyWindow: BillboardHistoryWindow
     ) -> [BillBoardItem] {
         let ranked = boardItems(cards: cards, bills: bills, companions: companions)
-        return isStarterFeed ? starterFeedItems(ranked, profile: profile) : ceremonialLast(ranked)
+        let ordered = isStarterFeed ? starterFeedItems(ranked, profile: profile) : plainTiers(ranked)
+        return Array(ordered.prefix(BillsListCap.limit(for: historyWindow)))
     }
 
-    /// `items` with the cards of ceremonial resolutions (`Bill.isCeremonial`, the card's bill) after every other card,
-    /// each part in its own order (UX-29, approved 2026-11-23): a ceremonial resolution in the news still comes after
-    /// the newest plain bill.
-    nonisolated static func ceremonialLast(_ items: [BillBoardItem]) -> [BillBoardItem] {
+    /// `items`, in Home order, in the Bills list's plain tiers (UX-38 and UX-29, approved 2026-11-23): the cards that
+    /// passed a chamber (`BillBoardItem.passedChamber`) first, then every other card, which Home order already puts in
+    /// the news first and then newest, and the ceremonial resolutions (`Bill.isCeremonial`, the card's bill) last, even
+    /// one that passed a chamber or is in the news. Each tier keeps Home order. Never by vote count (INT-11) and never
+    /// by party.
+    nonisolated static func plainTiers(_ items: [BillBoardItem]) -> [BillBoardItem] {
+        var passed: [BillBoardItem] = []
         var plain: [BillBoardItem] = []
         var ceremonial: [BillBoardItem] = []
         for item in items {
             if item.bill.isCeremonial {
                 ceremonial.append(item)
+            } else if item.passedChamber != nil {
+                passed.append(item)
             } else {
                 plain.append(item)
             }
         }
-        return plain + ceremonial
+        return passed + plain + ceremonial
     }
 
     /// Home items for the queue's cards in Home order. Without groups: one per bill, ranked by
-    /// `rankBillsForBoard`. With groups: see `groupedBoardItems`. The Bills list puts the ceremonial
-    /// resolutions last (`listItems`).
+    /// `rankBillsForBoard`. With groups: see `groupedBoardItems`. The Bills list puts them in its tiers
+    /// (`listItems`).
     nonisolated static func boardItems(cards: [Bill], bills: [Bill], companions: CompanionGroupIndex) -> [BillBoardItem] {
         guard companions.isEmpty else {
             return groupedBoardItems(cards: cards, bills: bills, companions: companions)
@@ -220,14 +229,16 @@ struct BillBoardDerivedCollections: Sendable {
         }
     }
 
-    /// The starter feed's list (spec D 2.5.4) from Home-ranked items: bills with an active priority
-    /// first, then bills by members the profile follows (sponsor or cosponsor, any member of a group),
-    /// then the rest, and the ceremonial resolutions last (UX-29, `ceremonialLast`), each part in Home order; at most
-    /// `StarterFeed.cardLimit` cards, so a ceremonial resolution shows only when fewer other cards fill the list.
+    /// The starter feed's order (spec D 2.5.4) from Home-ranked items: the cards that passed a chamber first, as on
+    /// every Bills list (UX-38, `plainTiers`), then bills with an active priority, then bills by members the profile
+    /// follows (sponsor or cosponsor, any member of a group), then the rest, and the ceremonial resolutions last (UX-29),
+    /// each part in Home order. The list's cap (`listItems`) then keeps the first cards, so a ceremonial resolution
+    /// shows only when fewer other cards fill the list.
     nonisolated static func starterFeedItems(_ items: [BillBoardItem], profile: UserProfile) -> [BillBoardItem] {
         func bills(of item: BillBoardItem) -> [Bill] {
             item.memberBills.isEmpty ? [item.bill] : item.memberBills
         }
+        var passed: [BillBoardItem] = []
         var priority: [BillBoardItem] = []
         var followedMember: [BillBoardItem] = []
         var rest: [BillBoardItem] = []
@@ -236,6 +247,8 @@ struct BillBoardDerivedCollections: Sendable {
             let itemBills = bills(of: item)
             if item.bill.isCeremonial {
                 ceremonial.append(item)
+            } else if item.passedChamber != nil {
+                passed.append(item)
             } else if itemBills.contains(where: \.hasActivePriority) {
                 priority.append(item)
             } else if itemBills.contains(where: { $0.matchesSubscribedMembers(profile) }) {
@@ -244,13 +257,13 @@ struct BillBoardDerivedCollections: Sendable {
                 rest.append(item)
             }
         }
-        return Array((priority + followedMember + rest + ceremonial).prefix(StarterFeed.cardLimit))
+        return passed + priority + followedMember + rest + ceremonial
     }
 
     /// Bills the user skipped that would be back on the Bills list if put back (the Skipped tile in
     /// Search bills, spec D 2.1.2): cards of the loaded window that are hidden only by a dismissal,
-    /// in Home order with the ceremonial resolutions last, without the starter feed's cap. A card the user abstained on (any of its guids
-    /// in `abstainedGuids`) is not a skip and is left out.
+    /// in Home order in the Bills list's plain tiers (`plainTiers`), without the list's cap. A card the user abstained on
+    /// (any of its guids in `abstainedGuids`) is not a skip and is left out.
     nonisolated static func skippedItems(from input: Input) -> [BillBoardItem] {
         guard !input.dismissedBillIDs.isEmpty else { return [] }
         let voteLookup = Self.voteLookup(for: input.voteStatesByBillID)
@@ -264,7 +277,7 @@ struct BillBoardDerivedCollections: Sendable {
             voteLookup: voteLookup,
             starterFeedEnabled: input.starterFeedEnabled
         )
-        let items = ceremonialLast(boardItems(cards: undismissed.pendingBills, bills: input.bills, companions: input.companions))
+        let items = plainTiers(boardItems(cards: undismissed.pendingBills, bills: input.bills, companions: input.companions))
         return items.filter { item in
             var ids: Set<UUID> = [item.id, item.bill.id]
             ids.formUnion(item.memberBills.map(\.id))
@@ -293,7 +306,8 @@ struct BillBoardDerivedCollections: Sendable {
     }
 
     /// A decided bill (Passed, Became law or Failed) is a `.passed` item, an updated one asks for a new
-    /// vote. Every item's bill opens with the vote bar (`BillDetail.Mode(opening:)`).
+    /// vote. The only decided card the list shows is a bill that passed one chamber (UX-38). Every item's bill opens
+    /// with the vote bar (`BillDetail.Mode(opening:)`).
     nonisolated static func boardItemType(for bill: Bill) -> BillBoardItem.ItemType {
         switch bill.billStatus {
         case .passed, .finalized, .failed:
@@ -331,11 +345,12 @@ extension BillBoardDerivedCollections.Input {
 
 // MARK: - The Bills badge (UX-29)
 
-/// The Bills badge (UX-29, approved 2026-11-23): the cards on the Bills list that carry a stamp it counts, NEW on a
-/// bill introduced inside the history-window setting, UPDATED, or a group's lead that passed a chamber, whichever
-/// member is the primary (`StatusStamp.Kind.countsOnBillsBadge`), and never a ceremonial resolution's card. Each card's
-/// stamp is its slip's (`DocketStampInputs`, from the card's bill or its group's status lead), so the badge agrees with
-/// what the list stamps.
+/// The Bills badge (UX-29 and UX-38, approved 2026-11-23): the cards on the Bills list, inside its cap, that carry a
+/// stamp it counts, NEW on a bill introduced inside the history-window setting, UPDATED, or passed a chamber (PASSED
+/// HOUSE, "S. 456 PASSED SENATE", or a group's lead that passed, whichever member is the primary;
+/// `StatusStamp.Kind.countsOnBillsBadge`), and never a ceremonial resolution's card. Each card's stamp is its slip's
+/// (`DocketStampInputs`, from the card's bill or its group's status lead), so the badge agrees with what the list
+/// stamps.
 nonisolated enum BillsListBadge {
     /// How many of `items`, the list's cards, the badge counts.
     static func count(_ items: [BillBoardItem], newWindow: BillboardHistoryWindow, now: Date) -> Int {

@@ -479,7 +479,9 @@ final class FoundationComponentRenderTests: XCTestCase {
     private static let allStamps: [StatusStamp.Kind] = [
         .new, .updated, .passed, .failed, .vetoed, .becameLaw, .verified, .notVerified, .sealed, .unread,
         .allCaughtUp, .nothingYet, .notFound, .couldNotLoad, .companionLead(number: "S. 456", status: .passed),
-        .companionLead(number: "H.R. 10", status: .failed, vetoed: true), .ended(congress: 119)
+        .companionLead(number: "H.R. 10", status: .failed, vetoed: true), .ended(congress: 119),
+        // A bill, or a group's lead, that has passed only one chamber (UX-38).
+        .passedChamber(.house), .passedChamber(.senate), .companionLead(number: "S. 456", status: .passed, passedChamber: .senate)
     ]
 
     func testStampsRenderEveryKindInEveryLook() throws {
@@ -548,6 +550,16 @@ final class FoundationComponentRenderTests: XCTestCase {
         XCTAssertEqual(StatusStamp.Kind.companionLead(number: "H.R. 10", status: .failed, vetoed: true).word, "H.R. 10 Vetoed")
         XCTAssertEqual(StatusStamp.Kind.companionLead(number: "H.R. 10", status: .passed, vetoed: true).spokenWord, "House bill 10 vetoed")
         XCTAssertTrue(StatusStamp.Kind.companionLead(number: "H.R. 10", status: .finalized, vetoed: true).isDoubleRuled)
+        // PASSED HOUSE and PASSED SENATE (UX-38, approved 2026-11-23): the Passed colour, single-ruled.
+        XCTAssertEqual(StatusStamp.Kind.passedChamber(.house).word, "Passed House")
+        XCTAssertEqual(StatusStamp.Kind.passedChamber(.senate).word, "Passed Senate")
+        XCTAssertEqual(StatusStamp.Kind.passedChamber(.house).paletteToken, BillboardPalette.statusPassed)
+        XCTAssertFalse(StatusStamp.Kind.passedChamber(.senate).isDoubleRuled)
+        XCTAssertEqual(StatusStamp.Kind.companionLead(number: "S. 456", status: .passed, passedChamber: .senate).word, "S. 456 Passed Senate")
+        XCTAssertEqual(
+            StatusStamp.Kind.companionLead(number: "S. 456", status: .passed, passedChamber: .senate).paletteToken,
+            BillboardPalette.statusPassed
+        )
 
         let strings = AccessibilityTreeText.strings(of: VStack {
             ForEach(Array(Self.allStamps.enumerated()), id: \.offset) { _, kind in
@@ -556,7 +568,8 @@ final class FoundationComponentRenderTests: XCTestCase {
         })
         for expected in ["New", "Updated", "Passed", "Failed", "Vetoed", "Became law", "Verified", "Not verified", "Sealed", "Unread",
                          "All caught up", "Nothing yet", "Not found", "Couldn't load", "Senate bill 456 passed",
-                         "House bill 10 vetoed", "Ended with the 119th Congress"] {
+                         "House bill 10 vetoed", "Ended with the 119th Congress", "Passed the House", "Passed the Senate",
+                         "Senate bill 456 passed the Senate"] {
             XCTAssertTrue(strings.contains(expected), "\(expected) in \(strings)")
         }
         XCTAssertFalse(strings.contains("BECAME LAW"), "VoiceOver hears words, not capitals")
@@ -575,6 +588,9 @@ final class FoundationComponentRenderTests: XCTestCase {
                 DocketLine(number: "H.R. 131", status: .failed, vetoed: true)
                 DocketLine(numbers: ["S. 10", "H.R. 10"], chamber: nil, status: .passed, vetoed: true, companionLead: "H.R. 10")
                 DocketLine(number: "H.R. 4521", status: .updated, endedCongress: 119)
+                // Passed one chamber only (UX-38): a bill, and a pair led by its Senate member.
+                DocketLine(number: "H.R. 77", status: .passed, passedChamber: .house)
+                DocketLine(numbers: ["H.R. 10", "S. 10"], chamber: nil, status: .passed, companionLead: "S. 10", passedChamber: .senate)
             }
         }
     }
@@ -599,6 +615,19 @@ final class FoundationComponentRenderTests: XCTestCase {
             width: 260
         )
         XCTAssertGreaterThan(narrow.height, 30, "stacked when the line does not fit")
+        // The longest lead a bill that passed one chamber gives (UX-38) stacks too, and at AX5 its stamp wraps under
+        // the numbers rather than truncating.
+        let passedLead = DocketLine(
+            numbers: ["H.Con.Res. 1001", "S.Con.Res. 1002"], chamber: nil, status: .passed, companionLead: "S.Con.Res. 1002", passedChamber: .senate
+        )
+        XCTAssertGreaterThan(try draw(passedLead, .light, width: 260).height, 30, "stacked when the line does not fit")
+        let numbersOnly = try draw(
+            DocketLine(numbers: ["H.Con.Res. 1001", "S.Con.Res. 1002"], chamber: nil, status: nil), Look(size: .accessibility5), width: 343
+        )
+        let stamp = try draw(StatusStamp(.companionLead(number: "S.Con.Res. 1002", status: .passed, passedChamber: .senate)), Look(size: .accessibility5), width: 343)
+        XCTAssertGreaterThanOrEqual(
+            try draw(passedLead, Look(size: .accessibility5), width: 343).height, numbersOnly.height + stamp.height, "stacked at AX5"
+        )
     }
 
     func testTheDocketLineIsOneSpokenElement() {
@@ -629,6 +658,12 @@ final class FoundationComponentRenderTests: XCTestCase {
             "Senate bill 10 and House bill 10. House bill 10 vetoed."
         )
         XCTAssertEqual(DocketLine(number: "H.R. 77", status: .finalized, vetoed: true).accessibilityText, "House bill 77. Became law.")
+        // A bill that has passed only one chamber (UX-38), and a pair led by such a member.
+        XCTAssertEqual(DocketLine(number: "H.R. 77", status: .passed, passedChamber: .house).accessibilityText, "House bill 77. Passed the House.")
+        XCTAssertEqual(
+            DocketLine(numbers: ["H.R. 900", "S. 456"], chamber: nil, status: .passed, companionLead: "S. 456", passedChamber: .senate).accessibilityText,
+            "House bill 900 and Senate bill 456. Senate bill 456 passed the Senate."
+        )
         XCTAssertEqual(DocketLine.chamber(forBillNumber: "H.R. 1"), .house)
         XCTAssertEqual(DocketLine.chamber(forBillNumber: "H.Con.Res. 3"), .house)
         XCTAssertEqual(DocketLine.chamber(forBillNumber: "S.J.Res. 21"), .senate)

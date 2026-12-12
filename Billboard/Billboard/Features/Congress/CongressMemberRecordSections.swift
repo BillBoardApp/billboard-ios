@@ -16,7 +16,8 @@ struct CongressMemberRecordSections: View {
     /// Read only once the record has loaded (the rows' "You voted" and the voted-alike line): a page whose record never
     /// loads needs no vote store.
     @EnvironmentObject private var voteStore: BillVoteStore
-    /// Read only for Their bills' rows: the day each bill was introduced, for NEW (UX-29).
+    /// Read only for Their bills' rows: the day each bill was introduced, for NEW (UX-29), and the one chamber that
+    /// passed it, for PASSED HOUSE (UX-38).
     @EnvironmentObject private var billsStore: BillsStore
     /// The history-window setting: a New bill's row shows NEW only when it was introduced inside it (UX-29).
     @Environment(\.billNewStampWindow) private var newStampWindow
@@ -153,7 +154,8 @@ struct CongressMemberRecordSections: View {
                                     billsStore.introducedDate(forGUID: bill.guid),
                                     within: newStampWindow,
                                     now: now
-                                )
+                                ),
+                                passedChamber: billsStore.oneChamberPassage(forGUID: bill.guid)
                             )
                             NavigationLink {
                                 Self.billDestination(guid: bill.guid)
@@ -338,17 +340,28 @@ struct CongressMemberRecordVoteRow: View {
 /// manifest (VETOED for a standing veto, ENDED WITH THE 119TH CONGRESS for a New or Updated bill of an ended Congress),
 /// then the title, and the chevron. One VoiceOver element: "House bill 12, Extends a school meals program. New." A New
 /// bill shows NEW only when it was introduced inside the history-window setting, as on its slip and page (UX-29,
-/// approved 2026-11-23); otherwise the row has no stamp and reads "House bill 12, Extends a school meals program."
+/// approved 2026-11-23); otherwise the row has no stamp and reads "House bill 12, Extends a school meals program." A
+/// Passed bill that has passed only one chamber is stamped PASSED HOUSE or PASSED SENATE, as on its slip and page, and
+/// reads "House bill 12, Extends a school meals program. Passed the House." (UX-38, approved 2026-11-23).
 struct CongressMemberRecordBillRow: View {
     let bill: MemberRecordBill
     var now: Date = CongressCalendar.now()
     /// The bill was introduced inside the history-window setting (`BillsStore.introducedDate(forGUID:)`): only then
     /// may a New bill show NEW. False when the day is not known.
     var showsNewStamp = false
+    /// The one chamber that passed the bill when only one has (`BillsStore.oneChamberPassage(forGUID:)`): a Passed
+    /// bill's stamp then reads PASSED HOUSE or PASSED SENATE. Nil when not known.
+    var passedChamber: PassedChamber? = nil
 
     private var stampKind: StatusStamp.Kind? {
         bill.status.flatMap {
-            StatusStamp.Kind.docket(status: $0, vetoed: bill.vetoed, endedCongress: bill.endedCongress(at: now), showsNew: showsNewStamp)
+            StatusStamp.Kind.docket(
+                status: $0,
+                vetoed: bill.vetoed,
+                endedCongress: bill.endedCongress(at: now),
+                passedChamber: passedChamber,
+                showsNew: showsNewStamp
+            )
         }
     }
 
@@ -364,6 +377,7 @@ struct CongressMemberRecordBillRow: View {
                     status: bill.status,
                     vetoed: bill.vetoed,
                     endedCongress: bill.endedCongress(at: now),
+                    passedChamber: passedChamber,
                     showsNewStamp: showsNewStamp
                 )
                 if let title = bill.title {

@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// A word inside a ruled rectangle, like a clerk's rubber stamp (Civic Record spec 3.2): NEW,
-/// UPDATED, PASSED, FAILED, VETOED, BECAME LAW, ENDED WITH THE 119TH CONGRESS and the rest of the stamp
+/// UPDATED, PASSED, PASSED HOUSE, FAILED, VETOED, BECAME LAW, ENDED WITH THE 119TH CONGRESS and the rest of the stamp
 /// family. Never a dot, never a seal.
 ///
 /// The word is in the `stamp` role (11 pt SF Mono semibold, +0.08 em, capitals) and its colour is
@@ -26,6 +26,9 @@ struct StatusStamp: View {
         case new
         case updated
         case passed
+        /// A Passed bill that has passed only this chamber (`Bill.passedOneChamberOnly`, UX-38): PASSED HOUSE or PASSED
+        /// SENATE, read "Passed the House", in the Passed colour, single-ruled. PASSED alone would read as finished.
+        case passedChamber(PassedChamber)
         case failed
         /// A vetoed bill that did not become law (project decision 2026-11-19): in the Failed colour, single-ruled.
         case vetoed
@@ -33,9 +36,10 @@ struct StatusStamp: View {
         /// A New or Updated bill whose Congress has ended (REL-46, `Bill.endedCongress(at:)`): "Ended with the 119th
         /// Congress", in `ink3`, single-ruled. It wraps rather than truncates at the largest text sizes.
         case ended(congress: Int)
-        /// A companion group whose status comes from one member: "S. 456 PASSED", or "H.R. 10 VETOED" when
-        /// that member is vetoed.
-        case companionLead(number: String, status: BillStatus, vetoed: Bool = false)
+        /// A companion group whose status comes from one member: "S. 456 PASSED", "H.R. 10 VETOED" when
+        /// that member is vetoed, or "S. 456 PASSED SENATE" when it has passed only its own chamber (`passedChamber`,
+        /// UX-38).
+        case companionLead(number: String, status: BillStatus, vetoed: Bool = false, passedChamber: PassedChamber? = nil)
         case verified
         case notVerified
         case sealed
@@ -67,7 +71,9 @@ struct StatusStamp: View {
 
         /// A docket line's stamp: the status's (`init(status:vetoed:endedCongress:)`), or a companion group's lead
         /// naming its member ("S. 456 PASSED"). A group whose lead has no outcome and whose Congress ended is plainly
-        /// ENDED WITH THE 119TH CONGRESS: its members share the Congress, and none has an outcome.
+        /// ENDED WITH THE 119TH CONGRESS: its members share the Congress, and none has an outcome. A Passed bill, or
+        /// lead, that has passed only one chamber (`passedChamber`, `Bill.passedOneChamberOnly`) says which: PASSED
+        /// HOUSE, or "S. 456 PASSED SENATE" (UX-38, approved 2026-11-23). VETOED stands over it, as over PASSED.
         ///
         /// Nil, no stamp at all, when the stamp would say New (plainly or as the lead's "S. 456 NEW") and `showsNew` is
         /// false: a New bill carries NEW only when it was introduced inside the history-window setting (UX-29,
@@ -77,36 +83,54 @@ struct StatusStamp: View {
             vetoed: Bool = false,
             endedCongress: Int? = nil,
             companionLead: String? = nil,
+            passedChamber: PassedChamber? = nil,
             showsNew: Bool = true
         ) -> Kind? {
             let plain = Kind(status: status, vetoed: vetoed, endedCongress: endedCongress)
             if case .ended = plain { return plain }
             if !showsNew, case .new = plain { return nil }
-            if let companionLead { return .companionLead(number: companionLead, status: status, vetoed: vetoed) }
-            return plain
+            if let companionLead {
+                return .companionLead(number: companionLead, status: status, vetoed: vetoed, passedChamber: passedChamber)
+            }
+            return plain.passage(passedChamber)
         }
 
-        /// The stamp for `inputs` (`docket(status:vetoed:endedCongress:companionLead:showsNew:)`).
+        /// The stamp for `inputs` (`docket(status:vetoed:endedCongress:companionLead:passedChamber:showsNew:)`).
         nonisolated static func docket(_ inputs: DocketStampInputs) -> Kind? {
             docket(
                 status: inputs.status,
                 vetoed: inputs.vetoed,
                 endedCongress: inputs.endedCongress,
                 companionLead: inputs.companionLead,
+                passedChamber: inputs.passedChamber,
                 showsNew: inputs.showsNew
             )
         }
 
+        /// PASSED HOUSE or PASSED SENATE in place of PASSED when `chamber` is the one chamber that passed the bill;
+        /// every other stamp as it is.
+        nonisolated private func passage(_ chamber: PassedChamber?) -> Kind {
+            guard case .passed = self, let chamber else { return self }
+            return .passedChamber(chamber)
+        }
+
+        /// What a companion lead's stamp says after the member's number: the member's status stamp, VETOED, or PASSED
+        /// SENATE for a member that has passed only its own chamber.
+        nonisolated private static func leadOutcome(status: BillStatus, vetoed: Bool, passedChamber: PassedChamber?) -> Kind {
+            Kind(status: status, vetoed: vetoed).passage(passedChamber)
+        }
+
         /// The Bills badge counts the card that carries this stamp (UX-29, approved 2026-11-23): NEW, UPDATED, PASSED
-        /// (passed a chamber), or a companion lead that reads one of them ("S. 456 UPDATED", "S. 456 PASSED"). A decided
-        /// bill is never a card itself, so PASSED and "S. 456 PASSED" stand on the card of an open member of a group whose
-        /// lead passed: PASSED when the lead is the group's primary, which the stamp does not name. Never VETOED, FAILED,
-        /// BECAME LAW or an ended Congress.
+        /// or PASSED HOUSE / PASSED SENATE (passed a chamber, UX-38), or a companion lead that reads one of them ("S. 456
+        /// UPDATED", "S. 456 PASSED SENATE"). PASSED HOUSE stands on a bill that has passed only the House, which the
+        /// list shows (UX-38); plain PASSED and "S. 456 PASSED" stand on the card of an open member of a group whose
+        /// lead passed both chambers: PASSED when the lead is the group's primary, which the stamp does not name. Never
+        /// VETOED, FAILED, BECAME LAW or an ended Congress.
         nonisolated var countsOnBillsBadge: Bool {
             switch self {
-            case .new, .updated, .passed:
+            case .new, .updated, .passed, .passedChamber:
                 return true
-            case let .companionLead(_, status, vetoed):
+            case let .companionLead(_, status, vetoed, _):
                 return !vetoed && (status == .new || status == .updated || status == .passed)
             default:
                 return false
@@ -124,11 +148,13 @@ struct StatusStamp: View {
             case .new: return "New"
             case .updated: return "Updated"
             case .passed: return "Passed"
+            case let .passedChamber(chamber): return chamber == .house ? "Passed House" : "Passed Senate"
             case .failed: return "Failed"
             case .vetoed: return BillStatus.vetoedLabel
             case .becameLaw: return "Became law"
             case let .ended(congress): return EndedCongress.stampWord(congress: congress)
-            case let .companionLead(number, status, vetoed): return "\(number) \(Kind(status: status, vetoed: vetoed).word)"
+            case let .companionLead(number, status, vetoed, passedChamber):
+                return "\(number) \(Kind.leadOutcome(status: status, vetoed: vetoed, passedChamber: passedChamber).word)"
             case .verified: return "Verified"
             case .notVerified: return "Not verified"
             case .sealed: return "Sealed"
@@ -137,20 +163,26 @@ struct StatusStamp: View {
             }
         }
 
-        /// What VoiceOver reads: the word, with a companion lead's bill number spoken ("Senate bill
-        /// 456 passed", "House bill 10 vetoed").
+        /// What VoiceOver reads: the word, "Passed the House" for PASSED HOUSE, with a companion lead's bill number
+        /// spoken ("Senate bill 456 passed", "House bill 10 vetoed", "Senate bill 456 passed the Senate").
         var spokenWord: String {
-            if case let .companionLead(number, status, vetoed) = self {
-                return "\(SpokenForm.billNumber(number)) \(Kind(status: status, vetoed: vetoed).word.lowercased())"
+            switch self {
+            case let .passedChamber(chamber):
+                return chamber == .house ? "Passed the House" : "Passed the Senate"
+            case let .companionLead(number, status, vetoed, passedChamber):
+                let outcome = Kind.leadOutcome(status: status, vetoed: vetoed, passedChamber: passedChamber).spokenWord
+                return "\(SpokenForm.billNumber(number)) \(outcome.prefix(1).lowercased())\(outcome.dropFirst())"
+            default:
+                return word
             }
-            return word
         }
 
         /// Became law and Sealed carry the double rule.
         var isDoubleRuled: Bool {
             switch self {
             case .becameLaw, .sealed: return true
-            case let .companionLead(_, status, vetoed): return Kind(status: status, vetoed: vetoed).isDoubleRuled
+            case let .companionLead(_, status, vetoed, passedChamber):
+                return Kind.leadOutcome(status: status, vetoed: vetoed, passedChamber: passedChamber).isDoubleRuled
             default: return false
             }
         }
@@ -161,9 +193,10 @@ struct StatusStamp: View {
             case .new, .verified, .sealed, .unread: return BillboardColors.primaryText
             case .notVerified, .ended: return BillboardColors.dimText
             case .updated: return BillboardColors.statusUpdated
-            case .passed, .becameLaw: return BillboardColors.statusPassed
+            case .passed, .passedChamber, .becameLaw: return BillboardColors.statusPassed
             case .failed, .vetoed: return BillboardColors.statusFailed
-            case let .companionLead(_, status, vetoed): return Kind(status: status, vetoed: vetoed).color
+            case let .companionLead(_, status, vetoed, passedChamber):
+                return Kind.leadOutcome(status: status, vetoed: vetoed, passedChamber: passedChamber).color
             case let .notice(_, tone):
                 switch tone {
                 case .ink: return BillboardColors.primaryText
@@ -179,9 +212,10 @@ struct StatusStamp: View {
             case .new, .verified, .sealed, .unread: return BillboardPalette.primaryText
             case .notVerified, .ended: return BillboardPalette.dimText
             case .updated: return BillboardPalette.statusUpdated
-            case .passed, .becameLaw: return BillboardPalette.statusPassed
+            case .passed, .passedChamber, .becameLaw: return BillboardPalette.statusPassed
             case .failed, .vetoed: return BillboardPalette.statusFailed
-            case let .companionLead(_, status, vetoed): return Kind(status: status, vetoed: vetoed).paletteToken
+            case let .companionLead(_, status, vetoed, passedChamber):
+                return Kind.leadOutcome(status: status, vetoed: vetoed, passedChamber: passedChamber).paletteToken
             case let .notice(_, tone):
                 switch tone {
                 case .ink: return BillboardPalette.primaryText
@@ -285,8 +319,9 @@ struct StatusStamp: View {
 
 #Preview("Stamps") {
     let kinds: [StatusStamp.Kind] = [
-        .new, .updated, .passed, .failed, .vetoed, .becameLaw, .verified, .notVerified, .sealed, .unread,
-        .allCaughtUp, .nothingYet, .couldNotLoad, .companionLead(number: "S. 456", status: .passed),
+        .new, .updated, .passed, .passedChamber(.house), .passedChamber(.senate), .failed, .vetoed, .becameLaw, .verified,
+        .notVerified, .sealed, .unread, .allCaughtUp, .nothingYet, .couldNotLoad, .companionLead(number: "S. 456", status: .passed),
+        .companionLead(number: "S. 456", status: .passed, passedChamber: .senate),
         .companionLead(number: "H.R. 10", status: .failed, vetoed: true), .ended(congress: 119)
     ]
     FlowLayout(spacing: 12) {

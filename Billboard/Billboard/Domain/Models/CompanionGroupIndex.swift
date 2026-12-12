@@ -121,6 +121,11 @@ nonisolated struct CompanionStatusLead: Equatable, Sendable {
     /// The day the lead member was introduced, from its manifest row (`Bill.manifestFacts`): the group's NEW stamp
     /// shows only when it is inside the history-window setting (UX-29, approved 2026-11-23). Nil when unknown.
     var introducedDate: String?
+    /// The one chamber that passed the lead member, when it is a Passed bill that has passed only that one
+    /// (`Bill.passedOneChamberOnly`, UX-38) and no other member went further (`Bill.wentPastOneChamber`): the stamp
+    /// reads PASSED SENATE, or "S. 456 PASSED SENATE" naming a member that is not the primary, and the group's card
+    /// leads the Bills list. Nil otherwise.
+    var passedChamber: PassedChamber?
     let isPrimary: Bool
     /// The lead member's official number, e.g. "S. 456".
     let billNumber: String
@@ -353,6 +358,12 @@ nonisolated struct CompanionGroupIndex: Sendable, Equatable {
     /// are the loaded members' bills (any order; legacy text-version bills count for their member). `now`
     /// decides whether the lead's Congress has ended (REL-46); the ended stamp, note and one-chamber line all come
     /// from the lead, and a lead with no loaded bill is read from its guid, as New.
+    ///
+    /// The chamber that passed the lead (`passedChamber`, UX-38) is the lead's too, except when another member went
+    /// further (`Bill.wentPastOneChamber`). A lead that passed only the House ties at Passed with an identical bill
+    /// that passed both chambers, and wins the tie when its row is stored later; it then reads plain PASSED ("H.R. 10
+    /// PASSED" when it is not the primary), not PASSED HOUSE, while its identical bill waits for the President. The
+    /// lead itself stays the one the server's Weekly Brief ranking picks.
     func statusLead(for group: BillCompanionGroup, memberBills: [Bill], now: Date = CongressCalendar.now()) -> CompanionStatusLead {
         var best: (guid: String, bill: Bill?, rank: Int, date: Date)?
         for member in group.memberGuids {
@@ -377,6 +388,7 @@ nonisolated struct CompanionGroupIndex: Sendable, Equatable {
             status: .new
         )
         let partnerPassed = memberBills.contains { memberGuid(for: $0) != guid && EndedCongress.actionsShowPassage($0.actions) }
+        let partnerWentFurther = memberBills.contains { memberGuid(for: $0) != guid && $0.wentPastOneChamber }
         return CompanionStatusLead(
             guid: guid,
             status: bill?.billStatus ?? .new,
@@ -385,6 +397,7 @@ nonisolated struct CompanionGroupIndex: Sendable, Equatable {
             endedNote: EndedCongress.note(for: record, at: now),
             oneChamberLine: partnerPassed ? nil : EndedCongress.oneChamberLine(for: record, at: now),
             introducedDate: bill?.manifestFacts?.introducedDate,
+            passedChamber: partnerWentFurther ? nil : bill?.passedOneChamberOnly,
             isPrimary: guid == group.primaryGuid,
             billNumber: Self.billNumber(forGUID: guid)
         )

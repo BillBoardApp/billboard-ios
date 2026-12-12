@@ -1547,7 +1547,8 @@ final class BillDetailRenderTests: XCTestCase {
         extraActions: [Bill.BillAction] = [],
         guid: String = "BILLS-119hr1234",
         // Inside the 1-week history window by default, so the page keeps NEW (UX-29).
-        introducedDate: String? = EasternDay.key(for: CongressCalendar.now())
+        introducedDate: String? = EasternDay.key(for: CongressCalendar.now()),
+        passedHouseOn: String? = nil
     ) -> Bill {
         let officialVotes = Bill.OfficialVotesBreakdown(house: houseVote(members: houseMembers), senate: nil, lastSyncedAt: nil, source: nil, completeness: nil)
         return Bill(
@@ -1588,7 +1589,7 @@ final class BillDetailRenderTests: XCTestCase {
             congressHouseNayCount: 196,
             officialVotes: officialVotes,
             isProcessedDetailHydrated: true,
-            manifestFacts: BillsManifestItem.Facts(introducedDate: introducedDate)
+            manifestFacts: BillsManifestItem.Facts(introducedDate: introducedDate, passedHouseOn: passedHouseOn)
         )
     }
 
@@ -1608,7 +1609,9 @@ final class BillDetailRenderTests: XCTestCase {
         ("no-number", BillFrontMatter.Content(numbers: [], status: .failed, title: "A bill with no number")),
         ("vetoed", BillFrontMatter.Content(bill: documentBill(status: .failed, vetoed: true))),
         // Introduced weeks before the 1-week setting: New, but no stamp (UX-29).
-        ("new-introduced-earlier", BillFrontMatter.Content(bill: documentBill(introducedDate: "2026-10-09")))
+        ("new-introduced-earlier", BillFrontMatter.Content(bill: documentBill(introducedDate: "2026-10-09"))),
+        // Passed the House only: PASSED HOUSE (UX-38).
+        ("passed-house", BillFrontMatter.Content(bill: documentBill(status: .passed, passedHouseOn: "2026-11-18")))
     ]
 
     /// Front matter in light, dark, AX3 and AX5: the docket line (with the stamp on its own line at
@@ -1658,6 +1661,10 @@ final class BillDetailRenderTests: XCTestCase {
         let earlier = AccessibilityTreeText.Host(onDocument(BillFrontMatter(Self.frontMatters[5].content)))
         XCTAssertEqual(earlier.label(ofIdentifier: BillFrontMatter.numberIdentifier), "House bill 1234.")
         earlier.close()
+        // A bill that has passed only the House reads so (UX-38, approved 2026-11-23).
+        let passedHouse = AccessibilityTreeText.Host(onDocument(BillFrontMatter(Self.frontMatters[6].content)))
+        XCTAssertEqual(passedHouse.label(ofIdentifier: BillFrontMatter.numberIdentifier), "House bill 1234. Passed the House.")
+        passedHouse.close()
 
         let utc = TimeZone(identifier: "UTC")!
         let date = FlexibleISO8601.parse(Self.storedAt)!
