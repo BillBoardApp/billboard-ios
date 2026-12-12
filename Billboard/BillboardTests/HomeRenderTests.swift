@@ -1018,6 +1018,7 @@ final class HomeRenderTests: XCTestCase {
     /// the button is as wide as the same button on its own.
     func testTheLastBriefLinesTryAgainIsNotSqueezed() throws {
         let noteText = "Showing your last Weekly Brief. Can't reach Billboard right now. Check your connection and try again."
+        var naturalWidths: [DynamicTypeSize: CGFloat] = [:]
         for size in [DynamicTypeSize.large, .xxxLarge] {
             let alone = AccessibilityTreeText.Host(
                 Button(WeeklyDigestErrorCard.tryAgainTitle) {}
@@ -1042,9 +1043,12 @@ final class HomeRenderTests: XCTestCase {
             let beside = try XCTUnwrap(line.frame(ofIdentifier: "updates.weeklyBrief.retry"), "\(size)")
             let note = try XCTUnwrap(line.frame(of: noteText), "\(size)")
             XCTAssertGreaterThan(natural.width, 0, "\(size)")
+            naturalWidths[size] = natural.width
             XCTAssertEqual(beside.width, natural.width, accuracy: 0.5, "\(size): Try again keeps its width beside the line")
             XCTAssertLessThanOrEqual(note.maxX, beside.minX + 0.5, "\(size): the line and Try again sit side by side")
             XCTAssertLessThanOrEqual(beside.maxX, 375.5, "\(size): Try again stays on the screen")
         }
+        // The larger size really reached the button: at xxxLarge it is wider than at the default size.
+        XCTAssertGreaterThan(naturalWidths[.xxxLarge] ?? 0, (naturalWidths[.large] ?? 0) + 1, "\(naturalWidths)")
     }
 }
