@@ -727,7 +727,7 @@ final class HomeRenderTests: XCTestCase {
         defer { host.close() }
         XCTAssertEqual(host.identifier(of: "Hide for a week"), "home.starterBanner.close")
         XCTAssertEqual(host.identifier(of: "Choose topics"), "home.starterBanner.chooseTopics")
-        XCTAssertTrue(host.traits(of: "New this week.")?.contains(.header) == true, "the banner's line labels the list")
+        XCTAssertTrue(host.traits(of: "This week in Congress.")?.contains(.header) == true, "the banner's line labels the list")
     }
 
     /// The search entry is a 48 pt capsule (spec 3.17): a sheet with a 1 pt controlRule, its words in ink3.

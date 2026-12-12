@@ -123,7 +123,7 @@ private struct TabButton: View {
     let tab: TabsBar.Tab
     let isSelected: Bool
     let badgeCount: Int
-    /// "3 bills to vote on"; empty for no badge.
+    /// "3 bills with new activity"; empty for no badge.
     let badgeAccessibilityValue: String
     let highContrast: Bool
     /// The namespace the selected capsule moves in; nil with Reduce Motion, where it cross-fades.
@@ -229,10 +229,11 @@ private struct TabBadge: View {
 
 /// What VoiceOver reads as a tab's value for its badge count, and what the badge shows.
 enum TabBadgeAccessibility {
-    /// "1 bill to vote on", "3 bills to vote on"; empty for none.
+    /// "1 bill with new activity", "3 bills with new activity"; empty for none (approved 2026-12-12). The badge
+    /// counts only the cards the list stamps (BillsListBadge), not every bill there is to vote on.
     static func billsValue(count: Int) -> String {
         guard count > 0 else { return "" }
-        return count == 1 ? "1 bill to vote on" : "\(count) bills to vote on"
+        return count == 1 ? "1 bill with new activity" : "\(count) bills with new activity"
     }
 
     /// "1 update", "3 updates"; empty for none.

@@ -133,7 +133,7 @@ struct BillBoardExpandHistoryCard: View {
 }
 
 /// Above the starter feed (spec D 2.5.4; Civic Record spec 4.21), for a profile that follows no topics
-/// or life areas: a paragraph on paper, not a card, with a hairline under it. "New this week." is a
+/// or life areas: a paragraph on paper, not a card, with a hairline under it. "This week in Congress." is a
 /// condensed heading (it labels the list, so not New York), the line under it is `body` `ink2`, and
 /// "Choose topics" is a secondary capsule that opens the topic picker. The close button (`xmark` in
 /// `ink3`, a 44 pt target, "Hide for a week") hides the banner for 7 days.
@@ -148,7 +148,7 @@ struct StarterFeedBanner: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: BillboardStyle.Space.s) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("New this week.")
+                    Text("This week in Congress.")
                         .textRole(.heading)
                         .foregroundStyle(BillboardColors.primaryText)
                         .accessibilityAddTraits(.isHeader)
