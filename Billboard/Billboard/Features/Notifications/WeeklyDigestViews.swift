@@ -297,6 +297,9 @@ struct WeeklyDigestErrorCard: View {
     /// The app's one retry word, as on every other load error (UX-39e, feature review N10; a project decision of
     /// 2026-10-28).
     static let tryAgainTitle = "Try again"
+    /// What VoiceOver reads for Try again beside the last brief, where the button stands apart from the notice
+    /// it answers; Voice Control still takes "Try again" (the 1.3 plan's copy for UX-39e).
+    static let tryAgainSpokenLabel = "Try loading the Weekly Brief again"
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ScaledMetric(relativeTo: .footnote) private var noticeIconSize: CGFloat = 13
@@ -316,7 +319,7 @@ struct WeeklyDigestErrorCard: View {
 
     /// "Showing your last Weekly Brief. Can't reach Billboard right now." in `caption` `ink2`, with
     /// `info.circle` (a notice, spec 2.10), and the Try again text button beside it (under it at accessibility
-    /// sizes). The button reads "Try again", as every other Try again does; the line before it names the brief.
+    /// sizes). VoiceOver reads the button "Try loading the Weekly Brief again", and Voice Control takes "Try again".
     private var staleLine: some View {
         let note = HStack(alignment: .firstTextBaseline, spacing: 6) {
             Image(systemName: "info.circle")
@@ -333,6 +336,8 @@ struct WeeklyDigestErrorCard: View {
 
         let retryButton = Button(Self.tryAgainTitle, action: retry)
             .buttonStyle(BillboardButtonStyle(kind: .textButton))
+            .accessibilityLabel(Self.tryAgainSpokenLabel)
+            .accessibilityInputLabels([Self.tryAgainTitle])
             .accessibilityIdentifier("updates.weeklyBrief.retry")
 
         return Group {
