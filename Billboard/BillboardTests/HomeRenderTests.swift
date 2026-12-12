@@ -13,7 +13,9 @@ final class HomeRenderTests: XCTestCase {
         let scheme: ColorScheme
         let size: DynamicTypeSize
 
-        var name: String { "\(scheme == .dark ? "dark" : "light")-\(size == .large ? "default" : "AX3")" }
+        var name: String {
+            "\(scheme == .dark ? "dark" : "light")-\(size == .large ? "default" : size == .accessibility5 ? "AX5" : "AX3")"
+        }
     }
 
     private static let variants: [Variant] = [
@@ -21,6 +23,12 @@ final class HomeRenderTests: XCTestCase {
         Variant(scheme: .dark, size: .large),
         Variant(scheme: .light, size: .accessibility3),
         Variant(scheme: .dark, size: .accessibility3)
+    ]
+
+    /// The variants and AX5 in light and dark.
+    private static let variantsWithAX5 = variants + [
+        Variant(scheme: .light, size: .accessibility5),
+        Variant(scheme: .dark, size: .accessibility5)
     ]
 
     private func render<Content: View>(_ view: Content, variant: Variant, width: CGFloat = 390) throws -> CGImage {
@@ -124,7 +132,7 @@ final class HomeRenderTests: XCTestCase {
     // MARK: - Bills tab
 
     /// The Bills tab as it stacks up for a no-topic profile (Civic Record spec 4.18): the masthead band
-    /// under the navy bar (3.21), then the search capsule, the starter banner, the mono line, the slips
+    /// under the navy bar (3.21), then the search capsule, the starter banner, the list line, the slips
     /// and the "Show one more week" row, at the 16 pt list gutter. (`SwipeableTile` hosts a UIKit pan
     /// recognizer, which ImageRenderer cannot draw, so the slips are drawn without it here.) Teal means
     /// only Yea: no brand teal anywhere on the paper screen.
@@ -165,16 +173,36 @@ final class HomeRenderTests: XCTestCase {
         }
     }
 
-    /// The mono line over the list says its order (UX-38, approved 2026-11-23) and wraps at AX5 rather than truncating:
-    /// inside the 16 pt gutters of a 390 pt screen it stands more than twice as tall as one line of its type.
+    /// The line over the list says its order (UX-38, approved 2026-11-23) and wraps at AX5 rather than truncating:
+    /// inside the 16 pt gutters of a 390 pt screen it stands more than twice as tall as one line of its type. Drawn in
+    /// light and dark at the default size, AX3 and AX5.
     func testTheListLineWrapsAtAX5() throws {
         let width: CGFloat = 390 - 2 * BillboardStyle.Space.l
-        for variant in [Variant(scheme: .light, size: .large), Variant(scheme: .light, size: .accessibility5)] {
+        for variant in Self.variantsWithAX5 {
             let line = try render(BillBoardListLine(windowTitle: "1 week"), variant: variant, width: width)
-            attach(line, name: "bills-list-line-\(variant.size == .large ? "light-default" : "light-AX5")")
-            guard variant.size != .large else { continue }
-            let oneLine = try render(Text("Last 1 week").textRole(.docket).padding(.top, 2), variant: variant, width: width)
+            attach(line, name: "bills-list-line-\(variant.name)")
+            guard variant.size == .accessibility5 else { continue }
+            let oneLine = try render(Text("Last 1 week").textRole(.caption).padding(.top, 2), variant: variant, width: width)
             XCTAssertGreaterThan(line.height, oneLine.height * 2, "the line wraps at AX5")
+        }
+    }
+
+    /// The line is a sentence, so it is set in `caption` as written, not in the docket's capitals (UX-39h, approved
+    /// 2026-11-23): it takes exactly the room its words take in `caption`, and less than they took in the docket face.
+    func testTheListLineIsSetInCaptionAsWritten() throws {
+        let line = BillBoardListLine(windowTitle: "1 week")
+        for size in [DynamicTypeSize.large, .accessibility3] {
+            func natural<Content: View>(_ view: Content) throws -> CGSize {
+                let renderer = ImageRenderer(content: view.fixedSize().environment(\.dynamicTypeSize, size))
+                renderer.scale = 1
+                let image = try XCTUnwrap(renderer.cgImage, "render failed at \(size)")
+                return CGSize(width: image.width, height: image.height)
+            }
+            let drawn = try natural(line)
+            let caption = try natural(Text(line.printed).textRole(.caption).padding(.horizontal, 2).padding(.top, 2))
+            let docket = try natural(Text(line.printed).textRole(.docket).padding(.horizontal, 2).padding(.top, 2))
+            XCTAssertEqual(drawn, caption, "in caption as written at \(size)")
+            XCTAssertLessThan(drawn.width, docket.width, "narrower than the docket's capitals at \(size)")
         }
     }
 
@@ -682,7 +710,7 @@ final class HomeRenderTests: XCTestCase {
         var firstSlip: CGRect?
     }
 
-    /// Frame 1 (spec 4.18): 12 pt from the mono line to the first slip, and from the sync capsule to it,
+    /// Frame 1 (spec 4.18): 12 pt from the list line to the first slip, and from the sync capsule to it,
     /// measured through `BillBoardQueueList` stacked as `BillBoardTab` stacks it. The list's scroll
     /// anchors take no room: in the spaced stack, two zero-height anchors pushed the first slip 24 pt down.
     func testTheFirstSlipSitsOneGapUnderTheMonoLineAndTheSyncCapsule() throws {
@@ -718,12 +746,12 @@ final class HomeRenderTests: XCTestCase {
                 frames.firstSlip = anchors[.billsFirstCard]
             }
             let host = AccessibilityTreeText.Host(column, size: CGSize(width: 402, height: 1200), settle: 0.5)
-            let line = try XCTUnwrap(frames.monoLine, "the mono line")
+            let line = try XCTUnwrap(frames.monoLine, "the list line")
             let slip = try XCTUnwrap(frames.firstSlip, "the first slip")
             host.close()
-            // The sync capsule is 44 pt at the default size, one gap under the mono line.
+            // The sync capsule is 44 pt at the default size, one gap under the list line.
             let expected = isSyncing ? BillBoardQueueList.slipSpacing + 44 + BillBoardQueueList.slipSpacing : BillBoardQueueList.slipSpacing
-            XCTAssertEqual(slip.minY - line.maxY, expected, accuracy: 0.5, isSyncing ? "under the sync capsule" : "under the mono line")
+            XCTAssertEqual(slip.minY - line.maxY, expected, accuracy: 0.5, isSyncing ? "under the sync capsule" : "under the list line")
         }
     }
 

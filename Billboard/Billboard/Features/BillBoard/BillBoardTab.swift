@@ -603,10 +603,11 @@ struct BillBoardTab: View {
     }
 }
 
-/// The mono line over the Bills list (Civic Record spec 4.18): "LAST 1 WEEK · PASSED A CHAMBER, IN THE NEWS, THEN
-/// NEWEST" in the `docket` role, `ink3` (the role sets the capitals), the list's plain tiers (UX-38, approved
-/// 2026-11-23). VoiceOver reads the whole order: "Bills from the last 1 week. Bills that passed the House or Senate
-/// first, then bills in the news, then the newest. Ceremonial resolutions last." Never by vote count (INT-11).
+/// The line over the Bills list (Civic Record spec 4.18): "Last 1 week · Passed a chamber, in the news, then newest"
+/// in `caption`, `ink3`, as written (UX-39h, approved 2026-11-23: a sentence is not set in the docket's capitals), the
+/// list's plain tiers (UX-38, approved 2026-11-23). VoiceOver reads the whole order: "Bills from the last 1 week. Bills
+/// that passed the House or Senate first, then bills in the news, then the newest. Ceremonial resolutions last." Never
+/// by vote count (INT-11).
 struct BillBoardListLine: View {
     /// The window's title as `BillboardHistoryWindow.title` gives it: "1 week", "10 days".
     let windowTitle: String
@@ -621,7 +622,7 @@ struct BillBoardListLine: View {
 
     var body: some View {
         Text(printed)
-            .textRole(.docket)
+            .textRole(.caption)
             .foregroundStyle(BillboardColors.dimText)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 2)

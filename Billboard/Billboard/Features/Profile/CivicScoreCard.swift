@@ -15,10 +15,10 @@ struct CivicRankSummary: Equatable {
     let progressText: String
     /// "Advocate is about 80 votes." Nil at the top rank or when the server sends no estimate.
     let referenceText: String?
-    /// CIVIC SCORE and BILLS VOTED. The day streak and the best streak are gone (UX-41 concept 3): Your record
+    /// Civic Score and Bills voted. The day streak and the best streak are gone (UX-41 concept 3): Your record
     /// counts weeks instead.
     let figures: [Ledger.Row]
-    /// VOTES, BEST STREAK, HONORS, each "+260". The streak row is the day-streak bonus, frozen at the switch to
+    /// Votes, Best streak, Honors, each "+260". The streak row is the day-streak bonus, frozen at the switch to
     /// weeks (approved 2026-11-23: 5 points a day of the best streak until then, never lowered, as the score never goes down);
     /// it is left out when the bonus is 0, so a user who first voted after the freeze sees no "Best streak +0".
     let breakdown: [Ledger.Row]

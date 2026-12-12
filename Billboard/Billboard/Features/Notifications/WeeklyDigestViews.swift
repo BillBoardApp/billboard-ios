@@ -96,8 +96,9 @@ struct WeeklyBriefFrontPage: View {
                 .padding(.top, BillboardStyle.Space.m)
 
             VStack(alignment: .leading, spacing: 10) {
+                // In `caption` as written, not the docket's capitals: it is a sentence (UX-39h, approved 2026-11-23).
                 Text(WeeklyBriefText.unbrokenTime(digest.publishedLabel))
-                    .textRole(.docket)
+                    .textRole(.caption)
                     .foregroundStyle(BillboardColors.dimText)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
@@ -501,8 +502,9 @@ struct WeeklyBriefDocument: View {
                     .padding(.top, 14)
             }
 
+            // In `caption` as written, as on the front page (UX-39h, approved 2026-11-23).
             Text(WeeklyBriefText.unbrokenTime(digest.publishedLabel))
-                .textRole(.docket)
+                .textRole(.caption)
                 .foregroundStyle(BillboardColors.dimText)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)

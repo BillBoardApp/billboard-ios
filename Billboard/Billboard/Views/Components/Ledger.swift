@@ -1,9 +1,10 @@
 import SwiftUI
 
-/// Label-and-answer rows set like a ledger (Civic Record spec 3.6): the Bill Breakdown, Committees,
-/// Actions, member basics and Civic Rank. The label is in the `docket` role, `ink3`, in a
-/// fixed column; the answer is `prose` (the Breakdown) or `body` in `ink`. Rows sit 10 pt apart above
-/// and below, separated by dotted rules, with no rule above the first.
+/// Label-and-answer rows set like a ledger (Civic Record spec 3.6): the Bill Breakdown, Committees, Actions, In
+/// Congress, the member page's Service and activity counts, Your record and Civic Rank. The label is in `ink3`, in a
+/// fixed column, in its column's role (`Column.labelRole`): `caption` as written on the member page, Profile and the
+/// Civic Rank sheet, the `docket` role on the bill page. The answer is `prose` (the Breakdown) or `body` in `ink`. Rows
+/// sit 10 pt apart above and below, separated by dotted rules, with no rule above the first.
 ///
 /// At accessibility text sizes, or when the label column would take more than 30% of the row, a row
 /// puts its label above its answer. Each row is one VoiceOver element: "Who: The Department of
@@ -17,15 +18,26 @@ struct Ledger: View {
         case dates = 56
         /// Profile topics.
         case topics = 78
-        /// Member basics and Civic Rank.
+        /// The member page's Service, Career activity and Tracked by Billboard; Your record; the Civic Rank sheet.
         case wide = 96
         /// In Congress: SPONSOR and LATEST ACTION ("LATEST ACTION" is about 102 pt in the docket face, so
         /// it broke onto two lines in `wide`). In a row narrower than about 347 pt (an iPhone SE's), the
         /// 30% rule puts the labels above the answers.
         case inCongress = 104
+
+        /// The label's role. The member page's, Profile's and the Civic Rank sheet's labels ("Years in office",
+        /// "Weeks you voted") are in `caption`, as written, so a label never reads as shouting or wraps to two or
+        /// three lines of capitals (UX-39h, approved 2026-11-23 and 2026-12-12). The bill page's keep the `docket` role: the
+        /// Breakdown's WHO to WHY, the committees' chambers, the actions' dates, SPONSOR and LATEST ACTION.
+        var labelRole: TextRole {
+            switch self {
+            case .topics, .wide: return .caption
+            case .breakdown, .dates, .inCongress: return .docket
+            }
+        }
     }
 
-    /// One row: the label in sentence case (the docket role sets it in capitals) and the answer. Labels
+    /// One row: the label in sentence case (a `docket` column sets it in capitals) and the answer. Labels
     /// repeat (two House committees, two actions on Feb 10), so rows are told apart by position.
     struct Row: Equatable {
         let label: String
@@ -90,7 +102,7 @@ struct Ledger: View {
 }
 
 /// One ledger row with any answer (a committee with its dated activities, a row of tags): the label in
-/// the docket column, the answer beside it, or under it at accessibility sizes and in narrow rows.
+/// the label column, the answer beside it, or under it at accessibility sizes and in narrow rows.
 /// Separate rows with `DottedRule`. One VoiceOver element: pass the label it reads, or the row's text
 /// is combined.
 struct LedgerRow<Answer: View>: View {
@@ -117,7 +129,7 @@ struct LedgerRow<Answer: View>: View {
             alwaysStacks: dynamicTypeSize.isAccessibilitySize
         ) {
             Text(label)
-                .textRole(.docket)
+                .textRole(column.labelRole)
                 .foregroundStyle(BillboardColors.dimText)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)

@@ -497,7 +497,8 @@ enum TextRole: CaseIterable {
     case body
     /// Secondary row text, the sponsor name on cards.
     case subheadline
-    /// Hints, footnotes.
+    /// Hints, footnotes, short lines that are sentences, and the ledger labels of the member page, Profile and the
+    /// Civic Rank sheet, as written (UX-39h, approved 2026-11-23 and 2026-12-12).
     case caption
     /// Rare: under-icon labels outside the tab bar.
     case smallCaption
@@ -507,7 +508,7 @@ enum TextRole: CaseIterable {
     case tagLabel
     /// All buttons and capsules.
     case button
-    /// Bill numbers, chamber, dates, district codes, party letters in affiliation lines, ledger labels.
+    /// Bill numbers, chamber, dates, district codes, party letters in affiliation lines, the bill page's ledger labels.
     case docket
     /// The Bills masthead dateline.
     case dateline

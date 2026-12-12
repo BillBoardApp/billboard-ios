@@ -442,6 +442,30 @@ final class ProfileRenderTests: XCTestCase {
         XCTAssertFalse(uncappedText.contains("your last"), uncappedText)
     }
 
+    /// The "Based on" line is a sentence, so it is set in `caption` as written, as the member card sets its line, not in
+    /// the docket's capitals (UX-39h, approved 2026-12-12): on a wide page it is exactly as wide as its words in
+    /// `caption`, capped or not.
+    func testTheBasedOnLineIsSetInCaptionAsWritten() throws {
+        for (profile, line) in [(Self.readyCivicProfile, "Based on 47 votes"), (Self.cappedCivicProfile, "Based on your last 100 votes")] {
+            XCTAssertEqual(CivicProfileCopy.basedOn(profile), line)
+            let host = AccessibilityTreeText.Host(
+                CivicProfileCard(profile: profile, isLoading: false).padding(16),
+                size: CGSize(width: 700, height: 1600)
+            )
+            defer { host.close() }
+            let frame = try XCTUnwrap(host.frame(of: line), host.text())
+            XCTAssertEqual(frame.width, try naturalWidth(of: Text(line).textRole(.caption)), accuracy: 1, line)
+            XCTAssertLessThan(frame.width, try naturalWidth(of: Text(line).textRole(.docket)) - 5, "not the docket: \(line)")
+        }
+    }
+
+    /// The width a view takes on one line at the default text size, in points.
+    private func naturalWidth<Content: View>(of view: Content) throws -> CGFloat {
+        let renderer = ImageRenderer(content: view.fixedSize().environment(\.dynamicTypeSize, .large))
+        renderer.scale = 1
+        return CGFloat(try XCTUnwrap(renderer.cgImage, "render failed").width)
+    }
+
     /// Before the first read of the Civic Profile ends (UX-39 N11): a loading line, as the member page's card
     /// has, never the locked state's "Vote on 25 more bills" and "0 of 25 votes" from `CivicProfileResponse.empty`.
     func testCivicProfileLoadingIsNotTheLockedState() throws {

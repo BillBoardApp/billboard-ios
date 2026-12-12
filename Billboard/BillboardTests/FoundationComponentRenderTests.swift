@@ -931,9 +931,37 @@ final class FoundationComponentRenderTests: XCTestCase {
                     ],
                     column: .dates
                 )
+                // The member page's and Profile's labels, in the wide column.
+                Ledger(
+                    rows: [.init("Years in office", "7"), .init("Sponsored in 119th Congress", "3")],
+                    answerRole: .figure
+                )
             }
         }
         XCTAssertGreaterThan(try XCTUnwrap(images[Look(size: .accessibility5)]).height, try XCTUnwrap(images[.light]).height)
+    }
+
+    /// The member page's, Profile's and the Civic Rank sheet's ledger labels are words, so they are set in `caption` as
+    /// written, not in the docket's capitals (UX-39h, approved 2026-11-23 and 2026-12-12): "Years in office" takes one
+    /// line of the 96 pt column, as a one-word label does, where YEARS IN OFFICE took two. The bill page's labels (the
+    /// Breakdown, the committees' chambers, the actions' dates, In Congress) stay in the docket face: in the 104 pt
+    /// In Congress column the same label's capitals (about 117 pt) still take two lines.
+    func testMemberAndProfileLedgerLabelsAreInCaptionAndBillPageLabelsInTheDocketFace() throws {
+        for column in [Ledger.Column.topics, .wide] {
+            XCTAssertEqual(column.labelRole, .caption, "\(column)")
+        }
+        for column in [Ledger.Column.breakdown, .dates, .inCongress] {
+            XCTAssertEqual(column.labelRole, .docket, "\(column)")
+        }
+        XCTAssertFalse(TextRole.caption.isUppercase)
+        XCTAssertTrue(TextRole.docket.isUppercase)
+        let words = try draw(Ledger(rows: [.init("Years in office", "7")], answerRole: .figure), .light, width: 335)
+        let word = try draw(Ledger(rows: [.init("Votes", "7")], answerRole: .figure), .light, width: 335)
+        XCTAssertEqual(words.height, word.height, "one line, as a one-word label")
+
+        let billWords = try draw(Ledger(rows: [.init("Years in office", "7")], column: .inCongress), .light, width: 390)
+        let billWord = try draw(Ledger(rows: [.init("Votes", "7")], column: .inCongress), .light, width: 390)
+        XCTAssertGreaterThan(billWords.height, billWord.height, "the bill page's column still sets its labels in capitals")
     }
 
     /// Label beside the answer when the column fits in 30% of the row; above it in a narrow row and at
