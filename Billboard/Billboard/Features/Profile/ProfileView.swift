@@ -151,10 +151,10 @@ struct FollowedTopicsSummary: Equatable {
 
     var hiddenCount: Int { max(0, allChips.count - Self.chipLimit) }
 
-    /// The topics shown in the TOPICS row (spec 4.61), within the shared cap.
+    /// The topics shown in the Topics row (spec 4.61), within the shared cap.
     var visibleTopics: [String] { visibleChips.filter { $0.kind == .topic }.map(\.title) }
 
-    /// The life areas shown in the LIFE AREAS row, within the shared cap (topics come first).
+    /// The life areas shown in the Life areas row, within the shared cap (topics come first).
     var visibleLifeAreas: [String] { visibleChips.filter { $0.kind == .lifeArea }.map(\.title) }
 
     /// The line after a row's tags when the cap hid some of them: "and 3 more"; when it hid them all,
@@ -340,7 +340,7 @@ struct WhereYouVoteContent: View {
     }
 }
 
-/// "Topics you follow" (spec 4.61): two ledger rows, TOPICS and LIFE AREAS, each holding index tags, so the
+/// "Topics you follow" (spec 4.61): two ledger rows, Topics and Life areas, each holding index tags, so the
 /// topic "Housing" and the life area "Housing" sit in different labelled rows with different glyphs and
 /// spoken prefixes. Up to 12 tags, then "and 3 more".
 struct FollowedTopicsContent: View {

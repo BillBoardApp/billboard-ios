@@ -74,14 +74,15 @@ struct CongressMember: Identifiable, Hashable {
         CongressMember.displayChamberName(chamber)
     }
 
-    /// Career totals reported by Congress.gov (`sponsoredLegislation.count` / `cosponsoredLegislation.count`).
+    /// Career totals reported by Congress.gov (`sponsoredLegislation.count` / `cosponsoredLegislation.count`). The labels
+    /// are in sentence case, as the ledger prints them (UX-39h, approved 2026-12-12).
     var careerActivityRows: [(label: String, value: String)] {
         var rows: [(label: String, value: String)] = []
         if let sponsoredLegislationCount {
-            rows.append((label: "Proposed Legislation", value: "\(sponsoredLegislationCount)"))
+            rows.append((label: "Proposed legislation", value: "\(sponsoredLegislationCount)"))
         }
         if let cosponsoredLegislationCount {
-            rows.append((label: "Supported Legislation", value: "\(cosponsoredLegislationCount)"))
+            rows.append((label: "Supported legislation", value: "\(cosponsoredLegislationCount)"))
         }
         return rows
     }

@@ -158,7 +158,7 @@ final class CongressMemberTrackedCountsTests: XCTestCase {
         XCTAssertEqual(processed.trackedSupportedCount, 186)
 
         let member = processed.toCongressMember(fallback: manifest)
-        XCTAssertEqual(rows(member.careerActivityRows), ["Proposed Legislation=654", "Supported Legislation=2956"])
+        XCTAssertEqual(rows(member.careerActivityRows), ["Proposed legislation=654", "Supported legislation=2956"])
         XCTAssertEqual(rows(member.trackedActivityRows), ["Sponsored in 119th Congress=36", "Supported in 119th Congress=186"])
     }
 

@@ -60,9 +60,10 @@ enum CivicProfileCopy {
 }
 
 /// "Your Civic Profile" on Profile (Civic Record spec 3.27, 4.64): a section on paper with the ink info
-/// button at the head's trailing edge, then "Based on 47 votes" in the docket face, the six theme bars in
-/// ink (`ThemeBarsView`) and the AI note (UX-37). Until there are enough votes, the locked state: "Vote on 13 more
-/// bills to unlock your Civic Profile", a 6 pt square-ended progress bar and "12 of 25 votes" in the docket face.
+/// button at the head's trailing edge, then "Based on 47 votes" in `caption` as written, as the member card sets its
+/// line (UX-39h, approved 2026-12-12), the six theme bars in ink (`ThemeBarsView`) and the AI note (UX-37). Until
+/// there are enough votes, the locked state: "Vote on 13 more bills to unlock your Civic Profile", a 6 pt
+/// square-ended progress bar and "12 of 25 votes" in the docket face.
 /// While the server says the themes hold it (UX-32), a caption line under the prompt says what they need. No
 /// hexagon, pie or lock symbols.
 /// The user's own data only.
@@ -97,7 +98,7 @@ struct CivicProfileCard: View {
                         notLoadedView
                     } else if profile.isReady {
                         Text(CivicProfileCopy.basedOn(profile))
-                            .textRole(.docket)
+                            .textRole(.caption)
                             .foregroundStyle(BillboardColors.dimText)
                             .fixedSize(horizontal: false, vertical: true)
 

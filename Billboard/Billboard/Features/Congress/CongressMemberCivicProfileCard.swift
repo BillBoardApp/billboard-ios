@@ -117,8 +117,9 @@ struct CongressMemberCivicProfileCard: View {
         if profile.isReady {
             let comparisonState = comparisonState(for: profile)
 
+            // In `caption` as written, not the docket's capitals: it is a sentence (UX-39h, approved 2026-11-23).
             Text(CongressMemberCivicProfileCopy.evidenceSummary(profile))
-                .textRole(.docket)
+                .textRole(.caption)
                 .foregroundStyle(BillboardColors.dimText)
                 .fixedSize(horizontal: false, vertical: true)
 

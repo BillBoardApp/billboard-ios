@@ -39,6 +39,7 @@ final class CongressRenderTests: XCTestCase {
     ]
 
     private static let ax5 = Variant(scheme: .light, size: .accessibility5)
+    private static let darkAX5 = Variant(scheme: .dark, size: .accessibility5)
 
     /// The narrowest phone Billboard supports, for the AX5 rows.
     private static let narrowWidth: CGFloat = 375
@@ -475,7 +476,7 @@ final class CongressRenderTests: XCTestCase {
             ("unavailable", .unavailable)
         ]
         for (name, mode) in modes {
-            let variants = name == "ready" ? Self.variants + [Self.ax5] : [Self.variants[0], Self.variants[3]]
+            let variants = name == "ready" ? Self.variants + [Self.ax5, Self.darkAX5] : [Self.variants[0], Self.variants[3]]
             for variant in variants {
                 let view = CongressMemberPageContent(member: pageMember(), civicProfileMode: mode)
                     .background(BillboardColors.document)
@@ -512,7 +513,7 @@ final class CongressRenderTests: XCTestCase {
         XCTAssertFalse(text.contains("Basics"), text)
         XCTAssertFalse(text.contains("Party: Republican"), text)
         XCTAssertFalse(text.contains("District: 7th"), text)
-        XCTAssertTrue(text.contains("Proposed Legislation: 14"), text)
+        XCTAssertTrue(text.contains("Proposed legislation: 14"), text)
         XCTAssertTrue(text.contains("Sponsored in 119th Congress: 3"), text)
         XCTAssertTrue(text.contains("Counts only 119th Congress bills in Billboard."), text)
         XCTAssertTrue(text.contains("Civic Profile"), text)
@@ -559,6 +560,23 @@ final class CongressRenderTests: XCTestCase {
         XCTAssertFalse(text.contains("Tracked by Billboard"), text)
         XCTAssertFalse(text.contains("Counts only"), text)
         XCTAssertFalse(text.contains("Congress:"), text)
+    }
+
+    /// The card's "Based on" line is a sentence, so it is set in `caption` as written, not in the docket's capitals
+    /// (UX-39h, approved 2026-11-23): on a wide page it is exactly as wide as its words in `caption`.
+    func testTheEvidenceLineIsSetInCaptionAsWritten() throws {
+        let profile = readyProfile([0.7, 0.4, 0.62, 0.56, 0.34, 0.82])
+        let line = CongressMemberCivicProfileCopy.evidenceSummary(profile)
+        XCTAssertEqual(line, "Based on 33 votes, 3 sponsored and 4 cosponsored bills")
+        let host = AccessibilityTreeText.Host(
+            CongressMemberCivicProfileCard(mode: .profile(profile), memberName: "Jordan Ellis")
+                .environmentObject(CivicProfileStore(service: FakeCivicService())),
+            size: CGSize(width: 700, height: 1600)
+        )
+        defer { host.close() }
+        let frame = try XCTUnwrap(host.frame(of: line), host.text())
+        XCTAssertEqual(frame.width, try naturalWidth(of: Text(line).textRole(.caption), size: .large), accuracy: 1)
+        XCTAssertLessThan(frame.width, try naturalWidth(of: Text(line).textRole(.docket), size: .large) - 40, "not the docket")
     }
 
     func testLockedMemberCivicProfileRenders() throws {

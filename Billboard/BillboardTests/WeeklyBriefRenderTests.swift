@@ -8,8 +8,8 @@ import XCTest
 /// review. Checked: the section comes first in the page and in the contents, its title is a header a contents row
 /// moves to, its reason lines say the reader's vote, the end line wraps in full; the front page names up to three
 /// bills (Your bills first, a pair once, member items skipped), two lines each at the default sizes and in full at
-/// accessibility sizes, read in one "Includes …" sentence, with no titles line for a brief without a bill. No
-/// network, no credentials, no baselines.
+/// accessibility sizes, read in one "Includes …" sentence, with no titles line for a brief without a bill; the
+/// published line on both is in `caption` as written (UX-39h). No network, no credentials, no baselines.
 @MainActor
 final class WeeklyBriefRenderTests: XCTestCase {
     private struct Variant {
@@ -332,7 +332,58 @@ final class WeeklyBriefRenderTests: XCTestCase {
         XCTAssertEqual(WeeklyBriefFrontPage(digest: members).titles, ["Emergency Communications Modernization Act"], "the member item is skipped")
     }
 
+    // MARK: - The published line (UX-39h)
+
+    /// "Published Sunday, November 22 at 10:00 AM ET" is a sentence, so the front page and the Brief page set it in
+    /// `caption` as written, not in the docket's capitals (UX-39h, approved 2026-11-23). On the Brief page it is
+    /// exactly as wide as its words in `caption`. The front page is one VoiceOver element, so it is measured by its
+    /// height: where the line fits in `caption` but its capitals would take two lines, the slip is as tall as where
+    /// even the capitals fit on one. Drawn in light and dark at the default size, AX3 and AX5.
+    func testThePublishedLineIsSetInCaptionAsWritten() throws {
+        let short = brief(sections: [], yourBills: nil, summary: "Here is your week.")
+        let label = short.publishedLabel
+        XCTAssertEqual(label, "Published Sunday, November 22 at 10:00 AM ET")
+        let printed = WeeklyBriefText.unbrokenTime(label)
+        let caption = try naturalWidth(of: Text(printed).textRole(.caption))
+        let docket = try naturalWidth(of: Text(printed).textRole(.docket))
+        XCTAssertGreaterThan(docket, caption + 40, "the docket's capitals are wider")
+
+        let host = AccessibilityTreeText.Host(
+            NavigationStack { ScrollView { document(short).environmentObject(userStore) } },
+            size: CGSize(width: 700, height: 2000)
+        )
+        defer { host.close() }
+        let frame = try XCTUnwrap(host.frame(of: label), host.text())
+        XCTAssertEqual(frame.width, caption, accuracy: 1, "the Brief page sets it in caption")
+
+        let frontPage = WeeklyBriefFrontPage(digest: short, companions: companions)
+        let gutters = 2 * BillboardStyle.Space.l
+        XCTAssertEqual(
+            try height(of: frontPage, width: caption + 10 + gutters, size: .large),
+            try height(of: frontPage, width: docket + 10 + gutters, size: .large),
+            "the front page sets it on one line, in caption"
+        )
+
+        for scheme in [ColorScheme.light, .dark] {
+            for size in [DynamicTypeSize.large, .accessibility3, .accessibility5] {
+                let variant = Variant(scheme: scheme, size: size, width: size == .accessibility5 ? 375 : 390)
+                let look = "\(scheme == .dark ? "dark" : "light")-\(size == .large ? "default" : size == .accessibility3 ? "AX3" : "AX5")"
+                let card = frontPage.padding(16).background(BillboardColors.background)
+                attach(try render(card, variant: variant), name: "weekly-brief-published-front-page-\(look)")
+                let page = document(short).environmentObject(userStore).background(BillboardColors.document)
+                attach(try render(page, variant: variant), name: "weekly-brief-published-page-\(look)")
+            }
+        }
+    }
+
     // MARK: - Helpers
+
+    /// The width a view takes on one line at the default text size, in points.
+    private func naturalWidth<Content: View>(of view: Content) throws -> CGFloat {
+        let renderer = ImageRenderer(content: view.fixedSize().environment(\.dynamicTypeSize, .large))
+        renderer.scale = 1
+        return CGFloat(try XCTUnwrap(renderer.cgImage, "render failed").width)
+    }
 
     private func render<Content: View>(_ view: Content, variant: Variant) throws -> CGImage {
         let renderer = ImageRenderer(

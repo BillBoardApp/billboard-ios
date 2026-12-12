@@ -57,7 +57,7 @@ struct BillBoardQueueList: View {
     static let slipSpacing = BillboardStyle.Space.m
 
     /// Scroll anchors, kept out of the spaced stack: there each zero-height anchor added a gap, which put
-    /// the first slip 36 pt under the mono line (and the sync capsule) where frame 1 has 12. The tour's
+    /// the first slip 36 pt under the list line (and the sync capsule) where frame 1 has 12. The tour's
     /// anchor sits the spotlight's padding above the first slip, so scrolling to it shows the whole
     /// spotlight under the bar; the bills section starts at the first slip. (The slip itself carries only
     /// the tour's frame capture, so the anchor's identity does not change when the first slip does.)
