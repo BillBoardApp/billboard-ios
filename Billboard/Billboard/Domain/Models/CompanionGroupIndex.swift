@@ -354,10 +354,11 @@ nonisolated struct CompanionGroupIndex: Sendable, Equatable {
     // MARK: Status lead
 
     /// The member with the highest rank (Finalized 5 > vetoed 4 > Passed 3 > Failed 2 > Updated 1 > New or
-    /// not loaded 0, `statusRank(for:)`); ties go to the later `storedAt`, then to the primary. `memberBills`
-    /// are the loaded members' bills (any order; legacy text-version bills count for their member). `now`
-    /// decides whether the lead's Congress has ended (REL-46); the ended stamp, note and one-chamber line all come
-    /// from the lead, and a lead with no loaded bill is read from its guid, as New.
+    /// no bill 0, `statusRank(for:)`); ties go to the later `storedAt`, then to the primary. `memberBills`
+    /// are the members' bills, loaded or from their manifest rows (`BillsStore.companionStatusLead(for:now:)`), in any
+    /// order; legacy text-version bills count for their member. `now` decides whether the lead's Congress has ended
+    /// (REL-46); the ended stamp, note and one-chamber line all come from the lead, and a lead with no bill is read
+    /// from its guid, as New.
     ///
     /// The chamber that passed the lead (`passedChamber`, UX-38) is the lead's too, except when another member went
     /// further (`Bill.wentPastOneChamber`). A lead that passed only the House ties at Passed with an identical bill

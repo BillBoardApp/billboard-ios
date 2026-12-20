@@ -559,7 +559,7 @@ nonisolated struct BillCompanionDisplay: Equatable, Sendable {
         self.isWatched = isWatched
     }
 
-    /// A group's display from the store's loaded members: the status lead and the watch.
+    /// A group's display from the store: the status lead (`BillsStore.companionStatusLead(for:now:)`) and the watch.
     @MainActor
     static func make(for group: BillCompanionGroup, in store: BillsStore) -> BillCompanionDisplay {
         BillCompanionDisplay(
