@@ -220,7 +220,7 @@ extension BillsStore {
             /// The entries inside the history window.
             let visibleEntries: [ManifestEntry]
             /// The visible entries' placeholder bills merged with the existing bills, each listed bill with its
-            /// row's veto flag and facts (`applyingManifestRowFacts`).
+            /// row's veto flag and facts, and the rest of a row that supersedes it (`applyingManifestRowFacts`).
             let mergedBills: [Bill]
             let resolvedActiveManifestBills: [Bill]
         }
@@ -237,8 +237,8 @@ extension BillsStore {
     /// `currentCompanionIndex`, builds its entries and merges their placeholder bills into
     /// `existingBills`. The visible entries include each visible grouped bill's partners, so a group's
     /// card has its primary's bill even when only the other member is in the window. Every merged bill the
-    /// manifest lists, in the window or not, then takes its row's veto flag (UX-51) and facts (UX-29). Pure, so
-    /// `load` runs it off the main actor.
+    /// manifest lists, in the window or not, then takes its row's veto flag (UX-51) and facts (UX-29), and is merged
+    /// with a row that supersedes it. Pure, so `load` runs it off the main actor.
     nonisolated static func manifestUpdate(
         for fetched: [BillsManifestItem],
         companionGroups: [BillCompanionGroup] = [],
@@ -291,24 +291,58 @@ extension BillsStore {
     /// the window would keep FAILED, on its card and its page, for as long as it brought no news; and such a bill, a
     /// topic page's or one restored from the cache would keep facts its row no longer has (a resolution no longer
     /// ceremonial), or none at all.
+    ///
+    /// A bill whose row supersedes its copy (`rowSupersedes`) is merged with the row, by the rules of a row inside the
+    /// window (`mergedBillPreservingExistingContext`): it takes the row's status, and when the row is newer its date,
+    /// with its details marked stale, so its page fetches them again. Without it a bill that became law after the user
+    /// voted on it kept UPDATED or PASSED in the Voted and Watching lists and on its page, and once its Congress ended
+    /// they said it did not become law.
     nonisolated static func applyingManifestRowFacts(_ manifest: [BillsManifestItem], to bills: [Bill]) -> [Bill] {
         guard !manifest.isEmpty, !bills.isEmpty else { return bills }
-        var rowsByGuid: [String: (vetoed: Bool?, facts: BillsManifestItem.Facts)] = [:]
-        rowsByGuid.reserveCapacity(manifest.count)
-        for item in manifest {
+        var rowPositionsByGuid: [String: Int] = [:]
+        rowPositionsByGuid.reserveCapacity(manifest.count)
+        for (position, item) in manifest.enumerated() {
             let guid = item.guid.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !guid.isEmpty else { continue }
-            rowsByGuid[guid] = (item.vetoed == true ? true : nil, item.facts)
+            rowPositionsByGuid[guid] = position
         }
         return bills.map { bill in
             guard let guid = bill.guid?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  let row = rowsByGuid[guid] else { return bill }
-            guard bill.vetoed != row.vetoed || bill.manifestFacts != row.facts else { return bill }
+                  let position = rowPositionsByGuid[guid] else { return bill }
+            let row = manifest[position]
+            if rowSupersedes(row, bill) {
+                let placeholder = placeholderBill(from: row)
+                // Matched by id too, as the window's merge is: the merge takes the row's id, and a bill keeps its own.
+                if placeholder.id == bill.id {
+                    return mergedBillPreservingExistingContext(incoming: placeholder, existing: bill, source: .manifestRow)
+                }
+            }
+            let vetoed = row.vetoed == true ? true : nil
+            guard bill.vetoed != vetoed || bill.manifestFacts != row.facts else { return bill }
             var copy = bill
-            copy.vetoed = row.vetoed
+            copy.vetoed = vetoed
             copy.manifestFacts = row.facts
             return copy
         }
+    }
+
+    /// Whether `bill`'s copy is out of date next to its `row`:
+    /// - the row is newer, or the copy has no readable date;
+    /// - the row has the copy's date and another status, since the server can correct a status in place;
+    /// - the row says the bill became law and the copy does not, whatever the dates. The server marked the laws from
+    ///   before it had Finalized in place (REL-44), and some copies are dated after their row. A law stays law, and no
+    ///   merge lowers Finalized (`preferredBillStatus`).
+    ///
+    /// Any other copy newer than its row (just fetched from /processed-bill) keeps its status. The date strings are
+    /// compared first: most bills hold their row's own date, so few dates are parsed.
+    nonisolated private static func rowSupersedes(_ row: BillsManifestItem, _ bill: Bill) -> Bool {
+        let status = BillStatus(rawValue: row.billStatus ?? "")
+        if status == .finalized, bill.billStatus != .finalized { return true }
+        let hasAnotherStatus = status != nil && status != bill.billStatus
+        if row.updatedAt == bill.storedAt { return hasAnotherStatus }
+        guard let updatedAt = FlexibleISO8601.parse(row.updatedAt) else { return false }
+        guard let storedAt = FlexibleISO8601.parse(bill.storedAt) else { return true }
+        return updatedAt > storedAt || (updatedAt == storedAt && hasAnotherStatus)
     }
 
     nonisolated static func preparedManifestEntries(from items: [BillsManifestItem]) -> [ManifestEntry] {
