@@ -52,6 +52,9 @@ final class FakeBillsService: BillsServicing {
     /// Called at the start of each `cachedBillsManifest()` read, off the main actor when the store
     /// reads its cache; a test can block in it to hold a read.
     nonisolated(unsafe) var onCachedManifestRead: (@Sendable () -> Void)?
+    /// Called at the start of each `cachedCompanionGroups()` read: the store reads them off the main actor while it
+    /// prepares a fetched manifest, so a test can block in it to change the bills meanwhile.
+    nonisolated(unsafe) var onCachedCompanionGroupsRead: (@Sendable () -> Void)?
     /// The companion groups `cachedCompanionGroups()` returns (APPF-23).
     nonisolated(unsafe) var cachedGroups: [BillCompanionGroup]?
 
@@ -79,7 +82,10 @@ final class FakeBillsService: BillsServicing {
     nonisolated func cachedBillsManifestIsFresh(maxAge: TimeInterval) -> Bool { cacheIsFresh }
     nonisolated func cachedBillsManifestIsFull() -> Bool { cacheIsFull }
     nonisolated func cachedBillsManifestIsFull(maxAge: TimeInterval) -> Bool { cacheIsFresh && cacheIsFull }
-    nonisolated func cachedCompanionGroups() -> [BillCompanionGroup]? { cachedGroups }
+    nonisolated func cachedCompanionGroups() -> [BillCompanionGroup]? {
+        onCachedCompanionGroupsRead?()
+        return cachedGroups
+    }
 }
 
 // MARK: - Votes
