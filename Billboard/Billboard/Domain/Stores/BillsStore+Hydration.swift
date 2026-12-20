@@ -34,7 +34,8 @@ extension BillsStore {
     /// Pass `sponsorIsUnlisted` when the members list looks whole and does not name the bill's
     /// sponsor (`BillSponsorSection.sponsorIsUnlisted`): a bill whose details are current is then
     /// fetched once more when they hold none of its sponsor's (`needsSponsorDetailRecheck`, REL-46
-    /// A3). That second look fails quietly, since the details on screen are current.
+    /// A3). So is a voted or watched bill no loaded row lists (`needsUnlistedRecheck`). That second look
+    /// fails quietly, since the page has details to show.
     @discardableResult
     func ensureHydrated(billID: UUID, reportsError: Bool = true, sponsorIsUnlisted: Bool = false) async -> String? {
         guard let index = bills.firstIndex(where: { $0.id == billID }) else { return nil }
@@ -44,11 +45,11 @@ extension BillsStore {
         // that we have hydrated via /processed-bill.
         let current = bills[index]
         let isCurrent = Self.hasHydratedProcessedFields(current)
-        if isCurrent, !needsSponsorDetailRecheck(current, sponsorIsUnlisted: sponsorIsUnlisted) { return nil }
+        if isCurrent, !needsDetailRecheck(current, sponsorIsUnlisted: sponsorIsUnlisted) { return nil }
 
         guard let guid = current.guid, !guid.isEmpty else { return nil }
         // Marked before the request, so the page's other caller (In Congress) does not look as well.
-        if isCurrent { Self.sponsorDetailRecheckedBillIDs.insert(billID) }
+        Self.fetchedBillIDs.insert(billID)
 
         do {
             let processed = try await service.getProcessedBill(
@@ -64,12 +65,9 @@ extension BillsStore {
             cacheBills(bills)
             return nil
         } catch {
-            if isCurrent {
-                // The details on screen are current, so a failed look for the sponsor's says nothing; the
-                // next open looks again.
-                Self.sponsorDetailRecheckedBillIDs.remove(billID)
-                return nil
-            }
+            Self.fetchedBillIDs.remove(billID)
+            // The page has details to show, so a failed second look says nothing; the next open looks again.
+            if isCurrent { return nil }
             // Amplify reports a cancelled request as an `APIError` wrapping `URLError.cancelled`.
             if APIErrorResponse.isCancellation(error) { return nil }
             if reportsError {
@@ -88,8 +86,26 @@ extension BillsStore {
         Self.hasHydratedProcessedFields(bill)
     }
 
-    /// The bills fetched once more this launch for their sponsor's details (`needsSponsorDetailRecheck`).
-    private static var sponsorDetailRecheckedBillIDs: Set<UUID> = []
+    /// The bills `ensureHydrated` fetched this launch: a second look (`needsDetailRecheck`) would bring nothing new.
+    private static var fetchedBillIDs: Set<UUID> = []
+
+    /// Whether `ensureHydrated` fetches `bill` once more although its details are marked current.
+    func needsDetailRecheck(_ bill: Bill, sponsorIsUnlisted: Bool) -> Bool {
+        needsSponsorDetailRecheck(bill, sponsorIsUnlisted: sponsorIsUnlisted) || needsUnlistedRecheck(bill)
+    }
+
+    /// Whether `bill` is a voted or watched bill whose row is not loaded, so nothing says whether it changed since it
+    /// was held: after a time away longer than the history window the app holds only the window's rows, until Search or
+    /// a topic page loads the full list. Opened before that, such a bill said it did not become law when it had. Once a
+    /// launch, like the sponsor's look; never with the full list, which lists every bill there is news of.
+    private func needsUnlistedRecheck(_ bill: Bill) -> Bool {
+        guard bill.userVoted || bill.userWatched,
+              !hasFullManifestCoverage,
+              Self.hasHydratedProcessedFields(bill),
+              !Self.fetchedBillIDs.contains(bill.id),
+              let guid = Self.trimmedOrNil(bill.guid) else { return false }
+        return !manifestItems.contains { $0.guid.trimmingCharacters(in: .whitespacesAndNewlines) == guid }
+    }
 
     /// Whether `ensureHydrated` fetches `bill` once more for its sponsor's details (REL-46 A3): its
     /// details are current but hold none of its sponsor's, and `sponsorIsUnlisted`, so the Sponsor
@@ -102,7 +118,7 @@ extension BillsStore {
         sponsorIsUnlisted
             && bill.sponsorDetail?.memberID != bill.sponsorMemberID
             && Self.hasHydratedProcessedFields(bill)
-            && !Self.sponsorDetailRecheckedBillIDs.contains(bill.id)
+            && !Self.fetchedBillIDs.contains(bill.id)
     }
 
     /// The bill has processed details to show, current or not: a bill a newer manifest row marked

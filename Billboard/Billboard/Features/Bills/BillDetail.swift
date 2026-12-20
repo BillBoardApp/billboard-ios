@@ -109,10 +109,10 @@ struct BillDetail: View {
             return
         }
         // Current details are fetched once more when they hold none of a sponsor the members list no
-        // longer names (REL-46 A3).
+        // longer names (REL-46 A3), or the bill is voted or watched and no loaded row lists it.
         let sponsorIsUnlisted = BillSponsorSection.sponsorIsUnlisted(bill, in: congressManifestStore)
         guard !billsStore.isBillDetailHydrated(bill)
-                || billsStore.needsSponsorDetailRecheck(bill, sponsorIsUnlisted: sponsorIsUnlisted) else {
+                || billsStore.needsDetailRecheck(bill, sponsorIsUnlisted: sponsorIsUnlisted) else {
             isPreparingBillDetails = false
             return
         }

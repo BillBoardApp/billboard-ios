@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import Billboard
 
@@ -88,6 +89,28 @@ final class HeldBillNewerRowTests: XCTestCase {
 
     private func action(_ text: String, type: String) -> Bill.BillAction {
         Bill.BillAction(actionCode: nil, actionDate: "2026-06-01", text: text, type: type, sourceSystem: nil, committees: nil)
+    }
+
+    /// The processed bill of a bill that became law 20 days ago, as GET /processed-bill serves it.
+    private func processedLaw(_ guid: String = HeldBillNewerRowTests.house) -> Bill {
+        Bill(
+            id: UUID.deterministic(from: guid),
+            title: "A bill",
+            category: "Other",
+            soWhat: "Why it matters",
+            storedAt: iso(daysAgo: 20),
+            link: "https://example.test/bill",
+            actions: [action("Became Public Law No: 119-300.", type: "BecameLaw")],
+            billStatus: .finalized,
+            guid: guid,
+            userVoted: false,
+            isProcessedDetailHydrated: true
+        )
+    }
+
+    /// A guid no other test uses: the stores of one test run share which bills were fetched this launch.
+    private func ownGuid(_ type: String = "hr") -> String {
+        "BILLS-119\(type)\(Int.random(in: 100_000...999_999))"
     }
 
     /// `bill` after `manifest` is applied with the store holding it.
@@ -425,7 +448,7 @@ final class HeldBillNewerRowTests: XCTestCase {
         XCTAssertNil(restored.restoredBills?.first?.userVote)
     }
 
-    // MARK: - Its details and the cache
+    // MARK: - Its details
 
     func testOpeningItFetchesItsDetailsOnce() async throws {
         let (store, service, scope) = await makeStore([held()])
@@ -435,19 +458,7 @@ final class HeldBillNewerRowTests: XCTestCase {
         XCTAssertFalse(store.isBillDetailHydrated(stale))
         XCTAssertTrue(BillDetail.isDetailReady(stale, in: store), "the held details stay on screen meanwhile")
 
-        service.processedBillResult = .success(Bill(
-            id: stale.id,
-            title: "A bill",
-            category: "Other",
-            soWhat: "Why it matters",
-            storedAt: iso(daysAgo: 20),
-            link: "https://example.test/bill",
-            actions: [action("Became Public Law No: 119-300.", type: "BecameLaw")],
-            billStatus: .finalized,
-            guid: Self.house,
-            userVoted: false,
-            isProcessedDetailHydrated: true
-        ))
+        service.processedBillResult = .success(processedLaw())
         let failure = await store.ensureHydrated(billID: stale.id)
         XCTAssertNil(failure)
         _ = await store.ensureHydrated(billID: stale.id)
@@ -459,6 +470,143 @@ final class HeldBillNewerRowTests: XCTestCase {
         assertTheVoteIsUntouched(fetched)
         await settleBillsCache(scope: scope)
     }
+
+    // MARK: - Opened before the full list loads
+
+    /// After a time away longer than the window the app holds only the window's rows, so nothing says the bill changed.
+    /// Opening it fetches it, once a launch.
+    func testOpeningAHeldBillNoLoadedRowListsFetchesItOnce() async throws {
+        let end = try XCTUnwrap(ISO8601DateFormatter().date(from: "2027-01-03T17:00:00Z"))
+        let votes: [UserVote?] = [.yea, nil]
+        for vote in votes {
+            let copy = held(ownGuid(), .updated, vote: vote, watched: vote == nil)
+            let guid = try XCTUnwrap(copy.guid)
+            let (store, service, scope) = await makeStore([copy])
+            service.manifestResults = [.success(manifest())]
+            await store.load(historyWindow: .oneWeek)
+            XCTAssertFalse(store.hasFullManifestCoverage, "precondition: only the window's rows")
+            XCTAssertNotNil(BillFrontMatter.Content(bill: copy, now: end).endedNote, "what its page said")
+            service.processedBillResult = .success(processedLaw(guid))
+
+            let failure = await store.ensureHydrated(billID: copy.id)
+            _ = await store.ensureHydrated(billID: copy.id)
+
+            XCTAssertNil(failure)
+            XCTAssertEqual(service.processedBillRequests.map(\.guid), [guid], "once a launch")
+            let bill = try XCTUnwrap(store.bill(for: copy.id))
+            XCTAssertEqual(bill.billStatus, .finalized)
+            XCTAssertEqual(bill.storedAt, iso(daysAgo: 20))
+            XCTAssertEqual(bill.actions.map(\.text), ["Became Public Law No: 119-300."])
+            XCTAssertEqual(BillSlipContent(bill: bill, profile: .placeholder(), now: end).stamp, .becameLaw)
+            XCTAssertNil(BillFrontMatter.Content(bill: bill, now: end).endedNote)
+            XCTAssertEqual(bill.userVote, vote)
+            XCTAssertEqual(bill.lastVotedAt, copy.lastVotedAt)
+            XCTAssertEqual(bill.userWatched, copy.userWatched)
+            XCTAssertEqual(store.activeManifestBills.compactMap(\.guid), [Self.recent], "it does not come to the Bills list")
+            await settleBillsCache(scope: scope)
+        }
+    }
+
+    func testAFailedLookAtAHeldBillSaysNothingAndTheNextOpenLooksAgain() async throws {
+        let copy = held(ownGuid())
+        let (store, service, _) = await makeStore([copy])
+        service.processedBillResult = .failure(URLError(.notConnectedToInternet))
+
+        let failure = await store.ensureHydrated(billID: copy.id)
+
+        XCTAssertNil(failure)
+        XCTAssertNil(store.errorMessage)
+        XCTAssertEqual(try written(store.bill(for: copy.id)), try written(copy))
+        _ = await store.ensureHydrated(billID: copy.id)
+        XCTAssertEqual(service.processedBillRequests.count, 2)
+    }
+
+    /// A bill whose row is loaded, one the full list does not name, and one neither voted nor watched.
+    func testNoOtherBillWithCurrentDetailsIsFetchedAgain() async throws {
+        let listed = held(ownGuid(), daysAgo: 1)
+        let (windowed, windowedService, windowedScope) = await makeStore([listed])
+        windowedService.manifestResults = [.success(manifest(row(try XCTUnwrap(listed.guid), "Updated", daysAgo: 1)))]
+        await windowed.load(historyWindow: .oneWeek)
+        await windowed.ensureHydrated(billID: listed.id)
+        XCTAssertTrue(windowedService.processedBillRequests.isEmpty, "its row says it has not changed")
+        await settleBillsCache(scope: windowedScope)
+
+        let unlisted = held(ownGuid())
+        let (full, fullService, fullScope) = await makeStore([unlisted])
+        fullService.manifestResults = [.success(manifest())]
+        await full.load(loadFullManifest: true, historyWindow: .oneWeek)
+        await full.ensureHydrated(billID: unlisted.id)
+        XCTAssertTrue(fullService.processedBillRequests.isEmpty, "the full list has no news of it")
+        await settleBillsCache(scope: fullScope)
+
+        let passing = held(ownGuid(), vote: nil)
+        let (store, service, _) = await makeStore([passing])
+        await store.ensureHydrated(billID: passing.id)
+        XCTAssertTrue(service.processedBillRequests.isEmpty, "not held for the user")
+    }
+
+    func testThePageOfAHeldBillNoLoadedRowListsSaysItBecameLaw() {
+        let guid = ownGuid()
+        let service = FakeBillsService()
+        service.processedBillResult = .success(processedLaw(guid))
+
+        openPage(of: guid, holding: [guid], service: service) { host in
+            XCTAssertTrue(host.run(until: { host.text().contains("Became law") }), host.text())
+        }
+        XCTAssertEqual(service.processedBillRequests.map(\.guid), [guid])
+    }
+
+    /// The page looks for the bill it shows, and In Congress for the pair's other member.
+    func testThePageOfAPairLooksForEachHeldMember() {
+        let house = ownGuid()
+        let senate = ownGuid("s")
+        let service = FakeBillsService()
+        service.cachedGroups = [BillCompanionGroup(primaryGuid: house, memberGuids: [house, senate], relationship: "identical")]
+
+        openPage(of: house, holding: [house, senate], service: service) { host in
+            host.run(until: { Set(service.processedBillRequests.map(\.guid)) == [house, senate] })
+        }
+        XCTAssertEqual(Set(service.processedBillRequests.map(\.guid)), [house, senate])
+    }
+
+    /// Opens the page of `guid` offline, with `heldGuids` watched and held with their details and no manifest loaded.
+    /// Not async: the page's tasks run on the main run loop, which an async test would hold.
+    private func openPage(
+        of guid: String,
+        holding heldGuids: [String],
+        service: FakeBillsService,
+        check: (AccessibilityTreeText.Host) -> Void
+    ) {
+        let scope = "held-bill-newer-row-tests-\(UUID().uuidString)"
+        addTeardownBlock { BillsStore.clearCachedBills(scope: scope) }
+        service.cachedManifest = []
+        let bills = heldGuids.map { held($0, vote: nil, watched: true) }
+        let store = BillsStore(bills: bills, cacheScope: scope, service: service, preferencesService: FakePreferencesService())
+        let voteStore = BillVoteStore(cache: BillVoteCache(config: BillVoteCache.Config(persistenceKey: nil)), service: FakeBillVotesService())
+        store.connect(voteStore: voteStore)
+        addTeardownBlock { withExtendedLifetime(voteStore) {} }
+        let restored = expectation(description: "the cache restore has run")
+        Task {
+            await store.restoreCachedStateIfNeeded()
+            restored.fulfill()
+        }
+        wait(for: [restored], timeout: 5)
+
+        let offline = APIClient(transport: { _ in throw URLError(.notConnectedToInternet) })
+        APIClient.$current.withValue(offline) {
+            let page = NavigationStack { BillDetail(billID: UUID.deterministic(from: guid)) }
+                .environmentObject(store)
+                .environmentObject(voteStore)
+                .environmentObject(AppReadState(scope: .user(scope), store: InMemoryReadStateStore()))
+                .environmentObject(UserStore(preferencesService: StaticPreferencesService(items: []), congressService: FakeCongressService()))
+                .environmentObject(CongressMembersManifestStore(service: FakeCongressService()))
+            let host = AccessibilityTreeText.Host(page, size: CGSize(width: 390, height: 7000), settle: 0.5)
+            defer { host.close() }
+            check(host)
+        }
+    }
+
+    // MARK: - The bills cache
 
     func testTheBillsCacheKeepsItAndTheNextLaunchRestoresTheSame() async throws {
         let (store, service, scope) = await makeStore([held()])
