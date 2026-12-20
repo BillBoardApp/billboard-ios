@@ -55,6 +55,9 @@ final class BillsStore: ObservableObject {
     /// The manifest rows' passages by plain guid (`oneChamberPassage(forGUID:)`), for one `manifestRevision`: only
     /// rows with a passage day, each with the one chamber that passed the bill, or nil when both did.
     private var passageByPlainGuidCache: (revision: Int, byPlainGuid: [String: PassedChamber?])?
+    /// Each manifest row's position in `manifestEntries` by plain guid (`manifestRowBill(ofMember:)`), for one
+    /// `manifestRevision`.
+    private var manifestPositionByPlainGuidCache: (revision: Int, byPlainGuid: [String: Int])?
     @Published private(set) var isLoading: Bool = false
     @Published private(set) var hasLoadedOnce: Bool = false
     @Published private(set) var hasFullManifestCoverage: Bool
@@ -1073,8 +1076,39 @@ extension BillsStore {
         pushDeepLinkTarget(forGUIDs: guids)?.billID
     }
 
-    /// The group's status lead (the member furthest along) from the loaded member bills.
-    func companionStatusLead(for group: BillCompanionGroup) -> CompanionStatusLead {
-        companionGroupIndex.statusLead(for: group, memberBills: group.memberGuids.flatMap(loadedBills(ofMember:)))
+    /// The group's status lead (the member furthest along) from the loaded member bills, and for a member with none
+    /// from its manifest row: Search lists every bill of the manifest and the store loads only some, so a law nobody
+    /// had opened counted as New, with no stamp, and once its Congress ended with a note that it did not become law.
+    /// `now` decides whether the Congress has ended.
+    func companionStatusLead(for group: BillCompanionGroup, now: Date = CongressCalendar.now()) -> CompanionStatusLead {
+        let memberBills = group.memberGuids.flatMap { member -> [Bill] in
+            let loaded = loadedBills(ofMember: member)
+            guard loaded.isEmpty, let row = manifestRowBill(ofMember: member) else { return loaded }
+            return [row]
+        }
+        return companionGroupIndex.statusLead(for: group, memberBills: memberBills, now: now)
+    }
+
+    /// The placeholder bill of a group member's manifest row (`member` is its plain guid), the one Search shows for a
+    /// bill that is not loaded; nil when the manifest does not list it. The manifest's load built it already.
+    private func manifestRowBill(ofMember member: String) -> Bill? {
+        manifestPositions()[member].map { manifestEntries[$0].placeholderBill }
+    }
+
+    /// The manifest rows' positions in `manifestEntries` by plain guid, built once per `manifestRevision`: Search asks
+    /// for every group it shows on every redraw. The row with the plain guid wins over a text-version row of the bill.
+    private func manifestPositions() -> [String: Int] {
+        if let cache = manifestPositionByPlainGuidCache, cache.revision == manifestRevision {
+            return cache.byPlainGuid
+        }
+        var byPlainGuid: [String: Int] = [:]
+        for (position, entry) in manifestEntries.enumerated() {
+            guard let plain = CompanionGroupIndex.plainGuid(entry.item.guid) else { continue }
+            if byPlainGuid[plain] == nil || plain == entry.item.guid {
+                byPlainGuid[plain] = position
+            }
+        }
+        manifestPositionByPlainGuidCache = (manifestRevision, byPlainGuid)
+        return byPlainGuid
     }
 }
