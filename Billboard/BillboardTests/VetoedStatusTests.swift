@@ -369,11 +369,13 @@ final class VetoedStatusTests: XCTestCase {
         XCTAssertEqual(StatusStamp.Kind(status: merged.billStatus, vetoed: merged.isVetoed), .becameLaw)
     }
 
-    /// The full manifest's row for a voted bill outside the window is not merged into it (only the window's rows
-    /// are); the copy by guid sets the flag anyway.
-    func testAFullManifestSetsTheFlagOnAVotedBillOutsideTheWindow() {
+    /// The full manifest's row for a voted bill outside the window is not merged into it (only the window's rows, and
+    /// a row that supersedes the bill, are); the copy by guid sets the flag anyway.
+    func testAFullManifestSetsTheFlagOnAVotedBillOutsideTheWindow() throws {
         let voted = bill(Self.house, .failed, hoursAgo: 24 * 300, hydrated: true, userVote: .yea)
-        let manifest = [row(Self.house, vetoed: true, updatedAt: iso(daysAgo: 300)), row("BILLS-119hr9", status: "New", updatedAt: iso(daysAgo: 1))]
+        // The row has the bill's own date: a newer one would be merged, and mark its details stale.
+        let rowDate = try XCTUnwrap(voted.storedAt)
+        let manifest = [row(Self.house, vetoed: true, updatedAt: rowDate), row("BILLS-119hr9", status: "New", updatedAt: iso(daysAgo: 1))]
 
         let update = BillsStore.manifestUpdate(for: manifest, replacing: [], existingBills: [voted], historyWindow: .oneWeek)
 
@@ -399,14 +401,14 @@ final class VetoedStatusTests: XCTestCase {
 
     /// 1.2 held H.R. 131 as hydrated and FAILED; opening it does not fetch it again. The one-time full load after
     /// the update gives it the flag from its row, so its card and page say VETOED.
-    func testAHydratedBillHeldFrom12GetsTheFlagFromTheFullManifest() async {
+    func testAHydratedBillHeldFrom12GetsTheFlagFromTheFullManifest() async throws {
         let scope = "vetoed-status-tests-\(UUID().uuidString)"
         addTeardownBlock { BillsStore.clearCachedBills(scope: scope) }
         let held = bill(Self.house, .failed, hoursAgo: 24 * 300, hydrated: true, userVote: .yea)
         let service = FakeBillsService()
         service.cachedManifest = []
         service.manifestResults = [.success([
-            row(Self.house, vetoed: true, updatedAt: iso(daysAgo: 300)),
+            row(Self.house, vetoed: true, updatedAt: try XCTUnwrap(held.storedAt)),
             row("BILLS-119hr9", status: "New", updatedAt: iso(daysAgo: 1))
         ])]
         let store = BillsStore(bills: [held], cacheScope: scope, service: service, preferencesService: FakePreferencesService())
