@@ -954,10 +954,11 @@ struct BillCompanionMembersSection: View {
 
     /// Loads each member whose details are missing or stale, one at a time; a member still without
     /// details afterwards shows "Details unavailable". A member whose details are current is fetched
-    /// once more when they hold none of a sponsor the members list no longer names (REL-46 A3).
+    /// once more when they hold none of a sponsor the members list no longer names (REL-46 A3), or it is
+    /// voted or watched and no loaded row lists it.
     @MainActor
     private func loadMissingMembers() async {
-        for member in group.memberGuids where !isCurrent(member) || rechecksSponsorDetail(member) {
+        for member in group.memberGuids where !isCurrent(member) || rechecksDetails(member) {
             guard !Task.isCancelled else { return }
             await loadMember(member)
             guard !Task.isCancelled else { return }
@@ -973,10 +974,10 @@ struct BillCompanionMembersSection: View {
         BillSponsorSection.sponsorIsUnlisted(bill, in: congressManifestStore)
     }
 
-    /// The member's loaded bill is fetched once more for its sponsor's details (`BillsStore.needsSponsorDetailRecheck`).
-    private func rechecksSponsorDetail(_ member: String) -> Bool {
+    /// The member's loaded bill is fetched once more although its details are current (`BillsStore.needsDetailRecheck`).
+    private func rechecksDetails(_ member: String) -> Bool {
         guard let bill = memberBill(member) else { return false }
-        return billsStore.needsSponsorDetailRecheck(bill, sponsorIsUnlisted: sponsorIsUnlisted(bill))
+        return billsStore.needsDetailRecheck(bill, sponsorIsUnlisted: sponsorIsUnlisted(bill))
     }
 
     /// Hydrates the member's loaded bill, or fetches and stores its processed bill.
