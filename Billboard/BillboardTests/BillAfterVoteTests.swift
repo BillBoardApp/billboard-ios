@@ -21,11 +21,14 @@ final class BillAfterVoteTests: XCTestCase {
         Bill.OfficialVoteMember(bioguideId: id, displayName: name, party: party, state: state, district: district, votePosition: position)
     }
 
-    private static func rollCall(_ members: [Bill.OfficialVoteMember]) -> Bill.OfficialChamberVote {
+    private static func rollCall(
+        _ members: [Bill.OfficialVoteMember],
+        date: String = "2026-10-13"
+    ) -> Bill.OfficialChamberVote {
         let yea = members.filter { CongressMemberVoteRow.position($0.votePosition).choice == .yea }.count
         return Bill.OfficialChamberVote(
             yea: yea, nay: members.count - yea, present: 0, notVoting: 0, totalCounted: members.count,
-            actionCode: nil, actionDate: "2026-10-13", resultText: "Passed", memberDataAvailable: true,
+            actionCode: nil, actionDate: date, resultText: "Passed", memberDataAvailable: true,
             members: members
         )
     }
@@ -43,11 +46,12 @@ final class BillAfterVoteTests: XCTestCase {
         _ guid: String = "BILLS-119hr1234",
         house: [Bill.OfficialVoteMember]? = nil,
         senate: [Bill.OfficialVoteMember]? = nil,
+        senateDate: String = "2026-10-13",
         actions: [Bill.BillAction]? = nil
     ) -> Bill {
         let votes = house == nil && senate == nil ? nil : Bill.OfficialVotesBreakdown(
-            house: house.map(rollCall),
-            senate: senate.map(rollCall),
+            house: house.map { rollCall($0) },
+            senate: senate.map { rollCall($0, date: senateDate) },
             lastSyncedAt: nil,
             source: nil,
             completeness: nil
@@ -341,6 +345,26 @@ final class BillAfterVoteTests: XCTestCase {
             try Self.manifestMember("E000001", " ", chamber: "House of Representatives", state: "TX", district: 7, party: "R")
         ]
         XCTAssertEqual(names(try summary(Self.bill(house: Self.houseRows), manifest: blank)), ["Jordan Ellis"])
+    }
+
+    /// Darline Graham took Lindsey Graham's seat on July 14, 2026, and the server gives her ID to some of his votes: on
+    /// a roll call from before that day the row does not print or read her name.
+    func testASuccessorsNameIsNotGivenToTheirPredecessorsVote() throws {
+        let manifest = [
+            try Self.manifestMember("G000608", "Darline Graham", chamber: "Senate", state: "SC", party: "R"),
+            try Self.manifestMember("S001184", "Tim Scott", chamber: "Senate", state: "SC", party: "R")
+        ]
+        let senate = [
+            Self.member("G000608", "Graham (R-SC)", "R", "SC", nil, "Yea"),
+            Self.member("S001184", "Scott (R-SC)", "R", "SC", nil, "Yea")
+        ]
+        func labels(_ date: String) throws -> [String]? {
+            try summary(Self.bill(senate: senate, senateDate: date), state: "SC", district: "1", manifest: manifest)
+                .representatives?.members.map(\.accessibilityLabel)
+        }
+        let rest = "Republican, South Carolina, Yea"
+        XCTAssertEqual(try labels("2025-10-08T11:29:00.000Z"), ["Senator Graham, \(rest)", "Senator Tim Scott, \(rest)"])
+        XCTAssertEqual(try labels("2026-07-30T11:30:00.000Z"), ["Senator Darline Graham, \(rest)", "Senator Tim Scott, \(rest)"])
     }
 
     /// An at-large seat, DC's delegate and a territory's member, picked as the Congress tab picks them.

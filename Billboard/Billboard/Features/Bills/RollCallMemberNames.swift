@@ -9,22 +9,23 @@ import Foundation
 /// The names that one chamber's roll call shows, worked out once for the whole list.
 ///
 /// A member in the members manifest has the manifest's name, as every member row on the Congress tab. For one it does
-/// not have (they left Congress, or it has not loaded) the roll call's name is tidied (`RollCallName`): "Kaine",
-/// "James Walkinshaw". A tidied name that another member on the roll call shares keeps its party and state, so two
-/// senators named Scott read "Scott (R-FL)" and "Scott (R-SC)".
+/// not have (they left Congress, or it has not loaded), or whose ID may be a successor's (`manifestName`), the roll
+/// call's name is tidied (`RollCallName`): "Kaine", "James Walkinshaw". A tidied name that another member on the roll
+/// call shares keeps its party and state, so two senators named Scott read "Scott (R-FL)" and "Scott (R-SC)".
 struct RollCallMemberNames {
     /// By upper-cased bioguide ID.
     private let names: [String: String]
 
     /// - Parameters:
     ///   - members: every member on the chamber's roll call, not only the ones shown.
+    ///   - date: the day of the roll call, as it gives it (`OfficialChamberVote.actionDate`).
     ///   - manifest: the members manifest by upper-cased bioguide ID.
-    init(_ members: [Bill.OfficialVoteMember], manifest: [String: CongressMemberManifestItem]) {
+    init(_ members: [Bill.OfficialVoteMember], date: String?, manifest: [String: CongressMemberManifestItem]) {
         var names: [String: String] = [:]
         var tidied: [String: RollCallName] = [:]
         for member in members {
             let id = member.bioguideId.uppercased()
-            if let name = manifest[id]?.name.trimmedNonEmpty {
+            if let name = manifest[id].flatMap({ Self.manifestName(of: $0, onRollCallOf: date) }) {
                 names[id] = name
             } else {
                 tidied[id] = RollCallName(member.displayName)
@@ -43,6 +44,28 @@ struct RollCallMemberNames {
     func name(of member: Bill.OfficialVoteMember) -> String {
         names[member.bioguideId.uppercased()] ?? RollCallName(member.displayName).name
     }
+
+    /// The members manifest's name for `item` on a roll call of `date`. Nil when it is blank, and for a senator in
+    /// `firstDays` when the roll call is from before they took their seat (the vote is their predecessor's) or has no
+    /// date to tell by: the roll call's own name is true of either.
+    static func manifestName(of item: CongressMemberManifestItem, onRollCallOf date: String?) -> String? {
+        if let firstDay = firstDays[item.id.uppercased()] {
+            guard let held = FlexibleISO8601.parse(date), let seated = FlexibleISO8601.parse(firstDay),
+                  held >= seated else { return nil }
+        }
+        return item.name.trimmedNonEmpty
+    }
+
+    /// The first day in the Senate, by upper-cased bioguide ID, of each senator who followed one of the same last name
+    /// from the same state.
+    ///
+    /// The Senate's roll calls carry no bioguide IDs, so the server finds each senator's by last name and state among
+    /// today's senators, and a predecessor's vote gets the successor's ID. The members manifest does not say when a
+    /// senator took their seat, so the app cannot tell in general. The House's roll calls carry the members' own IDs.
+    private static let firstDays = [
+        // Darline Graham, sworn in on July 14, 2026, to finish Lindsey Graham's term (R-SC).
+        "G000608": "2026-07-14"
+    ]
 
     /// Who on the roll call has each last name and each whole name, whether or not the manifest has them.
     private static func holders(of members: [Bill.OfficialVoteMember]) -> [String: Set<String>] {
