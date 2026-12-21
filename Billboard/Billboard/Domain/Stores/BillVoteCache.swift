@@ -61,6 +61,12 @@ final class BillVoteCache {
     /// them at sign-out (`clearPersistence`). A mark goes when its row is pruned, or after the rows' TTL.
     private(set) var unsavedVotes: [String: UnsavedVote] = [:]
 
+    /// The bills an "updated" push asked for a new vote on, by plain guid, with the time of the push
+    /// (`markAskedAgain(billId:)`). Their row went with the push, but the server keeps the old vote, so the Bills list's
+    /// own read (`BillVoteStore.readListedVotes(_:)`) leaves them out: it would hide the bill the push brought back.
+    /// Saved, so a relaunch still knows them. A mark goes after the rows' TTL, and with the rows at sign-out.
+    private(set) var askedAgain: [String: Date] = [:]
+
     /// The bills whose Abstain row this cache dropped when it was created: the rows an earlier build left
     /// (INT-11, see the type's comment). Empty from the second launch of 1.2 on, and for a cache that is not
     /// persisted. `BillVoteStore.recheckEarlierAbstains()` reads them from the server.
@@ -105,6 +111,7 @@ final class BillVoteCache {
                 defaults.removeObject(forKey: key)
                 defaults.removeObject(forKey: Self.earlierAbstainsDroppedKey(for: key))
                 defaults.removeObject(forKey: Self.unsavedVotesKey(for: key))
+                defaults.removeObject(forKey: Self.askedAgainKey(for: key))
                 Self.clearLegacyPersistence(defaults: defaults)
             }
             #endif
@@ -113,6 +120,7 @@ final class BillVoteCache {
             }
             self.entries = Self.load(from: key, defaults: defaults)
             self.unsavedVotes = Self.loadUnsavedVotes(from: Self.unsavedVotesKey(for: key), defaults: defaults)
+            self.askedAgain = defaults.dictionary(forKey: Self.askedAgainKey(for: key)) as? [String: Date] ?? [:]
             prune(now: Date())
             droppedAbstainIds = dropEarlierAbstains(key: key)
         }
@@ -162,6 +170,24 @@ final class BillVoteCache {
     func remove(billId: String) {
         entries.removeValue(forKey: billId)
         persistIfNeeded()
+    }
+
+    /// Marks `billId` as one an "updated" push asked for a new vote on (`askedAgain`).
+    func markAskedAgain(billId: String, now: Date = Date()) {
+        askedAgain = askedAgain.filter { now.timeIntervalSince($0.value) <= config.ttl }
+        askedAgain[Self.askedAgainID(billId)] = now
+        guard let key = config.persistenceKey, isAccountStillHere else { return }
+        defaults.set(askedAgain, forKey: Self.askedAgainKey(for: key))
+    }
+
+    /// Whether an "updated" push asked for a new vote on `billId`, a plain or a legacy text-version guid.
+    func isAskedAgain(billId: String, now: Date = Date()) -> Bool {
+        askedAgain[Self.askedAgainID(billId)].map { now.timeIntervalSince($0) <= config.ttl } ?? false
+    }
+
+    /// The server keeps one vote row per plain guid, whichever text version of the bill it is asked for.
+    private static func askedAgainID(_ billId: String) -> String {
+        CompanionGroupIndex.plainGuid(billId) ?? billId
     }
 
     /// The vote not saved yet on `billId`, or nil.
@@ -292,6 +318,11 @@ final class BillVoteCache {
         "\(persistenceKey).unconfirmed"
     }
 
+    /// Where the bills a push asked for a new vote on (`askedAgain`) are saved, beside the cache under `persistenceKey`.
+    static func askedAgainKey(for persistenceKey: String) -> String {
+        "\(persistenceKey).askedAgain"
+    }
+
     /// Sign-out and account deletion: the rows and the votes not saved yet go, so no mark reaches another account. A
     /// cache made before this saves nothing more (`isAccountStillHere`).
     static func clearPersistence(scope: String?, defaults: UserDefaults = .standard) {
@@ -300,6 +331,7 @@ final class BillVoteCache {
         defaults.removeObject(forKey: key)
         defaults.removeObject(forKey: earlierAbstainsDroppedKey(for: key))
         defaults.removeObject(forKey: unsavedVotesKey(for: key))
+        defaults.removeObject(forKey: askedAgainKey(for: key))
         if ScopedStorageKey.normalizedScope(scope) != nil {
             clearLegacyPersistence(defaults: defaults)
         }
@@ -308,6 +340,7 @@ final class BillVoteCache {
     static func clearLegacyPersistence(defaults: UserDefaults = .standard) {
         defaults.removeObject(forKey: Config.legacyPersistenceKey)
         defaults.removeObject(forKey: unsavedVotesKey(for: Config.legacyPersistenceKey))
+        defaults.removeObject(forKey: askedAgainKey(for: Config.legacyPersistenceKey))
     }
 
     /// A sign-out that does not know the account: every account's votes not saved yet go (APPF-30 step 2), and no cache

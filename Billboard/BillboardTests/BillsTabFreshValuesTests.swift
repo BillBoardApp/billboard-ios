@@ -177,6 +177,49 @@ final class BillsTabFreshValuesTests: XCTestCase {
         XCTAssertEqual(voteStore.vote(for: "BILLS-119hr4101"), .notVoted, "an Abstain is still no Yea or Nay")
     }
 
+    /// A new phone: the list itself reads the votes this device does not know on its cards, so a bill voted or abstained
+    /// on elsewhere leaves without being opened. Each card is asked about once, and one not voted on stays.
+    func testTheListReadsTheVotesOfItsCardsOnANewPhone() throws {
+        let votes = FakeBillVotesService()
+        let votedAt = Date(timeIntervalSinceNow: -3600)
+        votes.batchResult = .success([
+            "BILLS-119hr4101": .voted(.init(vote: .abstain, votedAt: votedAt)),
+            "BILLS-119hr4102": .voted(.init(vote: .yea, votedAt: votedAt)),
+            "BILLS-119hr4103": .notVoted
+        ])
+        let fixture = try hostedBillsTab(
+            scope: "fresh-values-\(UUID().uuidString.prefix(8))",
+            bills: [
+                houseBill("4101", title: "Rural Water Access Act"),
+                houseBill("4102", title: "Small Business Filing Relief Act"),
+                houseBill("4103", title: "Coastal Harbor Repair Act")
+            ],
+            saved: PreferencesMutations.categoryItems(for: ["Energy"]),
+            votes: votes
+        )
+        defer { fixture.host.close() }
+        let host = fixture.host
+
+        host.run(until: {
+            let text = host.text()
+            return !votes.batchRequests.isEmpty && text.contains("Coastal Harbor Repair Act")
+                && !text.contains("Rural Water Access Act") && !text.contains("Small Business Filing Relief Act")
+        }, timeout: 10)
+        let text = host.text()
+        XCTAssertTrue(text.contains("Coastal Harbor Repair Act"), text)
+        XCTAssertFalse(text.contains("Rural Water Access Act"), text)
+        XCTAssertFalse(text.contains("Small Business Filing Relief Act"), text)
+        XCTAssertEqual(votes.batchRequests.flatMap { $0 }.sorted(), ["BILLS-119hr4101", "BILLS-119hr4102", "BILLS-119hr4103"])
+        XCTAssertNil(fixture.voteStore.lastError)
+    }
+
+    func testTheListReadsVotesOnlyForASignedInProfileOnceTheQueueHasSettled() {
+        XCTAssertTrue(BillBoardTab.readsListedVotes(userID: "user-1", isSyncing: false, isUITest: false))
+        XCTAssertFalse(BillBoardTab.readsListedVotes(userID: nil, isSyncing: false, isUITest: false), "signed out, or the placeholder")
+        XCTAssertFalse(BillBoardTab.readsListedVotes(userID: "user-1", isSyncing: true, isUITest: false))
+        XCTAssertFalse(BillBoardTab.readsListedVotes(userID: "user-1", isSyncing: false, isUITest: true))
+    }
+
     private struct HostedBillsTab {
         let host: AccessibilityTreeText.Host
         let userStore: UserStore

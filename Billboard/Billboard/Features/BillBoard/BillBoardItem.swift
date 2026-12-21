@@ -41,6 +41,11 @@ struct BillBoardItem: Identifiable, Sendable {
         companionGroup.map(CompanionGroupIndex.accessibilityLabel(for:))
     }
 
+    /// The guids a vote on the card can sit on: every member's for a companion group, else the bill's own.
+    var voteGuids: [String] {
+        companionGroup?.memberGuids ?? [bill.guid].compactMap { $0 }
+    }
+
     /// The one chamber that passed the card's bill, or for a group its status lead (`CompanionStatusLead.passedChamber`),
     /// whose stamp the card shows: PASSED HOUSE, "S. 456 PASSED SENATE" (UX-38). Such a card leads the Bills list
     /// (`BillBoardDerivedCollections.plainTiers`). Nil otherwise.
