@@ -2639,12 +2639,17 @@ final class BillDetailRenderTests: XCTestCase {
         )
     }
 
-    private static func rollCallBill(congress: Int, house: [Bill.OfficialVoteMember], senate: [Bill.OfficialVoteMember]) -> Bill {
+    private static func rollCallBill(
+        congress: Int,
+        house: [Bill.OfficialVoteMember],
+        senate: [Bill.OfficialVoteMember],
+        date: String = "2026-10-13"
+    ) -> Bill {
         func vote(_ members: [Bill.OfficialVoteMember]) -> Bill.OfficialChamberVote {
             let yea = members.filter { CongressMemberVoteRow.position($0.votePosition).choice == .yea }.count
             return Bill.OfficialChamberVote(
                 yea: yea, nay: members.count - yea, present: 0, notVoting: 0, totalCounted: members.count,
-                actionCode: nil, actionDate: "2026-10-13", resultText: "Passed", memberDataAvailable: true,
+                actionCode: nil, actionDate: date, resultText: "Passed", memberDataAvailable: true,
                 members: members
             )
         }
@@ -2907,6 +2912,31 @@ final class BillDetailRenderTests: XCTestCase {
             "Senator Reed (R-FL), Republican, Florida, Yea",
             "Senator Reed (R-ME), Republican, Maine, Yea"
         ], "\(strings)")
+    }
+
+    /// A roll call from before Darline Graham took Lindsey Graham's seat (July 14, 2026) can carry her ID on his vote:
+    /// the row reads "Graham", as the Senate's roll call does. From that day on it is hers.
+    func testHowCongressVotedDoesNotNameASuccessorOnAnEarlierRollCall() throws {
+        let manifest = [try Self.manifestMember("G000608", "Darline Graham", chamber: "Senate", state: "SC", party: "R")]
+        let expected = [
+            "2025-10-08T11:29:00.000Z": "Senator Graham, Republican, South Carolina, Yea",
+            "2026-07-30T11:30:00.000Z": "Senator Darline Graham, Republican, South Carolina, Yea"
+        ]
+        for (date, label) in expected {
+            let bill = Self.rollCallBill(
+                congress: 119,
+                house: [],
+                senate: [Self.member("G000608", "Graham (R-SC)", "R", "SC", nil, "Yea")],
+                date: date
+            )
+            let host = AccessibilityTreeText.Host(
+                yourMembersVotes(manifest, bill: bill, now: Self.before120th),
+                size: CGSize(width: 375, height: 1200)
+            )
+            defer { host.close() }
+            let strings = host.strings()
+            XCTAssertEqual(strings.filter { $0.hasPrefix("Senator ") }, [label], "\(date): \(strings)")
+        }
     }
 
     /// A long name wraps in both lists rather than being cut or pushing the position off the page: How Congress voted's

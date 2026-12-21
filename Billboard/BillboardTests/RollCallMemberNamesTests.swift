@@ -19,12 +19,13 @@ final class RollCallMemberNamesTests: XCTestCase {
         return Dictionary(uniqueKeysWithValues: items.map { ($0.id.uppercased(), $0) })
     }
 
-    /// The names shown for `members`, in their order.
+    /// The names shown for `members`, in their order, on a roll call of `date`.
     private func shown(
         _ members: [Bill.OfficialVoteMember],
+        date: String? = "2026-10-13",
         manifest: [String: CongressMemberManifestItem] = [:]
     ) -> [String] {
-        let names = RollCallMemberNames(members, manifest: manifest)
+        let names = RollCallMemberNames(members, date: date, manifest: manifest)
         return members.map(names.name(of:))
     }
 
@@ -50,6 +51,37 @@ final class RollCallMemberNamesTests: XCTestCase {
         )
         let lowerCased = Self.member("k000384", "Kaine (D-VA)")
         XCTAssertEqual(shown([lowerCased], manifest: manifest), ["Tim Kaine"], "the ID in any case")
+    }
+
+    /// Darline Graham took Lindsey Graham's seat on July 14, 2026. The server gives her ID to "Graham (R-SC)" on some
+    /// roll calls from before that day, which are his votes: those keep the roll call's name, true of either.
+    func testASuccessorsNameIsNotGivenToTheirPredecessorsVotes() throws {
+        let graham = Self.member("G000608", "Graham (R-SC)")
+        let scott = Self.member("S001184", "Scott (R-SC)")
+        let manifest = try Self.manifest(["G000608": "Darline Graham", "S001184": "Tim Scott"])
+        let before = ["2025-10-08T11:29:00.000Z", "2026-05-13T17:35:00.000Z", "2026-07-13", "2026-07-13T23:59:00.000Z"]
+        for date in before {
+            XCTAssertEqual(shown([graham, scott], date: date, manifest: manifest), ["Graham", "Tim Scott"], date)
+        }
+        for date in [nil, "", "July 30, 2026"] {
+            XCTAssertEqual(
+                shown([graham, scott], date: date, manifest: manifest),
+                ["Graham", "Tim Scott"],
+                "no day to tell by: \(date ?? "nil")"
+            )
+        }
+        for date in ["2026-07-14", "2026-07-14T14:30:00.000Z", "2026-07-30T11:30:00.000Z", "2026-10-13"] {
+            XCTAssertEqual(shown([graham, scott], date: date, manifest: manifest), ["Darline Graham", "Tim Scott"], date)
+        }
+
+        let lowerCased = Self.member("g000608", "Graham (R-SC)")
+        XCTAssertEqual(shown([lowerCased], date: "2025-10-08", manifest: manifest), ["Graham"], "the ID in any case")
+        let other = Self.member("X000001", "Graham (D-FL)")
+        XCTAssertEqual(
+            shown([graham, other], date: "2025-10-08", manifest: manifest),
+            ["Graham (R-SC)", "Graham (D-FL)"],
+            "a shared last name still keeps the party and state"
+        )
     }
 
     // MARK: - Not in the manifest

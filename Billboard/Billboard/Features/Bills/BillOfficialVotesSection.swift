@@ -214,7 +214,7 @@ struct BillOfficialVotesSection: View {
         let roles = yours.roles(of: chamberVote(chamber)?.members ?? [], in: chamber)
         let members = prioritizedMembers(for: chamberVote(chamber), roles: roles)
         if !members.isEmpty {
-            let names = RollCallMemberNames(members, manifest: pages)
+            let names = RollCallMemberNames(members, date: chamberVote(chamber)?.actionDate, manifest: pages)
             let showAll = showAll(for: chamber)
             let defaultCount = defaultVisibleMemberCount(for: members, roles: roles)
             let visible = showAll.wrappedValue ? members : Array(members.prefix(defaultCount))
@@ -577,8 +577,8 @@ struct CongressChamberTallyView: View {
 /// each part takes its own line. One VoiceOver element: "Senator Tim Kaine, Democrat, Virginia, your senator, Yea".
 struct CongressMemberVoteRow: View {
     let member: Bill.OfficialVoteMember
-    /// The member's name as the row prints and VoiceOver reads it, "Tim Kaine" (`RollCallMemberNames`): never the roll
-    /// call's own "Kaine (D-VA)".
+    /// The member's name as the row prints and VoiceOver reads it, "Tim Kaine" (`RollCallMemberNames`). The roll call's
+    /// party and state stay only on two members who would otherwise read the same.
     let name: String
     let chamber: CongressChamber
     /// The user's senator or House member, tagged as such.
