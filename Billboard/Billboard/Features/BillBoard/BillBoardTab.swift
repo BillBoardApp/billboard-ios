@@ -55,7 +55,8 @@ struct BillBoardTab: View {
         let voteIndex = UpdatesDerivation.voteIdentityIndex(
             for: billboardSourceBills,
             voteLookup: voteLookup,
-            companions: billsStore.companionGroupIndex
+            companions: billsStore.companionGroupIndex,
+            abstainedGuids: voteStore.abstainedGuids
         )
 
         return BillboardQueueDerivation.snapshot(

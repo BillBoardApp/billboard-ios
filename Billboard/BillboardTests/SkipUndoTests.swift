@@ -554,9 +554,8 @@ final class SkipUndoTests: XCTestCase {
             "precondition: by dismissals alone the abstained bills look skipped"
         )
 
-        let abstainedGuids = harness.store.abstainedGuids(in: bills)
-        XCTAssertTrue(abstainedGuids.isSuperset(of: ["BILLS-119hr1", Self.house, Self.senate]))
-        XCTAssertFalse(abstainedGuids.contains("BILLS-119hr2"))
+        let abstainedGuids: Set<String> = harness.voteStore.abstainedGuids
+        XCTAssertEqual(abstainedGuids, ["BILLS-119hr1", Self.house], "the group's Abstain is one row, on its primary")
         XCTAssertEqual(BillBoardDerivedCollections.skippedItems(from: input(abstainedGuids: abstainedGuids)).compactMap(\.bill.guid), ["BILLS-119hr2"])
     }
 }

@@ -269,14 +269,15 @@ final class CompanionGroupIndexTests: XCTestCase {
     func testHomeHidesAGroupWhenAnyMemberIsVotedOrDismissed() {
         let profile = UserProfile.placeholder()
         let bills = [priorityBill(Self.house, storedAt: recent(1)), priorityBill(Self.senate, storedAt: recent(1))]
-        func items(dismissed: Set<UUID> = [], votes: [String: VoteState] = [:]) -> [String?] {
+        func items(dismissed: Set<UUID> = [], votes: [String: VoteState] = [:], abstained: Set<String> = []) -> [String?] {
             BillBoardDerivedCollections.derive(from: BillBoardDerivedCollections.Input(
                 bills: bills,
                 dismissedBillIDs: dismissed,
                 userProfile: profile,
                 historyWindow: .oneWeek,
                 voteStatesByBillID: votes,
-                companions: index
+                companions: index,
+                abstainedGuids: abstained
             )).liveBoardItems.map(\.bill.guid)
         }
 
@@ -284,6 +285,7 @@ final class CompanionGroupIndexTests: XCTestCase {
         XCTAssertEqual(items(votes: [Self.senate: .voted(.nay)]), [], "a vote on the Senate bill hides the group")
         XCTAssertEqual(items(dismissed: [UUID.deterministic(from: Self.senate)]), [])
         XCTAssertEqual(items(votes: [Self.senate: .notVoted]), [Self.house])
+        XCTAssertEqual(items(votes: [Self.senate: .notVoted], abstained: [Self.senate]), [], "an Abstain on it hides the group too")
     }
 
     // MARK: - Store: votes (acceptance 1, 5), deep links (6), updated pushes (7)

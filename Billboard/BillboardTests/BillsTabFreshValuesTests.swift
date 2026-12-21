@@ -143,14 +143,54 @@ final class BillsTabFreshValuesTests: XCTestCase {
         }
     }
 
+    /// An Abstain the vote store learns while the list is on screen (bill detail read it from the server: another
+    /// phone, a reinstall), with nothing dismissed here: its card leaves the list, as a Yea's or a Nay's does. The
+    /// store publishes it as not voted, so the list has to ask for the Abstains themselves.
+    func testTheListDropsABillWhoseAbstainIsReadFromTheServer() throws {
+        let scope = "fresh-values-\(UUID().uuidString.prefix(8))"
+        let votes = FakeBillVotesService()
+        let fixture = try hostedBillsTab(
+            scope: scope,
+            bills: [
+                houseBill("4101", title: "Rural Water Access Act"),
+                houseBill("4102", title: "Small Business Filing Relief Act")
+            ],
+            saved: PreferencesMutations.categoryItems(for: ["Energy"]),
+            votes: votes
+        )
+        defer { fixture.host.close() }
+        let host = fixture.host
+        XCTAssertTrue(
+            host.run(until: { host.text().contains("Rural Water Access Act") }, timeout: 10),
+            "precondition: both bills are listed: \(host.text())"
+        )
+
+        let row = BillVotesService.RemoteVote(vote: .abstain, votedAt: Date(timeIntervalSinceNow: -3600))
+        votes.batchResult = .success(["BILLS-119hr4101": .voted(row)])
+        let voteStore = fixture.voteStore
+        Task { await voteStore.refreshVotes(for: ["BILLS-119hr4101"]) }
+
+        host.run(until: { !host.text().contains("Rural Water Access Act") }, timeout: 5)
+        let text = host.text()
+        XCTAssertFalse(text.contains("Rural Water Access Act"), text)
+        XCTAssertTrue(text.contains("Small Business Filing Relief Act"), "the other bill stays: \(text)")
+        XCTAssertEqual(voteStore.vote(for: "BILLS-119hr4101"), .notVoted, "an Abstain is still no Yea or Nay")
+    }
+
     private struct HostedBillsTab {
         let host: AccessibilityTreeText.Host
         let userStore: UserStore
+        let voteStore: BillVoteStore
     }
 
     /// The real Bills tab over loaded bills and a signed-in profile built from `saved`, with the queue
     /// reconciliation done.
-    private func hostedBillsTab(scope: String, bills: [Bill], saved: [PreferencesItem]) throws -> HostedBillsTab {
+    private func hostedBillsTab(
+        scope: String,
+        bills: [Bill],
+        saved: [PreferencesItem],
+        votes: FakeBillVotesService? = nil
+    ) throws -> HostedBillsTab {
         let service = FakeBillsService()
         service.manifestResults = [.success(bills.map { bill in
             BillsManifestItem(
@@ -165,7 +205,7 @@ final class BillsTabFreshValuesTests: XCTestCase {
             return Data(#"{"adultStatus":"attested_adult","deletionStatus":"not_requested","canWrite":true}"#.utf8)
         })
         let billsStore = BillsStore(bills: bills, cacheScope: scope, service: service, preferencesService: FakePreferencesService())
-        let voteStore = BillVoteStore(cache: BillVoteCache(config: BillVoteCache.Config(persistenceKey: nil)), service: FakeBillVotesService())
+        let voteStore = BillVoteStore(cache: BillVoteCache(config: BillVoteCache.Config(persistenceKey: nil)), service: votes ?? FakeBillVotesService())
         billsStore.connect(voteStore: voteStore)
         let userStore = UserStore(preferencesService: StaticPreferencesService(items: saved), congressService: FakeCongressService())
         var loaded = false
@@ -199,6 +239,6 @@ final class BillsTabFreshValuesTests: XCTestCase {
             settle: 1.0,
             scene: scene
         )
-        return HostedBillsTab(host: host, userStore: userStore)
+        return HostedBillsTab(host: host, userStore: userStore, voteStore: voteStore)
     }
 }

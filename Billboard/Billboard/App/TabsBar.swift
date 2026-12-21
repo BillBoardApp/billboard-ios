@@ -419,6 +419,7 @@ struct TabsBar: View {
             historyWindow: selectedBillboardHistoryWindow,
             voteStatesByBillID: billVoteStore.statesByBillId,
             companions: billsStore.companionGroupIndex,
+            abstainedGuids: billVoteStore.abstainedGuids,
             newStampWindow: configuredBillboardHistoryWindow
         )
     }

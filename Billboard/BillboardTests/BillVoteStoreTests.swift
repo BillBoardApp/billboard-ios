@@ -57,6 +57,29 @@ final class BillVoteStoreTests: XCTestCase {
         XCTAssertEqual(service.setFeedbackCalls.map(\.feedback), [.abstain])
     }
 
+    /// The Bills list, its badge and Skipped read the held Abstains here, since the published states say not voted.
+    @MainActor
+    func testAbstainedGuidsFollowTheHeldAbstainRows() async {
+        let service = FakeBillVotesService()
+        let store = makeStore(service)
+        XCTAssertEqual(store.abstainedGuids, [])
+
+        await store.setVote(billId: "A", vote: .abstain)
+        await store.setVote(billId: "B", vote: .yea)
+        service.batchResult = .success([
+            "C": .voted(.init(vote: .abstain, votedAt: Date())),
+            "D": .voted(.init(vote: .nay, votedAt: Date())),
+            "E": .notVoted
+        ])
+        await store.fetchVotes(for: ["C", "D", "E"])
+        XCTAssertEqual(store.abstainedGuids, ["A", "C"], "made here, or read from the server")
+
+        await store.setVote(billId: "A", vote: .nay)
+        XCTAssertEqual(store.abstainedGuids, ["C"], "changed to a Nay")
+        store.clearVote(for: "C") // an "updated" push
+        XCTAssertEqual(store.abstainedGuids, [])
+    }
+
     @MainActor
     func testBlankBillIdIsIgnored() async {
         let service = FakeBillVotesService()

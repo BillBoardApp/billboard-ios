@@ -32,9 +32,10 @@ struct BillBoardDerivedCollections: Sendable {
         var companions: CompanionGroupIndex = .empty
         /// `FeatureFlags.starterFeed`; tests switch it.
         var starterFeedEnabled: Bool = FeatureFlags.starterFeed
-        /// Guids whose vote row is an Abstain (`BillsStore.abstainedGuids(in:)`). An Abstain from bill
-        /// detail also takes the bill off the list, but it is a vote, not a skip, so the Skipped list
-        /// leaves it out. Only `skippedItems(from:)` reads it.
+        /// Guids whose vote row is an Abstain (`BillVoteStore.abstainedGuids`). The list leaves those bills
+        /// out as it leaves out a Yea or a Nay, also where bill detail did not dismiss them on this device
+        /// (another phone, a reinstall, a push that put the bill back). The Skipped list leaves them out too:
+        /// an Abstain is not a skip.
         var abstainedGuids: Set<String> = []
     }
 
@@ -51,7 +52,12 @@ struct BillBoardDerivedCollections: Sendable {
         #endif
 
         let voteLookup = Self.voteLookup(for: voteStatesByBillID)
-        let voteIndex = UpdatesDerivation.voteIdentityIndex(for: bills, voteLookup: voteLookup, companions: companions)
+        let voteIndex = UpdatesDerivation.voteIdentityIndex(
+            for: bills,
+            voteLookup: voteLookup,
+            companions: companions,
+            abstainedGuids: input.abstainedGuids
+        )
         let snapshot = BillboardQueueDerivation.snapshot(
             bills: bills,
             dismissedBillIDs: dismissedBillIDs,
@@ -263,11 +269,16 @@ struct BillBoardDerivedCollections: Sendable {
     /// Bills the user skipped that would be back on the Bills list if put back (the Skipped tile in
     /// Search bills, spec D 2.1.2): cards of the loaded window that are hidden only by a dismissal,
     /// in Home order in the Bills list's plain tiers (`plainTiers`), without the list's cap. A card the user abstained on
-    /// (any of its guids in `abstainedGuids`) is not a skip and is left out.
+    /// (`Input.abstainedGuids`) is not a skip and is left out, as the list leaves it out.
     nonisolated static func skippedItems(from input: Input) -> [BillBoardItem] {
         guard !input.dismissedBillIDs.isEmpty else { return [] }
         let voteLookup = Self.voteLookup(for: input.voteStatesByBillID)
-        let voteIndex = UpdatesDerivation.voteIdentityIndex(for: input.bills, voteLookup: voteLookup, companions: input.companions)
+        let voteIndex = UpdatesDerivation.voteIdentityIndex(
+            for: input.bills,
+            voteLookup: voteLookup,
+            companions: input.companions,
+            abstainedGuids: input.abstainedGuids
+        )
         let undismissed = BillboardQueueDerivation.snapshot(
             bills: input.bills,
             dismissedBillIDs: [],
@@ -284,17 +295,8 @@ struct BillBoardDerivedCollections: Sendable {
             if let group = item.companionGroup {
                 ids.formUnion(group.memberBillIDs)
             }
-            guard !input.dismissedBillIDs.isDisjoint(with: ids) else { return false }
-            return !isAbstained(item, abstainedGuids: input.abstainedGuids)
+            return !input.dismissedBillIDs.isDisjoint(with: ids)
         }
-    }
-
-    /// Any guid of the card (its bill, its member bills, its group's members) holds an Abstain.
-    nonisolated private static func isAbstained(_ item: BillBoardItem, abstainedGuids: Set<String>) -> Bool {
-        guard !abstainedGuids.isEmpty else { return false }
-        var guids = ([item.bill] + item.memberBills).compactMap { $0.guid?.trimmingCharacters(in: .whitespacesAndNewlines) }
-        guids.append(contentsOf: item.companionGroup?.memberGuids ?? [])
-        return guids.contains(where: abstainedGuids.contains)
     }
 
     nonisolated static func voteLookup(for voteStatesByBillID: [String: VoteState]) -> @Sendable (String) -> VoteState {
@@ -338,7 +340,8 @@ extension BillBoardDerivedCollections.Input {
             userProfile: profile,
             historyWindow: historyWindow,
             voteStatesByBillID: voteStore.statesByBillId,
-            companions: billsStore.companionGroupIndex
+            companions: billsStore.companionGroupIndex,
+            abstainedGuids: voteStore.abstainedGuids
         )
     }
 }
