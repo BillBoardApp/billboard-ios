@@ -688,9 +688,10 @@ final class CongressRenderTests: XCTestCase {
         }
     }
 
-    /// VoiceOver reads each theme as one element at every size (UX-40 L4), its words, the score and the direction:
-    /// "Individual to Community. Member: 7/10, toward Community." Up to AX5 nothing else is read, so the end words,
-    /// the score line and the count are not stops of their own, and the drawing is hidden.
+    /// VoiceOver reads each theme as one element at every size (UX-40 L4), its title and words, the score and the
+    /// direction: "Responsibility: Community to Individual. Member: 4/10, toward Community." Up to AX5 nothing else is
+    /// read, so the title, the end words, the score line and the count are not stops of their own, and the drawing is
+    /// hidden.
     func testThemeBarsReadOneElementPerThemeAtEverySize() {
         let profile = readyProfile([0.7, 0.4, 0.62, 0.56, 0.34, 0.82])
         for size in [DynamicTypeSize.large, .accessibility3, .accessibility5] {
@@ -702,11 +703,11 @@ final class CongressRenderTests: XCTestCase {
             host.close()
             XCTAssertEqual(elements.count, CivicProfileAxis.allCases.count, "\(size): \(elements)")
             for axis in CivicProfileAxis.allCases {
-                let theme = elements.filter { $0.hasPrefix("\(axis.lowLabel) to \(axis.highLabel).") }
+                let theme = elements.filter { $0.hasPrefix(ThemeBarsCopy.spokenTheme(axis)) }
                 XCTAssertEqual(theme.count, 1, "\(size) \(axis): \(elements)")
             }
-            XCTAssertEqual(elements.first, "Individual to Community. Member: 7/10, toward Community.", "\(size)")
-            XCTAssertEqual(elements.last, "Privacy to Security. Member: 8/10, toward Security.", "\(size)")
+            XCTAssertEqual(elements.first, "Responsibility: Community to Individual. Member: 4/10, toward Community.", "\(size)")
+            XCTAssertEqual(elements.last, "Personal data: Privacy to Security. Member: 8/10, toward Security.", "\(size)")
         }
     }
 
@@ -1495,6 +1496,24 @@ final class CongressRenderTests: XCTestCase {
         }
     }
 
+    /// No word of a theme's title or end words is wider than its column at AX5 on a 375 pt phone, so a title wraps
+    /// between words and never inside one: over the bars in the `caption` size semibold, and in the member page's tables
+    /// in `body`, with the end words in `caption`.
+    func testNoThemeTitleBreaksInsideAWordAtAX5() throws {
+        let column = Self.narrowWidth - 40
+        let captionSize = TextRole.caption.scaledSize(for: .accessibility5)
+        for axis in CivicProfileAxis.allCases {
+            for word in axis.title.split(separator: " ").map(String.init) {
+                let overTheBars = Text(word).font(TextRole.Face.text.font(size: captionSize, weight: .semibold))
+                XCTAssertLessThanOrEqual(try naturalSize(of: overTheBars, size: .accessibility5).width, column, "\(word) over the bars")
+                XCTAssertLessThanOrEqual(try naturalSize(of: Text(word).textRole(.body), size: .accessibility5).width, column, "\(word) in a table")
+            }
+            for word in axis.endWords.split(separator: " ").map(String.init) {
+                XCTAssertLessThanOrEqual(try naturalSize(of: Text(word).textRole(.caption), size: .accessibility5).width, column, word)
+            }
+        }
+    }
+
     /// The Congress deck breaks only after a dot (or inside "119th Congress"), so at AX5 a line never
     /// starts with "·"; it says what `CongressDeck.text` says.
     func testTheCongressDeckNeverStartsALineWithADot() throws {
@@ -1631,11 +1650,11 @@ final class CongressRenderTests: XCTestCase {
         let elements = host.elements()
         XCTAssertEqual(elements.filter { $0.label.trimmingCharacters(in: .whitespaces).isEmpty }.count, 0, elements.map(\.label).joined(separator: " | "))
         for axis in CivicProfileAxis.allCases {
-            let theme = elements.filter { $0.label.hasPrefix("\(axis.lowLabel) to \(axis.highLabel).") }
+            let theme = elements.filter { $0.label.hasPrefix(ThemeBarsCopy.spokenTheme(axis)) }
             XCTAssertEqual(theme.count, 1, "one element for \(axis): \(elements.map(\.label))")
         }
 
-        XCTAssertTrue(host.text().contains("Member: 7/10"), host.text())
+        XCTAssertTrue(host.text().contains("Member: 4/10"), host.text())
         XCTAssertTrue(host.activate("About the civic profile chart", settle: 0.5))
         XCTAssertFalse(host.text().contains("Member: "), "the chart is hidden while the info is open: \(host.text())")
     }

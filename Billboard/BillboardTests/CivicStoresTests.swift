@@ -451,16 +451,18 @@ final class CivicStoresTests: XCTestCase {
 
     /// UX-40 L4a (feature review, accepted 2026-10-28): the fourth theme is named by the rubric's own meaning,
     /// -1 keeps or restores existing institutions and practices and +1 changes or modernizes them, instead of the
-    /// partisan-coded "Traditional" and "Progressive". The wire key is unchanged, and only this theme is renamed.
+    /// partisan-coded "Traditional" and "Progressive". The wire key is unchanged, and only this theme is renamed. Every
+    /// theme has a title over its words, and four have their sides swapped (project decision of 2026-12-21).
     func testTheFourthThemeIsNamedByWhatItMeasures() {
         let axis = CivicProfileAxis.traditionalVsProgressive
         XCTAssertEqual(axis.rawValue, "traditionalVsProgressive", "the wire key stays")
-        XCTAssertEqual(axis.lowLabel, "Keep as is")
-        XCTAssertEqual(axis.highLabel, "Change")
-        XCTAssertEqual(axis.explanation, "Keep as is (1) to Change (10)")
+        XCTAssertEqual(axis.title, "Institutions")
+        XCTAssertEqual(axis.leftLabel, "Change")
+        XCTAssertEqual(axis.rightLabel, "Keep as is")
+        XCTAssertEqual(axis.explanation, "Institutions: Change (1) to Keep as is (10)")
 
-        XCTAssertEqual(CivicProfileAxis.allCases.map(\.lowLabel), ["Individual", "Local", "Free Market", "Keep as is", "Restrained", "Privacy"])
-        XCTAssertEqual(CivicProfileAxis.allCases.map(\.highLabel), ["Community", "Federal", "Regulated", "Change", "Intervene", "Security"])
+        XCTAssertEqual(CivicProfileAxis.allCases.map(\.leftLabel), ["Community", "Federal", "Regulated", "Change", "Restrained", "Privacy"])
+        XCTAssertEqual(CivicProfileAxis.allCases.map(\.rightLabel), ["Individual", "Local", "Free Market", "Keep as is", "Intervene", "Security"])
         for axis in CivicProfileAxis.allCases {
             for retired in ["Traditional", "Progressive"] {
                 XCTAssertFalse(axis.explanation.contains(retired), "\(axis): \(axis.explanation)")
@@ -474,7 +476,7 @@ final class CivicStoresTests: XCTestCase {
         XCTAssertEqual(ThemeBarsCopy.notEnoughData, "Not enough data")
         XCTAssertEqual(ThemeBarsCopy.notEnoughDataLine(shortfall: nil), "Not enough data")
         XCTAssertEqual(
-            ThemeBarsCopy.spokenScore(.privacyVsSecurity, subjectLabel: "Member", value: nil, score: nil),
+            ThemeBarsCopy.spokenScore(.privacyVsSecurity, subjectLabel: "Member", position: nil, score: nil),
             "Member: not enough data."
         )
     }
@@ -488,7 +490,7 @@ final class CivicStoresTests: XCTestCase {
             CivicProfileCopy.unlockPrompt(votesRemaining: 3),
             CivicProfileInfoCopy.title,
             CivicProfileInfoCopy.body
-        ]
+        ] + CivicProfileAxis.allCases.map(\.explanation)
         for text in copy {
             for retired in ["axis", "axes", "signal", "dimension", "lean", "spoke", "spokes"] {
                 XCTAssertNil(
