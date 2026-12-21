@@ -1429,16 +1429,16 @@ private struct BillDetailContent: View {
                     doneButton
                 }
 
-                // The official roll calls: never sealed (INT-11 seals only other users' votes). The user's own vote,
-                // from this device's vote store by companion group, captions each chamber's list (UX-41 concept 2). A
-                // chamber that passed the bill without a recorded vote says so, read with the group's other members as
-                // What happens next reads them.
+                // How Congress voted, on every bill: each chamber the measure goes through, its roll call or a line
+                // that says why there is none (a project decision of 2026-12-21), from this bill's record, else a
+                // companion group member's. Never sealed (INT-11 seals only other users' votes). The user's own vote,
+                // from this device's vote store by companion group, captions each chamber's list (UX-41 concept 2).
                 BillOfficialVotesSection(
                     bill: bill,
                     userStateCode: userStateCode,
                     userDistrictValue: userDistrictValue,
                     yourVote: billGuid.flatMap { billsStore.heldVote(forBillGUID: $0) },
-                    companions: afterVoteCompanions
+                    companions: companionMembers
                 )
 
                 // Committees (summary + activities)
@@ -1753,14 +1753,22 @@ extension BillDetailContent {
         return .known(state: userStateCode, district: userDistrictValue, manifest: manifest)
     }
 
-    /// A companion group's other members, each its loaded bill with details or nil while it is not (In Congress loads
-    /// them): a chamber's roll call may sit on one. What happens next and How Congress voted both read them.
-    fileprivate var afterVoteCompanions: [Bill?] {
+    /// A companion group's other members, each with its loaded bill with details or nil while it is not (In Congress
+    /// loads them): a chamber's roll call may sit on one. How Congress voted names them ("S. 1874").
+    fileprivate var companionMembers: [BillOfficialVotesSection.Companion] {
         guard let companionGroup else { return [] }
         let shown = billsStore.companionGroupIndex.memberGuid(for: bill)
         return companionGroup.memberGuids.filter { $0 != shown }.map { member in
-            billsStore.loadedBills(ofMember: member).first { billsStore.hasBillDetails($0) }
+            BillOfficialVotesSection.Companion(
+                guid: member,
+                bill: billsStore.loadedBills(ofMember: member).first { billsStore.hasBillDetails($0) }
+            )
         }
+    }
+
+    /// The companion group's other members' bills, as What happens next reads them (`companionMembers`).
+    fileprivate var afterVoteCompanions: [Bill?] {
+        companionMembers.map(\.bill)
     }
 
     /// Why a vote's notifications can't reach this device, for What happens next's promise: the Watch row's rule for a

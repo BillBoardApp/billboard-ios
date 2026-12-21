@@ -2,11 +2,11 @@ import SwiftUI
 
 // MARK: - How Congress voted (spec 4.45)
 //
-// The bill page's official roll calls: each chamber's tally, then how its members voted, with the user's own
-// members tagged (UX-39a) and the user's own Billboard vote in a caption above each chamber's list (UX-41 concept 2);
-// in place of a chamber that passed the bill without a recorded vote, a line that says so. Official Congress data, not
-// other users' votes, so INT-11 does not seal them. `CongressSplitBar`, which its tallies
-// draw, is in `BillDetailStatsSections.swift`.
+// The bill page's record of each chamber, on every bill: a chamber's roll call as a tally, then how its members voted,
+// with the user's own members tagged (UX-39a) and the user's own Billboard vote in a caption above each chamber's list
+// (UX-41 concept 2); a chamber without a roll call to show gets a line that says why (a project decision of
+// 2026-12-21). Official Congress data, not other users' votes, so INT-11 does not seal them. `CongressSplitBar`, which
+// its tallies draw, is in `BillDetailStatsSections.swift`.
 
 /// How Congress voted (spec 4.45): each chamber's roll call as a tally in the TallySheet style, then how
 /// its members voted, the user's representatives first, tagged "Your senator" or "Your representative"
@@ -21,17 +21,28 @@ import SwiftUI
 /// above and the official list below. The same look for every vote and every outcome: `caption` in ink 2, no vote
 /// colour, no symbol. Nothing without a vote.
 ///
-/// A chamber that passed this bill without a recorded vote (a voice vote or unanimous consent) has no roll call to
-/// show, so in its place the section says so with What happens next's line, approved for this section by a project
-/// decision of 2026-12-11: "The Senate passed it without a recorded vote, so there are no member votes."
-/// (`AfterVoteCopy.passedWithoutRecordedVote`). The section is per bill, as its roll calls are: the line needs this
-/// bill's own actions to show that chamber's passage, and a chamber the bill does not go through never gets one (a
-/// House resolution, whatever its Senate companion did). It never says it unless it knows, read as What happens next
-/// reads the chamber (`AfterVoteSummary.record`): a companion that holds that chamber's roll call or is not loaded, or
-/// an action that mentions a recorded vote, leaves the chamber out; so does a bill that stores a full page of actions
-/// (`storedActionsPage`), whose older ones, a recorded passage among them, may not be stored. The line stands beside a
-/// roll call: without one on this bill the section is not shown, as before (What happens next still says it after a
-/// vote).
+/// The section is on every bill, the same way every time (a project decision of 2026-12-21): one block per chamber the
+/// measure goes through (`AfterVoteSummary.chambers(of:)`: a simple resolution only its own), House first. Each
+/// chamber shows the first of these that holds (`entries`):
+/// 1. its roll call on this bill: the tally and the member list;
+/// 2. a passage on this bill without one, read from the passage action alone: "The Senate passed it by unanimous
+///    consent, so there are no member votes." ("by voice vote", or "without a recorded vote" when the action does not
+///    say, the form a project decision of 2026-12-11 approved for this section; "agreed to it" for a simple or
+///    concurrent resolution);
+/// 3. a failure on this bill without one: "The House voted it down by voice vote, so there are no member votes.";
+/// 4. an action on this bill that mentions a recorded vote no roll call here holds yet: "The Senate held a recorded
+///    vote on it. The member votes aren't in yet.";
+/// 5. the same from a companion group's other member, an identical bill (this bill's own record always wins): its roll
+///    call and member list under the docket line "Vote on S. 1874", or a line that names it ("The Senate passed S. 1874
+///    by unanimous consent, so there are no member votes.");
+/// 6. not known: a companion that goes through the chamber and is not loaded, or a bill that stores a full page of
+///    actions (`storedActionsPage`), whose older ones may hold the chamber's vote: "The Senate's vote on this bill isn't
+///    in yet." (or "…on S. 1874…");
+/// 7. not voted yet: the chamber's name and line in ink 3 with an empty tally bar, "The House hasn't voted on it yet.",
+///    or, once the bill's Congress has ended, "The House didn't vote on it in the 119th Congress."
+/// Every line but the last is ink 2 under the chamber's name in ink; none has a member list. Each is one VoiceOver
+/// element, read as the line, which names the chamber, so grey is never the only cue. The words are
+/// `AfterVoteCopy`'s, which What happens next shares.
 struct BillOfficialVotesSection: View {
     let bill: Bill
     let userStateCode: String
@@ -40,11 +51,30 @@ struct BillOfficialVotesSection: View {
     /// (`BillsStore.heldVote(forBillGUID:)`); nil when there is none, and then no caption shows.
     var yourVote: VoteType?
     var showsRule = true
-    /// When the page is drawn, which says whether the bill's Congress has ended; nil is now. Tests pin it.
+    /// When the page is drawn, which says whether the bill's Congress has ended; nil is now (`CongressCalendar.now()`).
+    /// Tests pin it.
     var now: Date?
-    /// A companion group's other members, each its loaded bill with details, or nil while it is not loaded; empty for a
-    /// bill in no group. They say whether a chamber without a roll call here passed the bill without a recorded vote.
-    var companions: [Bill?] = []
+    /// A companion group's other members, each with its loaded bill or nil while it is not loaded; empty for a bill in
+    /// no group. A chamber this bill has no record of shows theirs.
+    var companions: [Companion] = []
+
+    /// A companion group's other member: an identical bill, as a rule in the other chamber.
+    struct Companion {
+        let guid: String
+        /// Its loaded bill with details, or nil while In Congress has not loaded it.
+        let bill: Bill?
+
+        /// "S. 1874".
+        var number: String { CompanionGroupIndex.billNumber(forGUID: guid) }
+
+        /// The chambers it goes through, from its type, which its guid gives while it is not loaded: an S.Res. never
+        /// holds the House's vote.
+        var chambers: [CongressChamber] {
+            let typeCode = bill.map { AfterVoteSummary.typeCode(of: $0) }
+                ?? BillDisplayFormatting.billTypeCode(billType: nil, billNumber: nil, guid: guid)
+            return AfterVoteSummary.chambers(ofType: typeCode)
+        }
+    }
 
     static let title = "How Congress voted"
 
@@ -63,50 +93,115 @@ struct BillOfficialVotesSection: View {
     @State private var showAllHouseVotes = false
     @State private var showAllSenateVotes = false
 
-    /// Whether the bill has any roll call to show.
-    static func isShown(for bill: Bill) -> Bool {
-        !CongressChamberTally.tallies(for: bill).isEmpty
-    }
-
     /// The most actions a processed bill stores: one congress.gov page, the newest first (the server's fetch stores only
     /// the newest 250).
     static let storedActionsPage = 250
 
-    /// What the section shows for one chamber: its roll call, or the line that says it passed the bill without one.
+    /// What the section shows for one chamber: a roll call, or a line in its place.
     enum ChamberEntry: Equatable {
-        case rollCall(CongressChamberTally)
-        case passedWithoutRecordedVote(CongressChamber, line: String)
+        /// This bill's roll call, or a companion's (`CongressChamberTally.onBill` names it), with the vote whose member
+        /// list follows it.
+        case rollCall(CongressChamberTally, vote: Bill.OfficialChamberVote?)
+        case line(ChamberLine)
 
         var chamber: CongressChamber {
             switch self {
-            case .rollCall(let tally): return tally.chamber
-            case .passedWithoutRecordedVote(let chamber, _): return chamber
+            case .rollCall(let tally, _): return tally.chamber
+            case .line(let line): return line.chamber
             }
         }
     }
 
-    /// Each chamber the section shows, House first: a roll call this bill carries, else What happens next's line for a
-    /// chamber this bill goes through whose passage its own actions show and that `AfterVoteSummary.record` reads as
-    /// passed without a recorded vote. Empty without a roll call: the section is not shown then (`isShown`). No line on a
-    /// bill that stores a full page of actions: a recorded passage may be among the older ones it does not store.
-    static func entries(for bill: Bill, companions: [Bill?] = []) -> [ChamberEntry] {
-        let tallies = CongressChamberTally.tallies(for: bill)
-        guard !tallies.isEmpty else { return [] }
-        let mayLine = bill.actions.count < storedActionsPage
-        let chambers = AfterVoteSummary.chambers(of: [bill])
-        return [CongressChamber.house, .senate].compactMap { chamber in
-            if let tally = tallies.first(where: { $0.chamber == chamber }) { return .rollCall(tally) }
-            guard mayLine, chambers.contains(chamber),
-                  AfterVoteSummary.actionsShowPassage(in: chamber, bill.actions),
-                  AfterVoteSummary.record(of: chamber, bill: bill, companions: companions) == .passedWithoutRecordedVote
-            else { return nil }
-            return .passedWithoutRecordedVote(chamber, line: AfterVoteCopy.passedWithoutRecordedVote(in: chamber))
+    /// A chamber without a roll call to show: why, in `AfterVoteCopy`'s words.
+    struct ChamberLine: Equatable {
+        enum Kind: String, CaseIterable {
+            case passedWithoutRecordedVote
+            case failedWithoutRecordedVote
+            case recordedVotePending
+            case notKnown
+            /// Grey: the chamber has not voted on the measure.
+            case notVotedYet
+        }
+
+        let chamber: CongressChamber
+        let kind: Kind
+        let text: String
+
+        /// The line as VoiceOver reads it: its words, with a bill number spoken ("Senate bill 1874").
+        var accessibilityLabel: String { BillSlipContent.spokenBillNumbers(in: text) }
+
+        /// "bill.congress.senate.passedWithoutRecordedVote".
+        var identifier: String { BillOfficialVotesSection.lineIdentifier(kind, for: chamber) }
+    }
+
+    /// Each chamber the measure goes through, House first, with the first state that holds (see the type's comment).
+    static func entries(for bill: Bill, companions: [Companion] = [], now: Date = CongressCalendar.now()) -> [ChamberEntry] {
+        AfterVoteSummary.chambers(of: [bill]).map { chamber in
+            if let own = entry(for: chamber, on: bill, companion: nil) { return own }
+            let loaded = companions.compactMap { member in member.bill.map { (number: member.number, bill: $0) } }
+            if let roll = loaded.first(where: { AfterVoteSummary.evidence(of: chamber, on: $0.bill) == .rollCall }),
+               let entry = entry(for: chamber, on: roll.bill, companion: roll.number) {
+                return entry
+            }
+            if let entry = loaded.lazy.compactMap({ entry(for: chamber, on: $0.bill, companion: $0.number) }).first {
+                return entry
+            }
+            // A companion that goes through the chamber and is not loaded, or whose older actions may hold its vote.
+            if let unknown = companions.first(where: { member in
+                member.chambers.contains(chamber) && (member.bill.map { storesFullPage($0) } ?? true)
+            }) {
+                return .line(ChamberLine(chamber: chamber, kind: .notKnown, text: AfterVoteCopy.voteNotKnown(in: chamber, companion: unknown.number)))
+            }
+            if storesFullPage(bill) {
+                return .line(ChamberLine(chamber: chamber, kind: .notKnown, text: AfterVoteCopy.voteNotKnown(in: chamber)))
+            }
+            let billCongress = congress(of: bill)
+            let text = YourMembersOnRollCalls.isFromEndedCongress(billCongress: billCongress, now: now)
+                ? AfterVoteCopy.didNotVote(in: chamber, congress: billCongress)
+                : AfterVoteCopy.notVotedYet(in: chamber)
+            return .line(ChamberLine(chamber: chamber, kind: .notVotedYet, text: text))
         }
     }
 
-    /// The line's id in each chamber: "bill.congress.senate.passedWithoutRecordedVote".
+    /// What `bill`'s own record shows of `chamber`, naming `companion` when the bill is a companion's; nil when it has
+    /// none.
+    private static func entry(for chamber: CongressChamber, on bill: Bill, companion: String?) -> ChamberEntry? {
+        func line(_ kind: ChamberLine.Kind, _ text: String) -> ChamberEntry {
+            .line(ChamberLine(chamber: chamber, kind: kind, text: text))
+        }
+        switch AfterVoteSummary.evidence(of: chamber, on: bill) {
+        case .rollCall:
+            guard var tally = CongressChamberTally.tallies(for: bill).first(where: { $0.chamber == chamber }) else { return nil }
+            tally.onBill = companion
+            return .rollCall(tally, vote: chamber == .house ? bill.officialVotes?.house : bill.officialVotes?.senate)
+        case .recordedVotePending:
+            return line(.recordedVotePending, AfterVoteCopy.recordedVotePending(in: chamber, companion: companion))
+        case .passedWithoutRecordedVote(let method):
+            let measure = AfterVoteCopy.Measure(typeCode: AfterVoteSummary.typeCode(of: bill))
+            return line(
+                .passedWithoutRecordedVote,
+                AfterVoteCopy.passedWithoutRecordedVote(in: chamber, measure: measure, method: method, companion: companion)
+            )
+        case .failedWithoutRecordedVote(let method):
+            return line(.failedWithoutRecordedVote, AfterVoteCopy.failedWithoutRecordedVote(in: chamber, method: method, companion: companion))
+        case .none:
+            return nil
+        }
+    }
+
+    /// The bill stores a full page of actions: its older ones, a chamber's vote among them, may not be stored.
+    private static func storesFullPage(_ bill: Bill) -> Bool {
+        bill.actions.count >= storedActionsPage
+    }
+
+    /// A line's id in each chamber: "bill.congress.senate.passedWithoutRecordedVote", "bill.congress.house.notVotedYet".
+    static func lineIdentifier(_ kind: ChamberLine.Kind, for chamber: CongressChamber) -> String {
+        "\(CongressChamberTallyView.identifier(for: chamber)).\(kind.rawValue)"
+    }
+
+    /// The passed-without line's id in each chamber: "bill.congress.senate.passedWithoutRecordedVote".
     static func passedWithoutRecordedVoteIdentifier(for chamber: CongressChamber) -> String {
-        "\(CongressChamberTallyView.identifier(for: chamber)).passedWithoutRecordedVote"
+        lineIdentifier(.passedWithoutRecordedVote, for: chamber)
     }
 
     /// The user's senators and House member on this bill's roll calls.
@@ -116,7 +211,7 @@ struct BillOfficialVotesSection: View {
             district: userDistrictValue,
             manifest: congressManifestStore.items,
             billCongress: Self.congress(of: bill),
-            now: now ?? Date()
+            now: now ?? CongressCalendar.now()
         )
     }
 
@@ -169,52 +264,42 @@ struct BillOfficialVotesSection: View {
         chamber == .house ? $showAllHouseVotes : $showAllSenateVotes
     }
 
-    private func chamberVote(_ chamber: CongressChamber) -> Bill.OfficialChamberVote? {
-        chamber == .house ? bill.officialVotes?.house : bill.officialVotes?.senate
-    }
-
     var body: some View {
-        let entries = Self.entries(for: bill, companions: companions)
-        if !entries.isEmpty {
-            let yours = yourMembers
-            let pages = manifestByID
-            RecordSection(Self.title, showsRule: showsRule) {
-                VStack(alignment: .leading, spacing: BillboardStyle.Space.xxl) {
-                    ForEach(entries, id: \.chamber) { entry in
-                        switch entry {
-                        case .rollCall(let tally):
-                            VStack(alignment: .leading, spacing: BillboardStyle.Space.m) {
-                                CongressChamberTallyView(tally: tally)
-                                memberVotes(for: tally.chamber, yours: yours, pages: pages)
-                            }
-                        case .passedWithoutRecordedVote(let chamber, let line):
-                            // What happens next's note style: body, ink 2.
-                            Text(line)
-                                .textRole(.body)
-                                .foregroundStyle(BillboardColors.secondaryText)
-                                .multilineTextAlignment(.leading)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .accessibilityIdentifier(Self.passedWithoutRecordedVoteIdentifier(for: chamber))
+        let entries = Self.entries(for: bill, companions: companions, now: now ?? CongressCalendar.now())
+        let yours = yourMembers
+        let pages = manifestByID
+        RecordSection(Self.title, showsRule: showsRule) {
+            VStack(alignment: .leading, spacing: BillboardStyle.Space.xxl) {
+                ForEach(entries, id: \.chamber) { entry in
+                    switch entry {
+                    case .rollCall(let tally, let vote):
+                        VStack(alignment: .leading, spacing: BillboardStyle.Space.m) {
+                            CongressChamberTallyView(tally: tally)
+                            memberVotes(for: tally.chamber, vote: vote, yours: yours, pages: pages)
                         }
+                    case .line(let line):
+                        CongressChamberLineView(line: line)
                     }
                 }
             }
         }
     }
 
-    /// How each member of the chamber voted, the user's representatives first, then Yea, Nay, Present
-    /// and Not voting; eight (or all the representatives) until "Show all House votes (435)".
+    /// How each member of the chamber voted on `vote` (this bill's roll call or a companion's), the user's
+    /// representatives first, then Yea, Nay, Present and Not voting; eight (or all the representatives) until "Show all
+    /// House votes (435)".
     @ViewBuilder
     private func memberVotes(
         for chamber: CongressChamber,
+        vote: Bill.OfficialChamberVote?,
         yours: YourMembersOnRollCalls,
         pages: [String: CongressMemberManifestItem]
     ) -> some View {
         // The tags on this chamber's rows only: a senator is never tagged on the House roll call.
-        let roles = yours.roles(of: chamberVote(chamber)?.members ?? [], in: chamber)
-        let members = prioritizedMembers(for: chamberVote(chamber), roles: roles)
+        let roles = yours.roles(of: vote?.members ?? [], in: chamber)
+        let members = prioritizedMembers(for: vote, roles: roles)
         if !members.isEmpty {
-            let names = RollCallMemberNames(members, date: chamberVote(chamber)?.actionDate, manifest: pages)
+            let names = RollCallMemberNames(members, date: vote?.actionDate, manifest: pages)
             let showAll = showAll(for: chamber)
             let defaultCount = defaultVisibleMemberCount(for: members, roles: roles)
             let visible = showAll.wrappedValue ? members : Array(members.prefix(defaultCount))
@@ -319,6 +404,9 @@ struct CongressChamberTally: Equatable {
     var notVoting: Int? = nil
     /// The roll call's result, as Congress words it ("Passed").
     var result: String? = nil
+    /// The companion's number ("S. 1874") when the roll call is an identical bill's, not this bill's: the tally says
+    /// whose vote it is.
+    var onBill: String? = nil
 
     /// The House's, then the Senate's: from the roll call when there is one, else from the bill's counts.
     static func tallies(for bill: Bill) -> [CongressChamberTally] {
@@ -366,7 +454,8 @@ struct CongressChamberTally: Equatable {
         return parts.map { $0.replacingOccurrences(of: " ", with: "\u{00A0}") }
     }
 
-    /// "House: 231 Yea, 196 Nay, 2 present, 6 not voting." with the result after it.
+    /// "House: 231 Yea, 196 Nay, 2 present, 6 not voting." with the result after it, and for a companion's roll call
+    /// whose vote it is: "… Passed. Vote on Senate bill 1874."
     var accessibilityLabel: String {
         var parts = ["\(yea) Yea", "\(nay) Nay"]
         if let present { parts.append("\(present) present") }
@@ -374,6 +463,9 @@ struct CongressChamberTally: Equatable {
         var label = "\(chamberWord): \(parts.joined(separator: ", "))."
         if let result {
             label += " \(SpokenSentences.sentence(result))"
+        }
+        if let onBill {
+            label += " \(SpokenSentences.sentence(AfterVoteCopy.companionVote(SpokenForm.billNumber(onBill))))"
         }
         return label
     }
@@ -387,6 +479,8 @@ struct CongressChamberTally: Equatable {
 ///    chamber row with its figures, the split bar with its 50% tick, and "2 PRESENT · 6 NOT VOTING" under it.
 /// 3. Stacked, at accessibility sizes and wherever two columns do not fit: the chamber, then "✓ Yea 231 ·
 ///    ✕ Nay 196 · Present 2 · Not voting 6" on its own line, then the bar.
+///
+/// A companion's roll call ends with whose vote it is, "VOTE ON S. 1874", in the docket face.
 ///
 /// One VoiceOver element: "House: 231 Yea, 196 Nay, 2 present, 6 not voting."
 struct CongressChamberTallyView: View {
@@ -465,6 +559,7 @@ struct CongressChamberTallyView: View {
             CongressSplitBar(yea: tally.yea, nay: tally.nay)
                 .padding(.top, BillboardStyle.Space.xs)
             resultLine
+            companionLine
         }
     }
 
@@ -495,6 +590,7 @@ struct CongressChamberTallyView: View {
                     .padding(.top, 2)
             }
             resultLine
+            companionLine
         }
     }
 
@@ -504,6 +600,7 @@ struct CongressChamberTallyView: View {
             stackedFigures
             CongressSplitBar(yea: tally.yea, nay: tally.nay)
             resultLine
+            companionLine
         }
     }
 
@@ -567,6 +664,51 @@ struct CongressChamberTallyView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, BillboardStyle.Space.xs)
         }
+    }
+
+    /// "VOTE ON S. 1874" under a companion's roll call, in the docket face and ink 3, as the tally's other docket line.
+    @ViewBuilder
+    private var companionLine: some View {
+        if let onBill = tally.onBill {
+            Text(AfterVoteCopy.companionVote(onBill))
+                .textRole(.docket)
+                .foregroundStyle(BillboardColors.dimText)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, BillboardStyle.Space.xs)
+        }
+    }
+}
+
+/// A chamber without a roll call to show (a project decision of 2026-12-21): the chamber's name as the tally sets it,
+/// body in ink, then the line that says why, body in ink 2, wrapping and never truncated. A chamber that has not voted
+/// on the measure is greyed whole: its name and line in ink 3 with an empty tally bar between them (`TallyBlankBar`,
+/// outlined in rule 2: no split bar, no vote colour, no zeros). One VoiceOver element, read as the line, which names
+/// the chamber: "The House hasn't voted on it yet."
+struct CongressChamberLineView: View {
+    let line: BillOfficialVotesSection.ChamberLine
+
+    private var isGrey: Bool { line.kind == .notVotedYet }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: BillboardStyle.Space.xs) {
+            Text(CongressMemberLabel.chamberWord(line.chamber))
+                .textRole(.body)
+                .foregroundStyle(isGrey ? BillboardColors.dimText : BillboardColors.primaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            if isGrey {
+                TallyBlankBar()
+            }
+            Text(line.text)
+                .textRole(.body)
+                .foregroundStyle(isGrey ? BillboardColors.dimText : BillboardColors.secondaryText)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(line.accessibilityLabel)
+        .accessibilityIdentifier(line.identifier)
     }
 }
 

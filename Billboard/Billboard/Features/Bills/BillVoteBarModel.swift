@@ -789,8 +789,12 @@ enum BillWatchCopy {
 
 /// What happens next's copy (UX-41 concept 1, `BillAfterVoteSection`), approved with the block by a project decision
 /// of 2026-11-23. The promise reuses the Watch row's caption when a block applies (UX-47).
-/// `passedWithoutRecordedVote` is How Congress voted's line too (`BillOfficialVotesSection`, a project decision of
-/// 2026-12-11): a change to its words changes both.
+///
+/// How Congress voted (`BillOfficialVotesSection`) says each chamber's state in these words too, so the two sections
+/// say a chamber passed a bill the same way: `passedWithoutRecordedVote` (its generic form approved by a project
+/// decision of 2026-12-11), its unanimous-consent, voice-vote and resolution forms, and the lines for a chamber without
+/// a roll call to show (these follow a project decision of 2026-12-21). A change to their words changes both. A line
+/// about a companion's vote names it ("S. 1874") in place of "it".
 enum AfterVoteCopy {
     static let title = "What happens next"
     static let latestActionLabel = "Latest action"
@@ -810,9 +814,84 @@ enum AfterVoteCopy {
     /// When neither chamber has held one.
     static let noRecordedVoteYet = "Congress hasn't held a recorded vote on this bill yet."
 
-    /// "The Senate passed it without a recorded vote, so there are no member votes."
-    static func passedWithoutRecordedVote(in chamber: CongressChamber) -> String {
-        "The \(CongressMemberLabel.chamberWord(chamber)) passed it without a recorded vote, so there are no member votes."
+    /// A measure as the lines name what a chamber did with it: a bill or a joint resolution is "passed", a simple or
+    /// concurrent resolution "agreed to".
+    enum Measure: Equatable {
+        case bill
+        case resolution
+
+        /// From a type code ("hres", `AfterVoteSummary.typeCode(of:)`): a bill when it is not known.
+        init(typeCode: String?) {
+            self = typeCode.map { EndedCongress.resolutionTypes.contains($0) } == true ? .resolution : .bill
+        }
+
+        /// "passed" or "agreed to".
+        var passedWord: String {
+            switch self {
+            case .bill: return "passed"
+            case .resolution: return "agreed to"
+            }
+        }
+    }
+
+    /// "The Senate passed it by unanimous consent, so there are no member votes.", "…by voice vote…", and, when the
+    /// passage action does not say how, "The Senate passed it without a recorded vote, so there are no member votes."
+    /// A resolution is "agreed to it"; a companion's passage names it: "The Senate passed S. 1874 by unanimous consent,
+    /// so there are no member votes."
+    static func passedWithoutRecordedVote(
+        in chamber: CongressChamber,
+        measure: Measure = .bill,
+        method: AfterVoteSummary.FloorMethod = .unstated,
+        companion: String? = nil
+    ) -> String {
+        let how: String
+        switch method {
+        case .unanimousConsent: how = "by unanimous consent"
+        case .voiceVote: how = "by voice vote"
+        case .unstated: how = "without a recorded vote"
+        }
+        return "The \(CongressMemberLabel.chamberWord(chamber)) \(measure.passedWord) \(companion ?? "it") \(how), so there are no member votes."
+    }
+
+    /// "The House voted it down by voice vote, so there are no member votes.", or "…without a recorded vote…" when the
+    /// failure action does not say a voice vote.
+    static func failedWithoutRecordedVote(
+        in chamber: CongressChamber,
+        method: AfterVoteSummary.FloorMethod = .unstated,
+        companion: String? = nil
+    ) -> String {
+        let how = method == .voiceVote ? "by voice vote" : "without a recorded vote"
+        return "The \(CongressMemberLabel.chamberWord(chamber)) voted \(companion ?? "it") down \(how), so there are no member votes."
+    }
+
+    /// "The Senate held a recorded vote on it. The member votes aren't in yet.": an action mentions the chamber's
+    /// recorded vote, and no roll call holds it yet.
+    static func recordedVotePending(in chamber: CongressChamber, companion: String? = nil) -> String {
+        "The \(CongressMemberLabel.chamberWord(chamber)) held a recorded vote on \(companion ?? "it"). The member votes aren't in yet."
+    }
+
+    /// "The Senate's vote on this bill isn't in yet.", or "The Senate's vote on S. 1874 isn't in yet." while a companion
+    /// is not loaded: the chamber's state is not known.
+    static func voteNotKnown(in chamber: CongressChamber, companion: String? = nil) -> String {
+        "The \(CongressMemberLabel.chamberWord(chamber))'s vote on \(companion ?? "this bill") isn't in yet."
+    }
+
+    /// "The House hasn't voted on it yet."
+    static func notVotedYet(in chamber: CongressChamber) -> String {
+        "The \(CongressMemberLabel.chamberWord(chamber)) hasn't voted on it yet."
+    }
+
+    /// Once the bill's Congress has ended: "The House didn't vote on it in the 119th Congress.", or "…before the Congress
+    /// ended." when the Congress is not known.
+    static func didNotVote(in chamber: CongressChamber, congress: Int?) -> String {
+        let word = CongressMemberLabel.chamberWord(chamber)
+        guard let congress else { return "The \(word) didn't vote on it before the Congress ended." }
+        return "The \(word) didn't vote on it in the \(SpokenForm.ordinal(congress)) Congress."
+    }
+
+    /// "Vote on S. 1874": under a companion's roll call, whose vote it is.
+    static func companionVote(_ number: String) -> String {
+        "Vote on \(number)"
     }
 
     static let addAddress = "Add your address in Profile to see how your representatives voted."
