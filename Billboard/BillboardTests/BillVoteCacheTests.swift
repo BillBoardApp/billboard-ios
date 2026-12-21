@@ -215,6 +215,24 @@ final class BillVoteCacheTests: XCTestCase {
         XCTAssertNil(defaults.data(forKey: BillVoteCache.unsavedVotesKey(for: theirsKey)))
     }
 
+    /// The bills an "updated" push asked for a new vote on are known after a relaunch, under any text version of their
+    /// guid, for as long as a row would be, and go at sign-out.
+    @MainActor
+    func testTheBillsAPushAskedAgainAboutAreKeptUntilSignOut() {
+        let scope = "asked-again-\(UUID().uuidString)"
+        let now = Date()
+        let first = BillVoteCache(scope: scope, defaults: defaults)
+        first.markAskedAgain(billId: "BILLS-119hr900is", now: now)
+
+        let relaunched = BillVoteCache(scope: scope, defaults: defaults)
+        XCTAssertTrue(relaunched.isAskedAgain(billId: "BILLS-119hr900", now: now))
+        XCTAssertFalse(relaunched.isAskedAgain(billId: "BILLS-119s900", now: now))
+        XCTAssertFalse(relaunched.isAskedAgain(billId: "BILLS-119hr900", now: now.addingTimeInterval(91 * 24 * 60 * 60)))
+
+        BillVoteCache.clearPersistence(scope: scope, defaults: defaults)
+        XCTAssertFalse(BillVoteCache(scope: scope, defaults: defaults).isAskedAgain(billId: "BILLS-119hr900", now: now))
+    }
+
     /// A mark goes when its row is pruned (the TTL, or the size cap), and a mark sent longer ago than the TTL goes too
     /// (its row went with a push and was never read again). Removing the row alone (a push) keeps the mark.
     @MainActor

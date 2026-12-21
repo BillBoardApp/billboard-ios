@@ -245,6 +245,175 @@ final class BillVoteStoreTests: XCTestCase {
         XCTAssertEqual(store.vote(for: billId), .voted(.yea))
     }
 
+    // MARK: - The Bills list's votes (readListedVotes)
+
+    @MainActor
+    private func remote(_ vote: VoteType) -> BillVotesService.RemoteVoteState {
+        .voted(.init(vote: vote, votedAt: Date(timeIntervalSinceNow: -3600)))
+    }
+
+    /// A new phone: one request for every card's guids, and only the vote rows are kept. A card is asked about once;
+    /// the cards that come in for the ones that left are asked about next.
+    @MainActor
+    func testListedVotesAreReadOncePerCardInOneRequest() async {
+        let service = FakeBillVotesService()
+        service.batchResult = .success(["A": remote(.abstain), "B": .notVoted, "C": .notVoted, "D": remote(.yea)])
+        let store = makeStore(service)
+
+        await store.readListedVotes([["A"], [" B "], ["C", "D"], ["A"], [""], []])
+
+        XCTAssertEqual(service.batchRequests, [["A", "B", "C", "D"]])
+        XCTAssertEqual(store.abstainedGuids, ["A"])
+        XCTAssertEqual(store.vote(for: "D"), .voted(.yea))
+        XCTAssertEqual(store.vote(for: "B"), .unknown, "not stored as not voted: bill detail reads it when it opens")
+        XCTAssertNil(store.lastError)
+
+        await store.readListedVotes([["B"], ["C", "D"]])
+        XCTAssertEqual(service.batchRequests.count, 1, "nothing left to ask")
+        await store.readListedVotes([["B"], ["E"]])
+        XCTAssertEqual(service.batchRequests.last, ["E"], "only the card that came in")
+        XCTAssertTrue(service.singleRequests.isEmpty)
+    }
+
+    @MainActor
+    func testListedVotesThisDeviceKnowsAreNotRead() async {
+        let service = FakeBillVotesService()
+        service.setFeedbackOutcomes = [nil, URLError(.timedOut)]
+        let store = makeStore(service)
+        await store.setVote(billId: "voted", vote: .nay)
+        await store.setVote(billId: "unsaved", vote: .yea)
+        XCTAssertEqual(store.unsavedVotes, ["unsaved": .yea], "precondition")
+        service.singleResult = .success(.notVoted)
+        await store.fetchVoteIfNeeded(for: "notVoted")
+
+        await store.readListedVotes([["voted"], ["unsaved"], ["notVoted"]])
+
+        XCTAssertEqual(service.batchRequests, [])
+        XCTAssertEqual(store.unsavedVotes, ["unsaved": .yea])
+    }
+
+    /// The cache holds a limited number of rows and drops the oldest. Listed bills the person has not voted on take no
+    /// room in it, so no real vote goes.
+    @MainActor
+    func testListedBillsNotVotedOnPushNoVoteOutOfTheCache() async {
+        let service = FakeBillVotesService()
+        let cache = BillVoteCache(config: BillVoteCache.Config(maxEntries: 3, persistenceKey: nil))
+        let store = BillVoteStore(cache: cache, service: service)
+        for guid in ["A", "B", "C"] { await store.setVote(billId: guid, vote: .yea) }
+        let listed = (1...10).map { "listed-\($0)" }
+        service.batchResult = .success(Dictionary(uniqueKeysWithValues: listed.map { ($0, .notVoted) }))
+
+        await store.readListedVotes(listed.map { [$0] })
+
+        XCTAssertEqual(service.batchRequests.first?.count, 10)
+        XCTAssertEqual(["A", "B", "C"].map { cache.getState(for: $0) }, Array(repeating: .voted(.yea), count: 3))
+    }
+
+    @MainActor
+    func testAFailedReadOfTheListedVotesIsQuietAndNotRepeated() async {
+        let service = FakeBillVotesService()
+        service.batchResult = .failure(URLError(.notConnectedToInternet))
+        let store = makeStore(service)
+
+        await store.readListedVotes([["A"]])
+        await store.readListedVotes([["A"]])
+
+        XCTAssertEqual(service.batchRequests, [["A"]])
+        XCTAssertNil(store.lastError)
+        XCTAssertEqual(store.vote(for: "A"), .unknown)
+    }
+
+    /// Cards that leave let new ones in, which are asked about in turn: the requests of one launch are bounded, and so
+    /// is each request, at the server's limit.
+    @MainActor
+    func testTheReadsOfTheListedVotesAreBounded() async {
+        let service = FakeBillVotesService()
+        let store = makeStore(service)
+
+        await store.readListedVotes((0..<600).map { ["first-\($0)"] })
+        XCTAssertEqual(service.batchRequests.first?.count, 500)
+
+        for round in 0..<20 { await store.readListedVotes([["round-\(round)"]]) }
+        XCTAssertEqual(service.batchRequests.count, BillVoteStore.maxListedVoteReads)
+    }
+
+    /// An "updated" push drops the app's row and brings the bill back, and the server keeps the old vote: the list's
+    /// read must not hide the bill again, nor after a relaunch. A push on one member holds for the whole group's card,
+    /// and one on a legacy text-version guid for the bill.
+    @MainActor
+    func testAListedBillAPushAskedAgainAboutIsNotRead() async throws {
+        let suiteName = "BillVoteStoreTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let config = BillVoteCache.Config(persistenceKey: "listed-votes-tests")
+        let house = "BILLS-119hr900"
+        let senate = "BILLS-119s456"
+        let cards = [[billId], [house, senate], ["BILLS-119hr2"]]
+        let service = FakeBillVotesService()
+        service.batchResult = .success([billId: remote(.abstain), house: remote(.yea), senate: remote(.yea)])
+        let store = BillVoteStore(cache: BillVoteCache(config: config, defaults: defaults), service: service)
+        await store.setVote(billId: billId, vote: .abstain)
+        await store.setVote(billId: "BILLS-119s456is", vote: .yea)
+        store.clearVote(for: billId)
+        store.clearVote(for: "BILLS-119s456is")
+
+        await store.readListedVotes(cards)
+        XCTAssertEqual(service.batchRequests, [["BILLS-119hr2"]])
+
+        let relaunched = BillVoteStore(cache: BillVoteCache(config: config, defaults: defaults), service: service)
+        await relaunched.readListedVotes(cards)
+        XCTAssertEqual(service.batchRequests, [["BILLS-119hr2"], ["BILLS-119hr2"]])
+        XCTAssertEqual(relaunched.vote(for: billId), .unknown)
+
+        // Opening the bill still reads its row, as before.
+        await relaunched.fetchVotes(for: [billId])
+        XCTAssertEqual(relaunched.abstainedGuids, [billId])
+    }
+
+    /// What happens while the read is out wins over its older answer: a vote cast here, an "updated" push.
+    @MainActor
+    func testAnAnswerForTheListedVotesNeverReplacesANewerVoteOrAPush() async {
+        let service = FakeBillVotesService()
+        let gate = Gate()
+        service.holdBatchFetch = gate
+        service.batchResult = .success(["A": remote(.abstain), "B": remote(.yea), "C": remote(.yea)])
+        let store = makeStore(service)
+
+        let read = Task { await store.readListedVotes([["A"], ["B"], ["C"]]) }
+        while service.batchRequests.isEmpty { await Task.yield() }
+        await store.setVote(billId: "A", vote: .nay)
+        store.clearVote(for: "B")
+        gate.open()
+        await read.value
+
+        XCTAssertEqual(store.vote(for: "A"), .voted(.nay))
+        XCTAssertEqual(store.vote(for: "B"), .unknown, "the push brought it back")
+        XCTAssertEqual(store.vote(for: "C"), .voted(.yea))
+    }
+
+    @MainActor
+    func testAnAnswerForTheListedVotesAfterSignOutIsNotTaken() async throws {
+        let suiteName = "BillVoteStoreTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let scope = "listed-votes-\(UUID().uuidString)"
+        let service = FakeBillVotesService()
+        let gate = Gate()
+        service.holdBatchFetch = gate
+        service.batchResult = .success(["A": remote(.yea)])
+        let store = BillVoteStore(cache: BillVoteCache(scope: scope, defaults: defaults), service: service)
+
+        let read = Task { await store.readListedVotes([["A"]]) }
+        while service.batchRequests.isEmpty { await Task.yield() }
+        BillVoteCache.clearPersistence(scope: scope, defaults: defaults)
+        gate.open()
+        await read.value
+
+        XCTAssertEqual(store.vote(for: "A"), .unknown)
+        await store.readListedVotes([["B"]])
+        XCTAssertEqual(service.batchRequests.count, 1, "and nothing more is asked")
+    }
+
     // MARK: - Server codes (spec D 2.8.4)
 
     @MainActor

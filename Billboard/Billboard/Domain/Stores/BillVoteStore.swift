@@ -100,6 +100,11 @@ final class BillVoteStore: ObservableObject {
     /// unless it was cancelled.
     private var unsavedRecheck: (token: UUID, read: Task<Set<String>?, Never>)?
 
+    /// The guids the Bills list has asked the server about, and in how many requests, since this store was made (one
+    /// launch and one account): `readListedVotes(_:)` asks once per guid, in at most `maxListedVoteReads` requests.
+    private var listedVoteGuidsRead: Set<String> = []
+    private var listedVoteReads = 0
+
     /// Weak references for post-vote refresh.
     private weak var civicScoreStore: CivicScoreStore?
     private weak var civicProfileStore: CivicProfileStore?
@@ -210,10 +215,12 @@ final class BillVoteStore: ObservableObject {
     }
 
     /// Clear cached vote state for a bill so it resurfaces as unvoted.
-    /// Used when a push notification arrives indicating the bill has changed.
+    /// Used when a push notification arrives indicating the bill has changed. The bill is also marked as one the push
+    /// asked for a new vote on, so the Bills list's own read never takes it off again (`readListedVotes(_:)`).
     func clearVote(for billId: String) {
         let cleaned = billId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return }
+        cache.markAskedAgain(billId: cleaned)
         cache.remove(billId: cleaned)
         statesByBillId.removeValue(forKey: cleaned)
         // Only the app's copy goes: the server keeps the vote row, so a vote not saved yet stays in `unsavedVotes`, and
@@ -770,6 +777,61 @@ final class BillVoteStore: ObservableObject {
     private static func normalizeState(_ state: VoteState) -> VoteState {
         guard case .voted(let voteType) = state else { return state }
         return voteType.countsAsVote ? state : .notVoted
+    }
+}
+
+// MARK: - The Bills list's votes
+
+extension BillVoteStore {
+    /// The most requests `readListedVotes(_:)` sends in one launch, and the most guids in one: the server's own limit.
+    static let maxListedVoteReads = 10
+    static let maxListedVoteGuids = 500
+
+    /// Reads the server's rows for the cards the Bills list shows whose votes this device does not know, in one request,
+    /// so on a new phone, or after signing in again, the bills already voted or abstained on leave the list without each
+    /// being opened. `cards` holds each card's guids: every member of a companion group, else the bill's own.
+    ///
+    /// Cards that leave bring the next ones in, and the list asks again for those: once per guid and at most
+    /// `maxListedVoteReads` times per launch. A failure is quiet, and is not tried again until the next launch; bill
+    /// detail still reads a bill's row when it opens.
+    ///
+    /// - Only vote rows are stored. "Not voted" stays unknown, as before the read: the cache holds 500 rows and drops
+    ///   the oldest, so a row for every listed bill would push real votes out.
+    /// - A card an "updated" push asked for a new vote on (`BillVoteCache.askedAgain`) is not read, and is left as it is
+    ///   when the push comes while the read is out: the server still holds the old vote, which would hide the bill.
+    /// - A vote being sent or not saved yet is known here, so it is not read, and one made while the read was out is left
+    ///   as it is.
+    func readListedVotes(_ cards: [[String]]) async {
+        guard cache.isAccountStillHere, listedVoteReads < Self.maxListedVoteReads else { return }
+        let unread = guidsWithUnknownVotes(on: cards).filter { !listedVoteGuidsRead.contains($0) }
+        let ids = Array(unread.prefix(Self.maxListedVoteGuids))
+        guard !ids.isEmpty else { return }
+        listedVoteReads += 1
+        listedVoteGuidsRead.formUnion(ids)
+
+        do {
+            let writes = voteWriteTokens(ids)
+            let votes = try await service.fetchFeedback(billIds: ids).filter { $0.value != .notVoted }
+            let stillUnknown = Set(guidsWithUnknownVotes(on: cards))
+            applyRemote(votes, to: ids.filter(stillUnknown.contains), unlessWrittenSince: writes)
+        } catch {
+            #if DEBUG
+            if !APIErrorResponse.isCancellation(error) {
+                print(">>> [BillVoteStore] readListedVotes failed: \(APIErrorDebug.debugString(for: error))")
+            }
+            #endif
+        }
+    }
+
+    /// The guids of `cards` whose vote this device does not know, each once and in order, without the cards an "updated"
+    /// push asked for a new vote on (on any member of a group).
+    private func guidsWithUnknownVotes(on cards: [[String]]) -> [String] {
+        var seen = Set<String>()
+        return cards
+            .map { $0.compactMap { BillsStore.trimmedOrNil($0) } }
+            .filter { card in !card.contains { cache.isAskedAgain(billId: $0) } }
+            .joined()
+            .filter { cache.getState(for: $0) == .unknown && seen.insert($0).inserted }
     }
 }
 

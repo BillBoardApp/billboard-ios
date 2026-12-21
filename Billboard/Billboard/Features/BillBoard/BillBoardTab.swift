@@ -188,6 +188,26 @@ struct BillBoardTab: View {
         }
     }
 
+    /// Whether the list may read the votes this device does not know on its cards: once the queue has settled, for a
+    /// signed-in profile (the placeholder used before the profile loads has no id), and never in a UI test.
+    static func readsListedVotes(
+        userID: String?,
+        isSyncing: Bool,
+        isUITest: Bool = AppLaunchOptions.shouldStreamlineStartupForUITests
+    ) -> Bool {
+        userID != nil && !isSyncing && !isUITest
+    }
+
+    /// Reads the votes this device does not know on the cards the list shows (`BillVoteStore.readListedVotes(_:)`, once
+    /// per card and launch). Its own task: leaving the tab does not cancel a read, which is not tried again.
+    private func readListedVotesIfNeeded() {
+        guard Self.readsListedVotes(userID: signedInUserID, isSyncing: isHomeQueueSyncing) else { return }
+        let cards = liveBoardItems.map(\.voteGuids)
+        guard !cards.isEmpty else { return }
+        let voteStore = voteStore
+        Task { await voteStore.readListedVotes(cards) }
+    }
+
     /// The list's inputs as the stores hold them now, with the session's window for the list.
     private func makeDerivedCollectionsInput() -> BillBoardDerivedCollections.Input {
         .current(
@@ -482,9 +502,11 @@ struct BillBoardTab: View {
                 }
                 .onChange(of: liveBoardItemIDs) { _, _ in
                     refreshCachedBoardItemsIfNeeded()
+                    readListedVotesIfNeeded()
                 }
                 .onChange(of: isHomeQueueSyncing) { _, _ in
                     refreshCachedBoardItemsIfNeeded()
+                    readListedVotesIfNeeded()
                 }
                 .onChange(of: boardItems.first?.id) { oldTopID, newTopID in
                     guard let newTopID else {
@@ -550,8 +572,9 @@ struct BillBoardTab: View {
             // 1) BillVoteCache (persistent, 90-day TTL) — seeded into voteStore on init
             // 2) reconcileVotesFromCache() — called during BillsStore.load(), marks bills as
             //    userVoted if their vote is in the persistent cache
-            // No batch pre-fetch needed here. Individual votes are fetched on-demand when
-            // the user opens a bill detail (fetchVoteIfNeeded).
+            // 3) readListedVotesIfNeeded() — reads the votes this device does not know on the cards the
+            //    list shows (a new phone), once per card and launch
+            // Bill detail also reads a bill's vote when it opens (fetchVoteIfNeeded).
 
             guard !Task.isCancelled else { return }
                     guard billsStore.errorMessage == nil else { return }
