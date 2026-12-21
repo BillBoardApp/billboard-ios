@@ -250,6 +250,8 @@ final class CompanionGroupIndexTests: XCTestCase {
         XCTAssertEqual(card.id, UUID.deterministic(from: Self.house))
         XCTAssertEqual(card.companionGroup, group)
         XCTAssertEqual(card.memberBills.map(\.guid), [Self.house, Self.senate])
+        XCTAssertEqual(card.voteGuids, [Self.house, Self.senate], "the group's vote can sit on either")
+        XCTAssertEqual(derived.liveBoardItems.last?.voteGuids, ["BILLS-119hr1"])
         XCTAssertEqual(card.companionNumbersLabel, "H.R. 900 · S. 456")
         XCTAssertEqual(card.date, FlexibleISO8601.parse(bills[0].storedAt), "the card is dated by the member that moved")
         XCTAssertEqual(derived.listBadge(), 2, "one per card")
