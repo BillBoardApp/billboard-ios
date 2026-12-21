@@ -11,8 +11,9 @@ import SwiftUI
 /// How Congress voted (spec 4.45): each chamber's roll call as a tally in the TallySheet style, then how
 /// its members voted, the user's representatives first, tagged "Your senator" or "Your representative"
 /// (UX-39a), each only in their own chamber's roll call (`YourMembersOnRollCalls`). A member in the members
-/// manifest opens their page; one who has left Congress stays a plain row. Official Congress data, so never
-/// sealed (INT-11 gates only other Billboard users' votes).
+/// manifest opens their page; one who has left Congress stays a plain row. Each is named first name first, as on the
+/// Congress tab (`RollCallMemberNames`), in last-name order. Official Congress data, so never sealed (INT-11 gates only
+/// other Billboard users' votes).
 ///
 /// When the user holds a vote on the bill, a caption above each chamber's member list says it: "Your vote on
 /// Billboard: Yea" (UX-41 concept 2, approved 2026-11-23). It is the user's own vote from this device's vote store
@@ -125,7 +126,7 @@ struct BillOfficialVotesSection: View {
         return bill.guid.flatMap { BillsService.deriveLocator(from: $0) }.flatMap { Int($0.congress) }
     }
 
-    /// The members manifest by upper-cased bioguide ID: who has a member page to open.
+    /// The members manifest by upper-cased bioguide ID: who has a member page to open, and each member's name.
     private var manifestByID: [String: CongressMemberManifestItem] {
         Dictionary(congressManifestStore.items.map { ($0.id.uppercased(), $0) }, uniquingKeysWith: { first, _ in first })
     }
@@ -142,6 +143,8 @@ struct BillOfficialVotesSection: View {
         return 4
     }
 
+    /// The user's members first, then by position, then by the roll call's own name for them, which starts with the last
+    /// name ("Kaine (D-VA)", "Walkinshaw, James"): the list is in last-name order, not in that of the names it shows.
     private func prioritizedMembers(for chamberVote: Bill.OfficialChamberVote?, roles: [String: YourMemberRole]) -> [Bill.OfficialVoteMember] {
         let members = chamberVote?.members ?? []
         return members.sorted { lhs, rhs in
@@ -211,6 +214,7 @@ struct BillOfficialVotesSection: View {
         let roles = yours.roles(of: chamberVote(chamber)?.members ?? [], in: chamber)
         let members = prioritizedMembers(for: chamberVote(chamber), roles: roles)
         if !members.isEmpty {
+            let names = RollCallMemberNames(members, manifest: pages)
             let showAll = showAll(for: chamber)
             let defaultCount = defaultVisibleMemberCount(for: members, roles: roles)
             let visible = showAll.wrappedValue ? members : Array(members.prefix(defaultCount))
@@ -223,7 +227,13 @@ struct BillOfficialVotesSection: View {
                     if index > 0 {
                         HairlineRule()
                     }
-                    memberRow(member, chamber: chamber, role: roles[member.bioguideId.uppercased()], page: pages[member.bioguideId.uppercased()])
+                    memberRow(
+                        member,
+                        name: names.name(of: member),
+                        chamber: chamber,
+                        role: roles[member.bioguideId.uppercased()],
+                        page: pages[member.bioguideId.uppercased()]
+                    )
                 }
 
                 if members.count > visible.count {
@@ -247,12 +257,13 @@ struct BillOfficialVotesSection: View {
     @ViewBuilder
     private func memberRow(
         _ member: Bill.OfficialVoteMember,
+        name: String,
         chamber: CongressChamber,
         role: YourMemberRole?,
         page: CongressMemberManifestItem?
     ) -> some View {
         if let page {
-            let row = CongressMemberVoteRow(member: member, chamber: chamber, yourRole: role, opensPage: true)
+            let row = CongressMemberVoteRow(member: member, name: name, chamber: chamber, yourRole: role, opensPage: true)
             NavigationLink {
                 CongressMemberProfileLoaderView(manifest: page)
             } label: {
@@ -263,7 +274,7 @@ struct BillOfficialVotesSection: View {
             .buttonStyle(RowButtonStyle())
             .accessibilityLabel(row.accessibilityLabel)
         } else {
-            CongressMemberVoteRow(member: member, chamber: chamber, yourRole: role)
+            CongressMemberVoteRow(member: member, name: name, chamber: chamber, yourRole: role)
                 .padding(.vertical, 10)
         }
     }
@@ -566,6 +577,9 @@ struct CongressChamberTallyView: View {
 /// each part takes its own line. One VoiceOver element: "Senator Tim Kaine, Democrat, Virginia, your senator, Yea".
 struct CongressMemberVoteRow: View {
     let member: Bill.OfficialVoteMember
+    /// The member's name as the row prints and VoiceOver reads it, "Tim Kaine" (`RollCallMemberNames`): never the roll
+    /// call's own "Kaine (D-VA)".
+    let name: String
     let chamber: CongressChamber
     /// The user's senator or House member, tagged as such.
     var yourRole: YourMemberRole?
@@ -601,7 +615,7 @@ struct CongressMemberVoteRow: View {
     /// (`CongressMemberLabel.spokenDescription`).
     var accessibilityLabel: String {
         let who = CongressMemberLabel.spokenDescription(
-            name: member.displayName,
+            name: name,
             party: party,
             state: member.state,
             district: member.district,
@@ -677,7 +691,7 @@ struct CongressMemberVoteRow: View {
     }
 
     private var nameText: some View {
-        Text(member.displayName)
+        Text(name)
             .textRole(.body)
             .foregroundStyle(BillboardColors.primaryText)
             .multilineTextAlignment(.leading)
