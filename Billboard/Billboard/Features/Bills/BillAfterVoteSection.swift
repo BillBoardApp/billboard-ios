@@ -47,7 +47,7 @@ struct AfterVoteSummary: Equatable {
     /// One of the person's members, as their chamber's roll call on this bill records them.
     struct MemberRow: Equatable, Identifiable {
         let member: Bill.OfficialVoteMember
-        /// "Tim Kaine", as How Congress voted and the Congress tab name them: never the roll call's "Kaine (D-VA)".
+        /// "Tim Kaine", as How Congress voted and the Congress tab name them (`RollCallMemberNames`).
         let name: String
         let chamber: CongressChamber
 
@@ -195,8 +195,9 @@ struct AfterVoteSummary: Equatable {
 
     /// The person's members on this bill's roll calls, in the order of `representatives`
     /// (`CongressTabModel.representatives`): each on their own chamber's roll call, in the person's seat once the
-    /// bill's Congress has ended (`seats`, the rule that tags them in How Congress voted). Each is named as the members
-    /// manifest names them, since that is where they come from. One missing from the roll call is left out.
+    /// bill's Congress has ended (`seats`, the rule that tags them in How Congress voted). Each is named as How Congress
+    /// voted names them (`RollCallMemberNames`): by the members manifest, but for a vote that may be their
+    /// predecessor's. One missing from the roll call is left out.
     static func members(
         _ representatives: [CongressMemberManifestItem],
         seats: YourMembersOnRollCalls,
@@ -208,8 +209,9 @@ struct AfterVoteSummary: Equatable {
             let id = representative.id.uppercased()
             guard let row = rollCall.members.first(where: { $0.bioguideId.uppercased() == id }),
                   seats.role(of: row, in: chamber) != nil else { return nil }
-            let name = representative.name.trimmedNonEmpty
-                ?? RollCallMemberNames(rollCall.members, manifest: [:]).name(of: row)
+            let date = rollCall.actionDate
+            let name = RollCallMemberNames.manifestName(of: representative, onRollCallOf: date)
+                ?? RollCallMemberNames(rollCall.members, date: date, manifest: [:]).name(of: row)
             return MemberRow(member: row, name: name, chamber: chamber)
         }
     }
