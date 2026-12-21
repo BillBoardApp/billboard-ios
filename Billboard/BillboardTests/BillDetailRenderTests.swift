@@ -2110,11 +2110,6 @@ final class BillDetailRenderTests: XCTestCase {
         CongressMembersManifestStore(service: FakeCongressService())
     }
 
-    private func officialVotes(_ bill: Bill, yourVote: VoteType? = nil) -> some View {
-        onDocument(BillOfficialVotesSection(bill: bill, userStateCode: "TX", userDistrictValue: "7", yourVote: yourVote))
-            .environmentObject(manifestStore())
-    }
-
     /// How Congress voted at 375 pt (an iPhone SE) at the default size and at AX3, light and dark: the two-
     /// column phone form at the default size and the stacked form at AX3, chosen by `ViewThatFits`; the four
     /// columns only on a wide screen.
@@ -2184,7 +2179,7 @@ final class BillDetailRenderTests: XCTestCase {
         }
     }
 
-    // MARK: How Congress voted: a chamber that passed without a recorded vote
+    // MARK: How Congress voted: every chamber, the same way every time (a project decision of 2026-12-21)
 
     /// "Passed Senate without amendment by Voice Vote.", coded as the Senate's passage.
     private static let senateVoiceVote = Bill.BillAction(
@@ -2199,8 +2194,30 @@ final class BillDetailRenderTests: XCTestCase {
         type: "Floor", sourceSystem: nil, committees: nil
     )
 
-    private static let houseLine = "The House passed it without a recorded vote, so there are no member votes."
+    private static let houseVoiceLine = "The House passed it by voice vote, so there are no member votes."
+    private static let senateVoiceLine = "The Senate passed it by voice vote, so there are no member votes."
+    private static let senateConsentLine = "The Senate passed it by unanimous consent, so there are no member votes."
     private static let senateLine = "The Senate passed it without a recorded vote, so there are no member votes."
+    private static let houseGrey = "The House hasn't voted on it yet."
+    private static let senateGrey = "The Senate hasn't voted on it yet."
+    private static let houseTallyLabel = "House: 231 Yea, 196 Nay, 2 present, 6 not voting. Passed."
+
+    /// How Congress voted on `bill` for a TX-7 voter, drawn on December 15, 2026 (the 119th Congress in office) unless
+    /// `now` says otherwise.
+    private func officialVotes(
+        _ bill: Bill,
+        yourVote: VoteType? = nil,
+        companions: [BillOfficialVotesSection.Companion] = [],
+        manifest: [CongressMemberManifestItem] = [],
+        now: Date? = nil
+    ) -> some View {
+        let service = FakeCongressService()
+        service.cachedManifest = manifest
+        return onDocument(BillOfficialVotesSection(
+            bill: bill, userStateCode: "TX", userDistrictValue: "7", yourVote: yourVote, now: now ?? Self.before120th, companions: companions
+        ))
+        .environmentObject(CongressMembersManifestStore(service: service))
+    }
 
     /// The document bill without any roll call or counts, with `actions` added.
     private static func billWithoutRollCalls(_ actions: [Bill.BillAction], guid: String = "BILLS-119hr1234") -> Bill {
@@ -2211,117 +2228,482 @@ final class BillDetailRenderTests: XCTestCase {
         return bill
     }
 
+    /// One action as Congress.gov stores it; the Senate's own actions carry no code.
+    private static func action(_ code: String?, _ date: String, _ text: String, type: String = "Floor") -> Bill.BillAction {
+        Bill.BillAction(actionCode: code, actionDate: date, text: text, type: type, sourceSystem: nil, committees: nil)
+    }
+
+    /// A measure with exactly these actions (newest first, as Congress.gov stores them) and no roll call unless given.
+    private static func measure(_ guid: String, _ actions: [Bill.BillAction], votes: Bill.OfficialVotesBreakdown? = nil) -> Bill {
+        Bill(
+            id: UUID.deterministic(from: guid),
+            title: "Clean Energy Reporting Act",
+            category: "Energy",
+            soWhat: "",
+            link: "https://www.govinfo.gov/app/details/\(guid)",
+            actions: actions,
+            billStatus: .new,
+            guid: guid,
+            userVoted: false,
+            officialVotes: votes,
+            isProcessedDetailHydrated: true
+        )
+    }
+
+    private static func line(_ chamber: CongressChamber, _ kind: BillOfficialVotesSection.ChamberLine.Kind, _ text: String) -> BillOfficialVotesSection.ChamberEntry {
+        .line(BillOfficialVotesSection.ChamberLine(chamber: chamber, kind: kind, text: text))
+    }
+
+    /// The House's roll call on `bill` as the section shows it.
+    private static func houseRollCall(of bill: Bill) throws -> BillOfficialVotesSection.ChamberEntry {
+        let tally = try XCTUnwrap(CongressChamberTally.tallies(for: bill).first { $0.chamber == .house })
+        return .rollCall(tally, vote: bill.officialVotes?.house)
+    }
+
+    /// S. 1681 as Congress.gov stores it: the Senate passed it by unanimous consent, and the House received it and held
+    /// it at the desk. No roll call.
+    private static let s1681Actions = [
+        action("H15000", "2026-12-16", "Held at the desk."),
+        action("H14000", "2026-12-16", "Received in the House."),
+        action(nil, "2026-12-16", "Message on Senate action sent to the House."),
+        action(nil, "2026-12-15", "Passed Senate without amendment by Unanimous Consent. (consideration: CR S6560-6562; text: CR S6561-6562)"),
+        action("17000", "2026-12-15", "Passed/agreed to in Senate: Passed Senate without amendment by Unanimous Consent."),
+        action(nil, "2025-10-27", "Placed on Senate Legislative Calendar under General Orders. Calendar No. 214.", type: "Calendars"),
+        action(nil, "2025-10-27", "Committee on Agriculture, Nutrition, and Forestry. Reported by Senator Boozman without amendment. Without written report.", type: "Committee"),
+        action("14000", "2025-10-27", "Committee on Agriculture, Nutrition, and Forestry. Reported by Senator Boozman without amendment. Without written report.", type: "Committee"),
+        action(nil, "2025-10-21", "Committee on Agriculture, Nutrition, and Forestry. Ordered to be reported without amendment favorably.", type: "Committee"),
+        action(nil, "2025-05-08", "Read twice and referred to the Committee on Agriculture, Nutrition, and Forestry.", type: "IntroReferral"),
+        action("10000", "2025-05-08", "Introduced in Senate", type: "IntroReferral")
+    ]
+
     /// H.R. 131's shape: a House roll call, and a Senate that passed the bill by voice vote, so there is no Senate roll
-    /// call. In the Senate's place, after the House's list, the section says so in What happens next's words, once, its
-    /// own element.
+    /// call. In the Senate's place, after the House's list, the section says so and how, once, one element under its id.
     func testHowCongressVotedSaysWhenAChamberPassedWithoutARecordedVote() throws {
         let bill = Self.documentBill(extraActions: [Self.senateVoiceVote])
-        XCTAssertEqual(AfterVoteCopy.passedWithoutRecordedVote(in: .senate), Self.senateLine)
-        XCTAssertEqual(AfterVoteCopy.passedWithoutRecordedVote(in: .house), Self.houseLine)
-        let entries = BillOfficialVotesSection.entries(for: bill)
-        XCTAssertEqual(entries.map(\.chamber), [.house, .senate])
-        XCTAssertEqual(entries.last, .passedWithoutRecordedVote(.senate, line: Self.senateLine))
+        XCTAssertEqual(BillOfficialVotesSection.entries(for: bill, now: Self.before120th), [
+            try Self.houseRollCall(of: bill),
+            Self.line(.senate, .passedWithoutRecordedVote, Self.senateVoiceLine)
+        ])
 
         let host = AccessibilityTreeText.Host(officialVotes(bill), size: CGSize(width: 375, height: 2400))
         defer { host.close() }
         let strings = host.strings()
-        XCTAssertEqual(host.label(ofIdentifier: BillOfficialVotesSection.passedWithoutRecordedVoteIdentifier(for: .senate)), Self.senateLine)
-        XCTAssertEqual(host.label(ofIdentifier: CongressChamberTallyView.identifier(for: .house)), "House: 231 Yea, 196 Nay, 2 present, 6 not voting. Passed.")
+        XCTAssertEqual(host.label(ofIdentifier: BillOfficialVotesSection.passedWithoutRecordedVoteIdentifier(for: .senate)), Self.senateVoiceLine)
+        XCTAssertEqual(BillOfficialVotesSection.passedWithoutRecordedVoteIdentifier(for: .senate), "bill.congress.senate.passedWithoutRecordedVote")
+        XCTAssertEqual(host.label(ofIdentifier: CongressChamberTallyView.identifier(for: .house)), Self.houseTallyLabel)
         let lastHouseMember = try XCTUnwrap(strings.lastIndex { $0.hasPrefix("Representative ") })
-        let said = try XCTUnwrap(strings.firstIndex(of: Self.senateLine), "\(strings)")
+        let said = try XCTUnwrap(strings.firstIndex(of: Self.senateVoiceLine), "\(strings)")
         XCTAssertLessThan(lastHouseMember, said, "after the House's list: \(strings)")
-        // strings() lists each text once; the elements show a line drawn twice.
-        XCTAssertEqual(host.elements().map(\.label).filter { $0 == Self.senateLine }.count, 1, "read once")
+        XCTAssertEqual(said, strings.count - 1, "the last of the section: \(strings)")
+        // strings() lists each text once; the elements show a line drawn twice. The chamber's name is in the line.
+        XCTAssertEqual(host.elements().map(\.label).filter { $0 == Self.senateVoiceLine }.count, 1, "read once")
+        XCTAssertFalse(strings.contains("Senate"), "the name is not read apart from its line: \(strings)")
     }
 
-    /// The line stands beside a roll call on this bill. A bill that passed both chambers without one, as many bills
-    /// become law, still has no section (What happens next says it after a vote), nor does one that has not passed.
-    func testHowCongressVotedNeedsARollCallOnTheBill() throws {
+    /// The section is on every bill: one passed both chambers by voice vote, one neither chamber has voted on. Each
+    /// chamber is one element, House first, with no roll call and no member list.
+    func testHowCongressVotedIsOnEveryBill() throws {
         let both = Self.billWithoutRollCalls([Self.senateVoiceVote, Self.houseVoiceVote])
-        XCTAssertFalse(BillOfficialVotesSection.isShown(for: both))
-        XCTAssertEqual(BillOfficialVotesSection.entries(for: both), [], "no roll call: no section, even with two voice votes")
-        XCTAssertEqual(BillOfficialVotesSection.entries(for: Self.billWithoutRollCalls([])), [])
-        let host = AccessibilityTreeText.Host(officialVotes(both), size: CGSize(width: 375, height: 600))
+        XCTAssertEqual(BillOfficialVotesSection.entries(for: both, now: Self.before120th), [
+            Self.line(.house, .passedWithoutRecordedVote, Self.houseVoiceLine),
+            Self.line(.senate, .passedWithoutRecordedVote, Self.senateVoiceLine)
+        ])
+        let introduced = Self.billWithoutRollCalls([])
+        XCTAssertEqual(BillOfficialVotesSection.entries(for: introduced, now: Self.before120th), [
+            Self.line(.house, .notVotedYet, Self.houseGrey),
+            Self.line(.senate, .notVotedYet, Self.senateGrey)
+        ])
+
+        for (bill, lines) in [(both, [Self.houseVoiceLine, Self.senateVoiceLine]), (introduced, [Self.houseGrey, Self.senateGrey])] {
+            let host = AccessibilityTreeText.Host(officialVotes(bill, yourVote: .yea), size: CGSize(width: 375, height: 1200))
+            XCTAssertEqual(host.elements().map(\.label), [BillOfficialVotesSection.title] + lines, "no member list, no caption")
+            host.close()
+        }
+        let grey = AccessibilityTreeText.Host(officialVotes(introduced), size: CGSize(width: 375, height: 1200))
+        defer { grey.close() }
+        for (chamber, words) in [(CongressChamber.house, Self.houseGrey), (.senate, Self.senateGrey)] {
+            XCTAssertEqual(grey.label(ofIdentifier: BillOfficialVotesSection.lineIdentifier(.notVotedYet, for: chamber)), words)
+        }
+        XCTAssertEqual(BillOfficialVotesSection.lineIdentifier(.notVotedYet, for: .house), "bill.congress.house.notVotedYet")
+        XCTAssertNil(grey.label(ofIdentifier: CongressChamberTallyView.identifier(for: .house)), "no tally")
+    }
+
+    /// S. 1681 as Congress.gov stores it: the Senate passed it by unanimous consent and the House holds it at the desk.
+    /// House first and grey, then the Senate's line; one element each, under their ids; nothing else.
+    func testHowCongressVotedReadsS1681() throws {
+        let bill = Self.measure("BILLS-119s1681", Self.s1681Actions)
+        XCTAssertEqual(BillOfficialVotesSection.entries(for: bill, now: Self.before120th), [
+            Self.line(.house, .notVotedYet, Self.houseGrey),
+            Self.line(.senate, .passedWithoutRecordedVote, Self.senateConsentLine)
+        ])
+        let host = AccessibilityTreeText.Host(officialVotes(bill, yourVote: .nay), size: CGSize(width: 375, height: 1200))
         defer { host.close() }
-        XCTAssertEqual(host.strings(), [], "nothing drawn")
+        XCTAssertEqual(host.elements().map(\.label), [BillOfficialVotesSection.title, Self.houseGrey, Self.senateConsentLine])
+        XCTAssertEqual(host.label(ofIdentifier: "bill.congress.house.notVotedYet"), Self.houseGrey)
+        XCTAssertEqual(host.label(ofIdentifier: "bill.congress.senate.passedWithoutRecordedVote"), Self.senateConsentLine)
+        XCTAssertNil(host.label(ofIdentifier: BillOfficialVotesSection.yourVoteIdentifier(for: .senate)), "no member list to caption")
+        for variant in Self.variants(.accessibility5) {
+            let image = try render(officialVotes(bill), variant: variant, width: 375)
+            attach(image, name: "how-congress-voted-s1681-\(variant.name)")
+            XCTAssertEqual(image.width, 375)
+        }
+    }
+
+    /// How the House passed it, from its passage action alone (Congress.gov's words): H.R. 5419 by voice vote, though
+    /// two other actions that day were "Agreed to without objection" and a committee ordered it reported by unanimous
+    /// consent; H.J.Res. 223 "without objection", the House's unanimous consent, after "Considered by unanimous consent.".
+    func testHowCongressVotedReadsHowTheHousePassedIt() throws {
+        let hr5419 = Self.measure("BILLS-119hr5419", [
+            Self.action(nil, "2026-03-04", "Received in the Senate and Read twice and referred to the Committee on Energy and Natural Resources.", type: "IntroReferral"),
+            Self.action("H38800", "2026-03-03", "The title of the measure was amended. Agreed to without objection."),
+            Self.action("H38310", "2026-03-03", "Motion to reconsider laid on the table Agreed to without objection."),
+            Self.action("H37300", "2026-03-03", "On motion to suspend the rules and pass the bill, as amended Agreed to by voice vote. (text: CR H2352)"),
+            Self.action("8000", "2026-03-03", "Passed/agreed to in House: On motion to suspend the rules and pass the bill, as amended Agreed to by voice vote. (text: CR H2352)"),
+            Self.action("H30000", "2026-03-03", "Considered under suspension of the rules. (consideration: CR H2352-2353)"),
+            Self.action("H30300", "2026-03-03", "Mr. Westerman moved to suspend the rules and pass the bill, as amended."),
+            Self.action("H19000", "2026-02-11", "Ordered to be Reported in the Nature of a Substitute (Amended) by Unanimous Consent.", type: "Committee"),
+            Self.action("1000", "2025-09-17", "Introduced in House", type: "IntroReferral")
+        ])
+        XCTAssertEqual(BillOfficialVotesSection.entries(for: hr5419, now: Self.before120th), [
+            Self.line(.house, .passedWithoutRecordedVote, Self.houseVoiceLine),
+            Self.line(.senate, .notVotedYet, Self.senateGrey)
+        ])
+
+        let hjres223 = Self.measure("BILLS-119hjres223", [
+            Self.action(nil, "2026-12-20", "Passed Senate without amendment by Unanimous Consent."),
+            Self.action("17000", "2026-12-20", "Passed Senate: Passed Senate without amendment by Unanimous Consent."),
+            Self.action(nil, "2026-12-17", "Received in the Senate, read twice.", type: "IntroReferral"),
+            Self.action("H38310", "2026-12-16", "Motion to reconsider laid on the table Agreed to without objection."),
+            Self.action("H37100", "2026-12-16", "On passage Passed without objection. (text: CR H7515)"),
+            Self.action("8000", "2026-12-16", "Passed House: On passage Passed without objection."),
+            Self.action("H12300", "2026-12-16", "Committee on House Administration discharged.", type: "Discharge"),
+            Self.action("H30200", "2026-12-16", "Mr. Smith (NE) asked unanimous consent to discharge from committee and consider."),
+            Self.action("H30000", "2026-12-16", "Considered by unanimous consent. (consideration: CR H7515)"),
+            Self.action("1000", "2026-12-04", "Introduced in House", type: "IntroReferral")
+        ])
+        let houseConsent = "The House passed it by unanimous consent, so there are no member votes."
+        XCTAssertEqual(BillOfficialVotesSection.entries(for: hjres223, now: Self.before120th), [
+            Self.line(.house, .passedWithoutRecordedVote, houseConsent),
+            Self.line(.senate, .passedWithoutRecordedVote, Self.senateConsentLine)
+        ], "a joint resolution is passed")
+        let host = AccessibilityTreeText.Host(officialVotes(hjres223), size: CGSize(width: 375, height: 1200))
+        defer { host.close() }
+        XCTAssertEqual(host.label(ofIdentifier: BillOfficialVotesSection.passedWithoutRecordedVoteIdentifier(for: .house)), houseConsent)
+    }
+
+    /// A simple resolution goes through its own chamber only, and is agreed to: H.Res. 1703 by voice vote, an H.Res.
+    /// "Agreed to without objection" (H.Con.Res. 128's House words), S.Res. 300 by unanimous consent. A House resolution
+    /// typed "house-resolution" with no guid is still the House's only; a Senate resolution companion adds no chamber,
+    /// and while it loads it leaves the House grey, as it never holds the House's vote. A concurrent resolution goes
+    /// through both and is agreed to in each.
+    func testHowCongressVotedReadsASimpleResolutionInItsOwnChamberOnly() throws {
+        let hres1703 = Self.measure("BILLS-119hres1703", [
+            Self.action("H38310", "2026-12-16", "Motion to reconsider laid on the table Agreed to without objection."),
+            Self.action("H37300", "2026-12-16", "On motion to suspend the rules and agree to the resolution Agreed to by voice vote. (text: CR H7295)"),
+            Self.action("8000", "2026-12-16", "Passed/agreed to in House: On motion to suspend the rules and agree to the resolution Agreed to by voice vote."),
+            Self.action("H30000", "2026-12-16", "Considered under suspension of the rules. (consideration: CR H7295-7296)")
+        ])
+        let houseByVoice = Self.line(.house, .passedWithoutRecordedVote, "The House agreed to it by voice vote, so there are no member votes.")
+        XCTAssertEqual(BillOfficialVotesSection.entries(for: hres1703, now: Self.before120th), [houseByVoice])
+
+        let houseWithoutObjection = [
+            Self.action("H38310", "2026-12-10", "Motion to reconsider laid on the table Agreed to without objection."),
+            Self.action("H37100", "2026-12-10", "On agreeing to the resolution Agreed to without objection. (text: CR H6849-6850)"),
+            Self.action("8000", "2026-12-10", "Passed/agreed to in House: On agreeing to the resolution Agreed to without objection. (text: CR H6849-6850)"),
+            Self.action("H30200", "2026-12-10", "Mr. Newhouse asked unanimous consent to consider as introduced."),
+            Self.action("H30000", "2026-12-10", "Considered by unanimous consent. (consideration: CR H6849-6850)")
+        ]
+        let houseConsent = Self.line(.house, .passedWithoutRecordedVote, "The House agreed to it by unanimous consent, so there are no member votes.")
+        XCTAssertEqual(BillOfficialVotesSection.entries(for: Self.measure("BILLS-119hres1700", houseWithoutObjection), now: Self.before120th), [houseConsent])
+
+        let sres300 = Self.measure("BILLS-119sres300", [
+            Self.action(nil, "2025-06-24", "Submitted in the Senate, considered, and agreed to without amendment and with a preamble by Unanimous Consent. (consideration: CR S3520; text: CR S3518-3519)"),
+            Self.action("17000", "2025-06-24", "Passed/agreed to in Senate: Submitted in the Senate, considered, and agreed to without amendment and with a preamble by Unanimous Consent."),
+            Self.action("10000", "2025-06-24", "Introduced in Senate", type: "IntroReferral")
+        ])
+        let senateConsent = Self.line(.senate, .passedWithoutRecordedVote, "The Senate agreed to it by unanimous consent, so there are no member votes.")
+        XCTAssertEqual(BillOfficialVotesSection.entries(for: sres300, now: Self.before120th), [senateConsent])
+        let host = AccessibilityTreeText.Host(officialVotes(sres300), size: CGSize(width: 375, height: 800))
+        XCTAssertEqual(host.elements().map(\.label), [BillOfficialVotesSection.title, "The Senate agreed to it by unanimous consent, so there are no member votes."])
+        host.close()
+
+        var typedOnly = hres1703
+        typedOnly.guid = nil
+        typedOnly.billType = "house-resolution"
+        typedOnly.billID = "1703"
+        XCTAssertEqual(BillOfficialVotesSection.entries(for: typedOnly, now: Self.before120th), [houseByVoice], "\"house-resolution\": the House only")
+
+        let senateCompanion = Self.measure("BILLS-119sres34", [Self.senateVoiceVote])
+        XCTAssertEqual(
+            BillOfficialVotesSection.entries(for: hres1703, companions: [.init(guid: "BILLS-119sres34", bill: senateCompanion)], now: Self.before120th),
+            [houseByVoice],
+            "a House resolution with a Senate companion: still the House only"
+        )
+        XCTAssertEqual(
+            BillOfficialVotesSection.entries(for: Self.measure("BILLS-119hres12", []), companions: [.init(guid: "BILLS-119sres34", bill: nil)], now: Self.before120th),
+            [Self.line(.house, .notVotedYet, Self.houseGrey)]
+        )
+        XCTAssertEqual(BillOfficialVotesSection.Companion(guid: "BILLS-119sres34", bill: nil).chambers, [.senate])
+        XCTAssertEqual(BillOfficialVotesSection.Companion(guid: "BILLS-119s456", bill: nil).chambers, [.house, .senate])
+
+        let hconres128 = Self.measure("BILLS-119hconres128", [
+            Self.action(nil, "2026-12-11", "Resolution agreed to in Senate without amendment by Unanimous Consent. (consideration: CR S6394)"),
+            Self.action("17000", "2026-12-11", "Passed/agreed to in Senate: Resolution agreed to in Senate without amendment by Unanimous Consent.")
+        ] + houseWithoutObjection)
+        XCTAssertEqual(BillOfficialVotesSection.entries(for: hconres128, now: Self.before120th), [houseConsent, senateConsent])
+    }
+
+    /// A chamber that voted the measure down without a recorded vote (codes 9000 and 18000) says so, never grey.
+    func testHowCongressVotedSaysAChamberVotedItDownWithoutARecordedVote() throws {
+        let bill = Self.measure("BILLS-119hr4000", [
+            Self.action(nil, "2026-12-17", "Failed of passage in Senate."),
+            Self.action("18000", "2026-12-17", "Failed of passage in Senate."),
+            Self.action("H37300", "2026-12-16", "On motion to suspend the rules and pass the bill Failed by voice vote."),
+            Self.action("9000", "2026-12-16", "Failed of passage/not agreed to in House On motion to suspend the rules and pass the bill Failed by voice vote.")
+        ])
+        let house = "The House voted it down by voice vote, so there are no member votes."
+        let senate = "The Senate voted it down without a recorded vote, so there are no member votes."
+        XCTAssertEqual(BillOfficialVotesSection.entries(for: bill, now: Self.before120th), [
+            Self.line(.house, .failedWithoutRecordedVote, house),
+            Self.line(.senate, .failedWithoutRecordedVote, senate)
+        ])
+        let host = AccessibilityTreeText.Host(officialVotes(bill), size: CGSize(width: 375, height: 1200))
+        defer { host.close() }
+        XCTAssertEqual(host.label(ofIdentifier: "bill.congress.house.failedWithoutRecordedVote"), house)
+        XCTAssertEqual(host.label(ofIdentifier: BillOfficialVotesSection.lineIdentifier(.failedWithoutRecordedVote, for: .senate)), senate)
+    }
+
+    /// An action that mentions a recorded vote no roll call on the bill holds yet: the chamber held one, and its member
+    /// votes are not in yet. H.R. 11115's failed suspension (Roll no. 371) before its roll call arrives, and a Senate
+    /// record vote on the document bill.
+    func testHowCongressVotedSaysARecordedVoteIsNotInYet() throws {
+        let hr11115 = Self.measure("BILLS-119hr11115", [
+            Self.action("H37300", "2026-12-16", "On motion to suspend the rules and pass the bill, as amended Failed by the Yeas and Nays: (2/3 required): 117 - 301 (Roll no. 371)."),
+            Self.action("9000", "2026-12-16", "Failed of passage/not agreed to in House On motion to suspend the rules and pass the bill, as amended Failed by the Yeas and Nays: (2/3 required): 117 - 301 (Roll no. 371)."),
+            Self.action("H30000", "2026-12-16", "Considered as unfinished business. (consideration: CR H7509)"),
+            Self.action("1000", "2026-11-19", "Introduced in House", type: "IntroReferral")
+        ])
+        let houseLine = "The House held a recorded vote on it. The member votes aren't in yet."
+        XCTAssertEqual(BillOfficialVotesSection.entries(for: hr11115, now: Self.before120th), [
+            Self.line(.house, .recordedVotePending, houseLine),
+            Self.line(.senate, .notVotedYet, Self.senateGrey)
+        ])
+        let host = AccessibilityTreeText.Host(officialVotes(hr11115), size: CGSize(width: 375, height: 1200))
+        defer { host.close() }
+        XCTAssertEqual(host.label(ofIdentifier: "bill.congress.house.recordedVotePending"), houseLine)
+
+        let recordVote = Self.action("17000", "2026-10-20", "Passed Senate with an amendment by Yea-Nay Vote. 52 - 47. Record Vote Number: 45.")
+        let bill = Self.documentBill(extraActions: [recordVote])
+        XCTAssertEqual(BillOfficialVotesSection.entries(for: bill, now: Self.before120th), [
+            try Self.houseRollCall(of: bill),
+            Self.line(.senate, .recordedVotePending, "The Senate held a recorded vote on it. The member votes aren't in yet.")
+        ], "never \"without a recorded vote\"")
     }
 
     /// Reaching the President shows both chambers passed the bill: with a House roll call and nothing that names a
-    /// Senate roll call, the Senate gets the line. A bill that stores a full page of actions (250, the newest) gets
-    /// none: its Senate roll call may be among the older actions it does not store.
+    /// Senate roll call, the Senate gets the line that does not say how. A bill that stores a full page of actions (250,
+    /// the newest) with nothing of the Senate's: not known, never grey, as its Senate vote may be among the older
+    /// actions it does not store. A passage on the page is still read.
     func testHowCongressVotedReadsThePresidentAndStopsAtAFullPageOfActions() throws {
-        let presented = Bill.BillAction(
-            actionCode: nil, actionDate: "2026-10-22", text: "Presented to President.", type: "President", sourceSystem: nil, committees: nil
-        )
+        let presented = Self.action(nil, "2026-10-22", "Presented to President.", type: "President")
         XCTAssertEqual(
-            BillOfficialVotesSection.entries(for: Self.documentBill(extraActions: [presented])).last,
-            .passedWithoutRecordedVote(.senate, line: Self.senateLine)
+            BillOfficialVotesSection.entries(for: Self.documentBill(extraActions: [presented]), now: Self.before120th).last,
+            Self.line(.senate, .passedWithoutRecordedVote, Self.senateLine)
         )
 
         let filler = { (count: Int) in
             (0..<count).map { index in
-                Bill.BillAction(actionCode: nil, actionDate: "2026-10-11", text: "Committee consideration \(index).", type: "Committee", sourceSystem: nil, committees: nil)
+                Self.action(nil, "2026-10-11", "Committee consideration \(index).", type: "Committee")
             }
         }
-        // The document bill stores 3 actions; with the Senate's passage, 4.
-        let below = Self.documentBill(extraActions: [Self.senateVoiceVote] + filler(BillOfficialVotesSection.storedActionsPage - 5))
+        // The document bill stores 3 actions.
+        let below = Self.documentBill(extraActions: filler(BillOfficialVotesSection.storedActionsPage - 4))
         XCTAssertEqual(below.actions.count, BillOfficialVotesSection.storedActionsPage - 1)
-        XCTAssertEqual(BillOfficialVotesSection.entries(for: below).map(\.chamber), [.house, .senate], "249 actions: the line")
-        let full = Self.documentBill(extraActions: [Self.senateVoiceVote] + filler(BillOfficialVotesSection.storedActionsPage - 4))
+        XCTAssertEqual(BillOfficialVotesSection.entries(for: below, now: Self.before120th).last, Self.line(.senate, .notVotedYet, Self.senateGrey), "249 actions: grey")
+        let full = Self.documentBill(extraActions: filler(BillOfficialVotesSection.storedActionsPage - 3))
         XCTAssertEqual(full.actions.count, BillOfficialVotesSection.storedActionsPage)
-        XCTAssertEqual(BillOfficialVotesSection.entries(for: full).map(\.chamber), [.house], "a full page: no line")
+        let notKnown = "The Senate's vote on this bill isn't in yet."
+        XCTAssertEqual(BillOfficialVotesSection.entries(for: full, now: Self.before120th), [
+            try Self.houseRollCall(of: full),
+            Self.line(.senate, .notKnown, notKnown)
+        ], "a full page: not known")
+        let host = AccessibilityTreeText.Host(officialVotes(full), size: CGSize(width: 375, height: 2400))
+        XCTAssertEqual(host.label(ofIdentifier: "bill.congress.senate.notKnown"), notKnown)
+        host.close()
+
+        let fullWithPassage = Self.documentBill(extraActions: [Self.senateVoiceVote] + filler(BillOfficialVotesSection.storedActionsPage - 4))
+        XCTAssertEqual(fullWithPassage.actions.count, BillOfficialVotesSection.storedActionsPage)
+        XCTAssertEqual(
+            BillOfficialVotesSection.entries(for: fullWithPassage, now: Self.before120th).last,
+            Self.line(.senate, .passedWithoutRecordedVote, Self.senateVoiceLine),
+            "the passage action is stored"
+        )
     }
 
-    /// The line only when the section knows, for this bill: not for a Senate that has not passed it, nor one whose
-    /// passage names a roll call the bill does not carry yet, nor while a companion that may hold the Senate's roll call
-    /// is not loaded or when one holds it; never from a companion's passage alone (the section is per bill), and never
-    /// for a chamber a simple resolution does not go through, whatever its companion did.
-    func testHowCongressVotedSaysNothingOfAChamberItDoesNotKnowPassedWithoutARecordedVote() throws {
-        XCTAssertEqual(BillOfficialVotesSection.entries(for: Self.documentBill()).map(\.chamber), [.house], "not passed")
+    /// Once the bill's Congress has ended (`YourMembersOnRollCalls.isFromEndedCongress`, the tags' rule), a chamber that did not vote
+    /// says so in the past: "The Senate didn't vote on it in the 119th Congress." The roll calls read as before.
+    func testHowCongressVotedSaysTheChamberDidNotVoteOnceTheCongressHasEnded() throws {
+        let bill = Self.documentBill()
+        let ended = "The Senate didn't vote on it in the 119th Congress."
+        XCTAssertEqual(BillOfficialVotesSection.entries(for: bill, now: Self.after120th), [
+            try Self.houseRollCall(of: bill),
+            Self.line(.senate, .notVotedYet, ended)
+        ])
+        XCTAssertEqual(BillOfficialVotesSection.entries(for: bill, now: Self.before120th).last, Self.line(.senate, .notVotedYet, Self.senateGrey))
+        // The Congress in office changes at midnight Eastern on January 3 (`CongressCalendar.session(on:)`).
+        let lastMinute119 = try XCTUnwrap(FlexibleISO8601.parse("2027-01-03T04:59:00Z"))
+        let first120 = try XCTUnwrap(FlexibleISO8601.parse("2027-01-03T05:00:00Z"))
+        XCTAssertEqual(BillOfficialVotesSection.entries(for: bill, now: lastMinute119).last, Self.line(.senate, .notVotedYet, Self.senateGrey))
+        XCTAssertEqual(BillOfficialVotesSection.entries(for: bill, now: first120).last, Self.line(.senate, .notVotedYet, ended))
 
-        let recordVote = Bill.BillAction(
-            actionCode: EndedCongress.senatePassageCode, actionDate: "2026-10-20",
-            text: "Passed Senate with an amendment by Yea-Nay Vote. 52 - 47. Record Vote Number: 45.", type: "Floor", sourceSystem: nil, committees: nil
-        )
+        let host = AccessibilityTreeText.Host(officialVotes(bill, now: Self.after120th), size: CGSize(width: 375, height: 2400))
+        defer { host.close() }
+        XCTAssertEqual(host.label(ofIdentifier: "bill.congress.senate.notVotedYet"), ended)
+        XCTAssertEqual(host.label(ofIdentifier: CongressChamberTallyView.identifier(for: .house)), Self.houseTallyLabel)
+
+        // A bill whose Congress is not known counts as ended, as for the tags.
+        var unknown = Self.measure("BILLS-119hr77", [])
+        unknown.guid = nil
         XCTAssertEqual(
-            BillOfficialVotesSection.entries(for: Self.documentBill(extraActions: [recordVote])).map(\.chamber), [.house],
-            "a Senate roll call not on the bill yet"
+            BillOfficialVotesSection.entries(for: unknown, now: Self.before120th).first,
+            Self.line(.house, .notVotedYet, "The House didn't vote on it before the Congress ended.")
         )
+    }
+
+    // MARK: How Congress voted: a companion group's other member
+
+    /// H.R. 1234 holds the House's roll call, and its identical bill S. 456 the Senate's: the Senate shows S. 456's
+    /// tally and member list, tagged and captioned as this bill's are, under the docket line "Vote on S. 456", and
+    /// VoiceOver says whose vote it is.
+    func testHowCongressVotedShowsACompanionsRollCall() throws {
+        let bill = Self.documentBill(houseMembers: 4)
+        let senateBill = Self.billWithBothChambers(guid: "BILLS-119s456")
+        let companions = [BillOfficialVotesSection.Companion(guid: "BILLS-119s456", bill: senateBill)]
+        XCTAssertEqual(companions[0].number, "S. 456")
+        var senateTally = try XCTUnwrap(CongressChamberTally.tallies(for: senateBill).first { $0.chamber == .senate })
+        senateTally.onBill = "S. 456"
+        XCTAssertEqual(BillOfficialVotesSection.entries(for: bill, companions: companions, now: Self.before120th), [
+            try Self.houseRollCall(of: bill),
+            .rollCall(senateTally, vote: senateBill.officialVotes?.senate)
+        ], "the House's own roll call, the Senate's from S. 456")
+        let senateLabel = "Senate: 52 Yea, 47 Nay, 0 present, 1 not voting. Passed. Vote on Senate bill 456."
+        XCTAssertEqual(senateTally.accessibilityLabel, senateLabel)
+
+        let host = AccessibilityTreeText.Host(
+            officialVotes(bill, yourVote: .yea, companions: companions, manifest: try Self.yourMembersManifest()),
+            size: CGSize(width: 375, height: 2400)
+        )
+        defer { host.close() }
+        let labels = host.elements().map(\.label)
+        XCTAssertEqual(host.label(ofIdentifier: CongressChamberTallyView.identifier(for: .senate)), senateLabel)
+        XCTAssertEqual(host.label(ofIdentifier: CongressChamberTallyView.identifier(for: .house)), Self.houseTallyLabel, "this bill's own")
+        let senate = try XCTUnwrap(labels.firstIndex(of: senateLabel), "\(labels)")
+        XCTAssertEqual(labels[senate + 1], "Your vote on Billboard: Yea", "the caption over S. 456's list: \(labels)")
+        XCTAssertEqual(Array(labels[(senate + 2)...].prefix(3)), [
+            "Senator Avery Stone, Republican, Texas, your senator, Yea",
+            "Senator Riley Hart, Republican, Texas, your senator, Nay",
+            "Senator Casey Moore, Democrat, Ohio, Yea"
+        ], "S. 456's members, the user's senators tagged first: \(labels)")
+        XCTAssertEqual(host.label(ofIdentifier: BillOfficialVotesSection.yourVoteIdentifier(for: .senate)), "Your vote on Billboard: Yea")
+
+        // The docket line under the companion's tally, in every form, and nothing under this bill's own.
+        for variant in Self.variants(.accessibility5) {
+            let named = try render(onDocument(CongressChamberTallyView(tally: senateTally)), variant: variant, width: 335)
+            var own = senateTally
+            own.onBill = nil
+            let plain = try render(onDocument(CongressChamberTallyView(tally: own)), variant: variant, width: 335)
+            attach(named, name: "how-congress-voted-companion-tally-\(variant.name)")
+            XCTAssertGreaterThan(named.height, plain.height, "the docket line (\(variant.name))")
+            let section = try render(officialVotes(bill, companions: companions), variant: variant, width: 375)
+            attach(section, name: "how-congress-voted-companion-\(variant.name)")
+        }
+    }
+
+    /// A companion that passed the Senate without a recorded vote: the line names it, and VoiceOver reads its number
+    /// in words.
+    func testHowCongressVotedNamesACompanionThatPassedItWithoutARecordedVote() throws {
+        let bill = Self.documentBill()
+        let senateBill = Self.measure("BILLS-119s1681", Self.s1681Actions)
+        let companions = [BillOfficialVotesSection.Companion(guid: "BILLS-119s1681", bill: senateBill)]
+        let words = "The Senate passed S. 1681 by unanimous consent, so there are no member votes."
+        XCTAssertEqual(BillOfficialVotesSection.entries(for: bill, companions: companions, now: Self.before120th).last, Self.line(.senate, .passedWithoutRecordedVote, words))
+        let host = AccessibilityTreeText.Host(officialVotes(bill, companions: companions), size: CGSize(width: 375, height: 2400))
+        defer { host.close() }
+        XCTAssertEqual(
+            host.label(ofIdentifier: BillOfficialVotesSection.passedWithoutRecordedVoteIdentifier(for: .senate)),
+            "The Senate passed Senate bill 1681 by unanimous consent, so there are no member votes."
+        )
+
+        let pending = Self.measure("BILLS-119s1681", [Self.action("17000", "2026-12-15", "Passed Senate without amendment by Yea-Nay Vote. 60 - 38. Record Vote Number: 312.")])
+        XCTAssertEqual(
+            BillOfficialVotesSection.entries(for: bill, companions: [.init(guid: "BILLS-119s1681", bill: pending)], now: Self.before120th).last,
+            Self.line(.senate, .recordedVotePending, "The Senate held a recorded vote on S. 1681. The member votes aren't in yet.")
+        )
+    }
+
+    /// While the companion is not loaded the Senate's vote is not known, and the line names the bill it waits on; a
+    /// companion that stores a full page of actions with nothing of the Senate's is not known either. A loaded companion
+    /// with nothing of the Senate's leaves it grey.
+    func testHowCongressVotedSaysACompanionsVoteIsNotInYetWhileItLoads() throws {
+        let bill = Self.documentBill()
+        let notLoaded = [BillOfficialVotesSection.Companion(guid: "BILLS-119s456", bill: nil)]
+        let words = "The Senate's vote on S. 456 isn't in yet."
+        XCTAssertEqual(BillOfficialVotesSection.entries(for: bill, companions: notLoaded, now: Self.before120th).last, Self.line(.senate, .notKnown, words))
+        let host = AccessibilityTreeText.Host(officialVotes(bill, companions: notLoaded), size: CGSize(width: 375, height: 2400))
+        XCTAssertEqual(host.label(ofIdentifier: "bill.congress.senate.notKnown"), "The Senate's vote on Senate bill 456 isn't in yet.")
+        host.close()
+
+        let filler = (0..<BillOfficialVotesSection.storedActionsPage).map { index in
+            Self.action(nil, "2026-10-11", "Committee consideration \(index).", type: "Committee")
+        }
+        let fullPage = [BillOfficialVotesSection.Companion(guid: "BILLS-119s456", bill: Self.measure("BILLS-119s456", filler))]
+        XCTAssertEqual(BillOfficialVotesSection.entries(for: bill, companions: fullPage, now: Self.before120th).last, Self.line(.senate, .notKnown, words))
+
+        let quiet = [BillOfficialVotesSection.Companion(guid: "BILLS-119s456", bill: Self.measure("BILLS-119s456", []))]
+        XCTAssertEqual(BillOfficialVotesSection.entries(for: bill, companions: quiet, now: Self.before120th).last, Self.line(.senate, .notVotedYet, Self.senateGrey))
+    }
+
+    /// This bill's own record always wins over a companion's: its own passage without a recorded vote, its own roll call
+    /// and its own recorded vote not in yet each stand, whatever the companion holds; a companion's roll call wins over
+    /// another companion's passage.
+    func testHowCongressVotedPrefersThisBillsOwnRecordToACompanions() throws {
+        let withRollCall = [BillOfficialVotesSection.Companion(guid: "BILLS-119s456", bill: Self.billWithBothChambers(guid: "BILLS-119s456"))]
 
         let byVoice = Self.documentBill(extraActions: [Self.senateVoiceVote])
         XCTAssertEqual(
-            BillOfficialVotesSection.entries(for: byVoice, companions: [nil]).map(\.chamber), [.house],
-            "a companion not loaded may hold the Senate's roll call"
-        )
-        var withSenateRollCall = Self.documentBill(guid: "BILLS-119s567")
-        withSenateRollCall.officialVotes = Bill.OfficialVotesBreakdown(
-            house: nil, senate: Self.houseVote(members: 2), lastSyncedAt: nil, source: nil, completeness: nil
-        )
-        XCTAssertEqual(
-            BillOfficialVotesSection.entries(for: byVoice, companions: [withSenateRollCall]).map(\.chamber), [.house],
-            "the Senate's roll call is on the companion: recorded, so no line"
+            BillOfficialVotesSection.entries(for: byVoice, companions: withRollCall, now: Self.before120th).last,
+            Self.line(.senate, .passedWithoutRecordedVote, Self.senateVoiceLine)
         )
 
-        // The Senate passed its own bill by voice vote; it never took up this one.
-        let senateCompanion = Self.billWithoutRollCalls([Self.senateVoiceVote], guid: "BILLS-119s567")
+        let both = Self.billWithBothChambers()
+        let ownSenate = try XCTUnwrap(CongressChamberTally.tallies(for: both).first { $0.chamber == .senate })
         XCTAssertEqual(
-            BillOfficialVotesSection.entries(for: Self.documentBill(), companions: [senateCompanion]).map(\.chamber), [.house],
-            "a companion's passage is not this bill's"
+            BillOfficialVotesSection.entries(for: both, companions: withRollCall, now: Self.before120th).last,
+            .rollCall(ownSenate, vote: both.officialVotes?.senate),
+            "its own roll call, not named"
         )
-        let resolution = Self.documentBill(extraActions: [Self.senateVoiceVote], guid: "BILLS-119hres12")
-        let senateResolution = Self.billWithoutRollCalls([Self.senateVoiceVote], guid: "BILLS-119sres34")
-        XCTAssertEqual(BillOfficialVotesSection.entries(for: resolution).map(\.chamber), [.house], "a House resolution: the House only")
+
+        let recordVote = Self.action("17000", "2026-10-20", "Passed Senate with an amendment by Yea-Nay Vote. 52 - 47. Record Vote Number: 45.")
         XCTAssertEqual(
-            BillOfficialVotesSection.entries(for: resolution, companions: [senateResolution]).map(\.chamber), [.house],
-            "a House resolution with a Senate companion: still the House only"
+            BillOfficialVotesSection.entries(for: Self.documentBill(extraActions: [recordVote]), companions: withRollCall, now: Self.before120th).last,
+            Self.line(.senate, .recordedVotePending, "The Senate held a recorded vote on it. The member votes aren't in yet.")
         )
+
+        let passedByConsent = BillOfficialVotesSection.Companion(guid: "BILLS-119s1681", bill: Self.measure("BILLS-119s1681", Self.s1681Actions))
+        let entry = BillOfficialVotesSection.entries(for: Self.documentBill(), companions: [passedByConsent] + withRollCall, now: Self.before120th).last
+        guard case .rollCall(let tally, _)? = entry else { return XCTFail("a companion's roll call first: \(String(describing: entry))") }
+        XCTAssertEqual(tally.onBill, "S. 456")
     }
 
-    /// The line in light and dark at 375 pt, at the default size, AX3 and AX5, attached for review: body text in ink 2
-    /// that wraps rather than truncates, so what it adds to the section grows with the text size, and the whole line is
-    /// read at AX5.
+    // MARK: How Congress voted: the look of a line
+
+    /// The line under a chamber's name in light and dark at 375 pt, at the default size, AX3 and AX5, attached for
+    /// review: body text in ink 2 that wraps rather than truncates, so the block grows with the text size, and the whole
+    /// line is read at AX5. The block is measured against an H.Res., which has the House alone.
     func testHowCongressVotedNoRecordedVoteLineInLightDarkAndLargeText() throws {
         let withLine = Self.documentBill(extraActions: [Self.senateVoiceVote])
+        let houseOnly = Self.documentBill(guid: "BILLS-119hres1234")
+        XCTAssertEqual(BillOfficialVotesSection.entries(for: houseOnly, now: Self.before120th).map(\.chamber), [.house])
         let variants = [
             Variant(scheme: .light, size: .large), Variant(scheme: .dark, size: .large),
             Variant(scheme: .light, size: .accessibility3), Variant(scheme: .dark, size: .accessibility5)
@@ -2331,10 +2713,10 @@ final class BillDetailRenderTests: XCTestCase {
             let image = try render(officialVotes(withLine), variant: variant, width: 375)
             attach(image, name: "how-congress-voted-no-recorded-vote-\(variant.name)")
             XCTAssertEqual(image.width, 375)
-            let without = try render(officialVotes(Self.documentBill()), variant: variant, width: 375)
+            let without = try render(officialVotes(houseOnly), variant: variant, width: 375)
             added.append(image.height - without.height)
         }
-        XCTAssertGreaterThan(added[0], 0, "the line adds height: \(added)")
+        XCTAssertGreaterThan(added[0], 0, "the Senate's block adds height: \(added)")
         XCTAssertEqual(added[0], added[1], "the same in dark: \(added)")
         XCTAssertLessThan(added[0], added[2], "AX3 wraps the line to more rows: \(added)")
         XCTAssertLessThan(added[2], added[3], "AX5 more again: \(added)")
@@ -2344,7 +2726,69 @@ final class BillDetailRenderTests: XCTestCase {
             size: CGSize(width: 375, height: 9000)
         )
         defer { ax5.close() }
-        XCTAssertEqual(ax5.label(ofIdentifier: BillOfficialVotesSection.passedWithoutRecordedVoteIdentifier(for: .senate)), Self.senateLine, "AX5, dark")
+        XCTAssertEqual(ax5.label(ofIdentifier: BillOfficialVotesSection.passedWithoutRecordedVoteIdentifier(for: .senate)), Self.senateVoiceLine, "AX5, dark")
+    }
+
+    /// A chamber that has not voted is greyed whole, in light, dark and AX5: its name and line in ink 3 (no ink, no
+    /// ink 2), the empty tally bar outlined in rule 2 between them, and no pixel in a vote colour. A line that says what
+    /// a chamber did keeps its name in ink. At AX5 the grey line wraps and is read whole.
+    func testHowCongressVotedGreyBlockInLightDarkAndAX5() throws {
+        let grey = BillOfficialVotesSection.ChamberLine(chamber: .senate, kind: .notVotedYet, text: Self.senateGrey)
+        let passed = BillOfficialVotesSection.ChamberLine(chamber: .senate, kind: .passedWithoutRecordedVote, text: Self.senateVoiceLine)
+        let variants = [
+            Variant(scheme: .light, size: .large), Variant(scheme: .dark, size: .large),
+            Variant(scheme: .light, size: .accessibility5), Variant(scheme: .dark, size: .accessibility5)
+        ]
+        var heights: [Int] = []
+        for variant in variants {
+            let dark = variant.scheme == .dark
+            let ground = BillboardPalette.document.resolved(dark: dark).rgb
+            let ink = BillboardPalette.primaryText.resolved(dark: dark).rgb
+            let ink2 = BillboardPalette.secondaryText.resolved(dark: dark).rgb
+            let ink3 = BillboardPalette.dimText.resolved(dark: dark).rgb
+            let token = BillboardPalette.rule2.resolved(dark: dark)
+            let rule = BillboardColorMath.composite(token.rgb, alpha: token.alpha, over: ground)
+
+            let image = try render3x(onDocument(CongressChamberLineView(line: grey).frame(width: 335)), variant: variant, width: 335)
+            attach(image, name: "how-congress-voted-grey-\(variant.name)")
+            heights.append(image.height)
+            let pixels = try bitmap(image)
+            var darkest = ground
+            for row in pixels {
+                for pixel in row where distance(pixel, ground) > distance(darkest, ground) {
+                    darkest = pixel
+                }
+            }
+            XCTAssertLessThan(distance(darkest, ink3), 0.06, "ink 3 (\(variant.name)): \(darkest)")
+            XCTAssertLessThan(distance(darkest, ink3), distance(darkest, ink2), "not ink 2 (\(variant.name))")
+            XCTAssertLessThan(distance(darkest, ink3), distance(darkest, ink), "not ink (\(variant.name))")
+            // The bar's top and bottom edges: rows of rule 2 across most of the width.
+            let barRows = pixels.indices.filter { y in
+                pixels[y].filter { distance($0, rule) < 0.04 }.count > image.width * 3 / 4
+            }
+            XCTAssertFalse(barRows.isEmpty, "the empty bar outlined in rule 2 (\(variant.name))")
+            let voteColours = [BillboardPalette.voteYea, BillboardPalette.voteNay].map { $0.resolved(dark: dark).rgb }
+            XCTAssertGreaterThan(try closestDistance(in: image, to: voteColours), 0.12, "no vote colour (\(variant.name))")
+
+            let said = try render3x(onDocument(CongressChamberLineView(line: passed).frame(width: 335)), variant: variant, width: 335)
+            attach(said, name: "how-congress-voted-passed-line-\(variant.name)")
+            var saidDarkest = ground
+            for row in try bitmap(said) {
+                for pixel in row where distance(pixel, ground) > distance(saidDarkest, ground) {
+                    saidDarkest = pixel
+                }
+            }
+            XCTAssertLessThan(distance(saidDarkest, ink), 0.06, "the chamber's name in ink (\(variant.name)): \(saidDarkest)")
+        }
+        XCTAssertEqual(heights[0], heights[1], "the same in dark: \(heights)")
+        XCTAssertLessThan(heights[0], heights[2], "larger at AX5: \(heights)")
+
+        let ax5 = AccessibilityTreeText.Host(
+            officialVotes(Self.documentBill()).environment(\.dynamicTypeSize, .accessibility5).environment(\.colorScheme, .dark),
+            size: CGSize(width: 375, height: 9000)
+        )
+        defer { ax5.close() }
+        XCTAssertEqual(ax5.label(ofIdentifier: BillOfficialVotesSection.lineIdentifier(.notVotedYet, for: .senate)), Self.senateGrey, "AX5, dark")
     }
 
     // MARK: How Congress voted: your vote on Billboard (UX-41 concept 2)

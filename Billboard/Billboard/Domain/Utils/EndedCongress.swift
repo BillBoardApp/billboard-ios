@@ -43,6 +43,9 @@ nonisolated enum EndedCongress {
     /// Action codes 8000 and 17000: a passage in the House and in the Senate (RUNBOOK 4.11).
     static let housePassageCode = "8000"
     static let senatePassageCode = "17000"
+    /// Action codes 9000 and 18000: a measure that failed of passage in the House and in the Senate.
+    static let houseFailureCode = "9000"
+    static let senateFailureCode = "18000"
 
     /// "Ended with the 119th Congress": the stamp's word, read the same by VoiceOver.
     static func stampWord(congress: Int) -> String {
