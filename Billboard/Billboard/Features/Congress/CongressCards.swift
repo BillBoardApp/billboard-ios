@@ -108,8 +108,12 @@ struct CongressDocumentFrontMatter: View {
 /// sizes the figure goes under the label. Separate rows with `DottedRule`. One VoiceOver element.
 struct FigureRow: View {
     let label: String
+    /// A line under the label in `caption` `ink2`, for a figure that needs it to be read (a theme's end words).
+    var note: String?
     let figure: String
     var isDim = false
+    /// What VoiceOver reads before the figure in place of "label:", so a row with a note can say it in words.
+    var spokenLabel: String?
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -132,14 +136,22 @@ struct FigureRow: View {
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(label): \(figure)")
+        .accessibilityLabel("\(spokenLabel ?? "\(label):") \(figure)")
     }
 
     private var labelText: some View {
-        Text(label)
-            .textRole(.body)
-            .foregroundStyle(BillboardColors.primaryText)
-            .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label)
+                .textRole(.body)
+                .foregroundStyle(BillboardColors.primaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            if let note {
+                Text(note)
+                    .textRole(.caption)
+                    .foregroundStyle(BillboardColors.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 
     private var figureText: some View {

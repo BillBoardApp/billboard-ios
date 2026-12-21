@@ -429,13 +429,13 @@ final class ProfileRenderTests: XCTestCase {
             let image = try render(screen(CivicProfileCard(profile: Self.cappedCivicProfile, isLoading: false)), variant: variant)
             attach(image, name: "profile-civic-capped-\(variant.name)")
         }
-        let capped = AccessibilityTreeText.Host(CivicProfileCard(profile: Self.cappedCivicProfile, isLoading: false).padding(16), size: CGSize(width: 390, height: 700))
+        let capped = AccessibilityTreeText.Host(CivicProfileCard(profile: Self.cappedCivicProfile, isLoading: false).padding(16), size: CGSize(width: 390, height: 1000))
         let cappedText = capped.text()
         capped.close()
         XCTAssertTrue(cappedText.contains("Based on your last 100 votes"), cappedText)
         XCTAssertFalse(cappedText.contains("Based on 100 votes"), cappedText)
 
-        let uncapped = AccessibilityTreeText.Host(CivicProfileCard(profile: Self.readyCivicProfile, isLoading: false).padding(16), size: CGSize(width: 390, height: 700))
+        let uncapped = AccessibilityTreeText.Host(CivicProfileCard(profile: Self.readyCivicProfile, isLoading: false).padding(16), size: CGSize(width: 390, height: 1000))
         let uncappedText = uncapped.text()
         uncapped.close()
         XCTAssertTrue(uncappedText.contains("Based on 47 votes"), uncappedText)
