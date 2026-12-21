@@ -56,48 +56,50 @@ enum ThemeBarsCopy {
         return notEnoughData + figureSeparator + shortfall
     }
 
-    /// Which way a score is from the middle, for VoiceOver only (approved 2026-11-23): "toward Community", "toward Individual", or
-    /// "in the middle" for exactly halfway (0.5). Taken from the value, as the bar is drawn, so a 5 (0.389 up to
-    /// 0.5) is toward the left-hand word and a 6 toward the right-hand one.
-    static func direction(_ axis: CivicProfileAxis, value: Double) -> String {
-        if ThemeBarTrack.isHalfway(value) { return "in the middle" }
-        return value > 0.5 ? "toward \(axis.highLabel)" : "toward \(axis.lowLabel)"
+    /// Which way a score is from the middle, for VoiceOver only (approved 2026-11-23): "toward Community", "toward
+    /// Individual", or "in the middle" for exactly halfway (0.5). Taken from the position the bar is drawn at
+    /// (`CivicProfileResponse.position(for:)`, never the wire value), so a 5 (0.389 up to 0.5) is toward the left-hand
+    /// word and a 6 toward the right-hand one.
+    static func direction(_ axis: CivicProfileAxis, position: Double) -> String {
+        if ThemeBarTrack.isHalfway(position) { return "in the middle" }
+        return position > 0.5 ? "toward \(axis.rightLabel)" : "toward \(axis.leftLabel)"
     }
 
-    /// The theme as VoiceOver opens its element: "Individual to Community."
+    /// The theme as VoiceOver opens its element, its title and its end words in the order they are shown:
+    /// "Responsibility: Community to Individual."
     static func spokenTheme(_ axis: CivicProfileAxis) -> String {
-        "\(axis.lowLabel) to \(axis.highLabel)."
+        "\(axis.title): \(axis.leftLabel) to \(axis.rightLabel)."
     }
 
-    /// One profile's part of a theme's element: "You: 7/10, toward Community." or "You: not enough data."
-    static func spokenScore(_ axis: CivicProfileAxis, subjectLabel: String, value: Double?, score: Int?) -> String {
-        guard let value, let score else { return "\(subjectLabel): \(notEnoughData.lowercased())." }
-        return "\(scoreText(subjectLabel: subjectLabel, score: score)), \(direction(axis, value: value))."
+    /// One profile's part of a theme's element: "You: 4/10, toward Community." or "You: not enough data."
+    static func spokenScore(_ axis: CivicProfileAxis, subjectLabel: String, position: Double?, score: Int?) -> String {
+        guard let position, let score else { return "\(subjectLabel): \(notEnoughData.lowercased())." }
+        return "\(scoreText(subjectLabel: subjectLabel, score: score)), \(direction(axis, position: position))."
     }
 
-    /// A theme on one profile, one VoiceOver element: "Individual to Community. You: 7/10, toward Community. 12
-    /// votes." Without a score: "Individual to Community. Not enough data. 5 of 8 votes."
+    /// A theme on one profile, one VoiceOver element: "Responsibility: Community to Individual. You: 4/10, toward
+    /// Community. 31 votes." Without a score: "Responsibility: Community to Individual. Not enough data. 5 of 8 votes."
     static func spokenSingle(_ axis: CivicProfileAxis, dataset: ThemeChartDataset, count: String?, shortfall: String?) -> String {
         let theme = spokenTheme(axis)
-        let value = dataset.profile.signalValue(for: axis)
+        let position = dataset.profile.position(for: axis)
         let score = dataset.profile.displayScoreIfAvailable(for: axis)
-        guard value != nil, score != nil else {
+        guard position != nil, score != nil else {
             guard let shortfall else { return "\(theme) \(notEnoughData)." }
             return "\(theme) \(notEnoughData). \(shortfall)."
         }
-        let scoreLine = spokenScore(axis, subjectLabel: dataset.label, value: value, score: score)
+        let scoreLine = spokenScore(axis, subjectLabel: dataset.label, position: position, score: score)
         guard let count else { return "\(theme) \(scoreLine)" }
         return "\(theme) \(scoreLine) \(count)."
     }
 
-    /// A theme in Compare to you, one VoiceOver element: "Individual to Community. Jordan Ellis: 7/10, toward
-    /// Community. You: 4/10, toward Individual."
+    /// A theme in Compare to you, one VoiceOver element: "Responsibility: Community to Individual. Jordan Ellis: 4/10,
+    /// toward Community. You: 7/10, toward Individual."
     static func spokenCompare(_ axis: CivicProfileAxis, datasets: [ThemeChartDataset]) -> String {
         let parts = datasets.map { dataset in
             spokenScore(
                 axis,
                 subjectLabel: dataset.label,
-                value: dataset.profile.signalValue(for: axis),
+                position: dataset.profile.position(for: axis),
                 score: dataset.profile.displayScoreIfAvailable(for: axis)
             )
         }
@@ -113,7 +115,7 @@ enum ThemeBarsCopy {
     /// The lines under a theme in Compare to you: "You: Not enough data" for each profile without a score there
     /// when another has one, "Not enough data" when none has, and none when every profile has a score.
     static func missingLines(_ axis: CivicProfileAxis, datasets: [ThemeChartDataset]) -> [String] {
-        let missing = datasets.filter { $0.profile.signalValue(for: axis) == nil }
+        let missing = datasets.filter { $0.profile.position(for: axis) == nil }
         guard missing.count < datasets.count else { return [notEnoughData] }
         return missing.map { missingInCompare(subjectLabel: $0.label) }
     }
@@ -159,7 +161,7 @@ struct ThemeBarRowContent: Equatable {
     init(axis: CivicProfileAxis, datasets: [ThemeChartDataset], showsFigures: Bool) {
         self.axis = axis
         marks = datasets.map { dataset in
-            dataset.profile.signalValue(for: axis).map { ThemeBarTrack.Mark(value: $0, style: dataset.style) }
+            dataset.profile.position(for: axis).map { ThemeBarTrack.Mark(position: $0, style: dataset.style) }
         }
         guard showsFigures, let dataset = datasets.first else {
             figures = .notes(ThemeBarsCopy.missingLines(axis, datasets: datasets))
@@ -180,15 +182,17 @@ struct ThemeBarRowContent: Equatable {
 }
 
 /// The Civic Profile's themes as six diverging bars (UX-40 L4; Civic Record spec 3.27). Each theme is one row in the
-/// rubric's fixed order, never sorted by score: its left-hand word (a score of 1) and right-hand word (10) in the
+/// rubric's fixed order, never sorted by score: its title on a line of its own at the leading edge, in the `caption` size
+/// semibold `ink` (project decision of 2026-12-21), its left-hand word (a score of 1) and right-hand word (10) in the
 /// `caption` role (`ink2`), a track from one end to the other with a tick at the middle (halfway, neither end), and a
-/// bar from the middle toward the profile's value, in ink on both sides (no vote, party or other hues). One profile
+/// bar from the middle toward the profile's position, in ink on both sides (no vote, party or other hues). One profile
 /// shows its score and count under the bar ("You: 7/10 · 31 votes"); a theme without a score has a dashed track and
 /// "Not enough data · 5 of 8 votes". Two profiles (Compare to you) draw two thin bars per theme, the first solid and
 /// the second a dashed outline, and leave the scores to the table under the chart.
 ///
 /// At accessibility sizes the end words stack over the track (left-hand word first, right-hand word under it at
-/// the trailing edge) and nothing shrinks. VoiceOver reads one element per theme with the direction in words.
+/// the trailing edge). The title and the words wrap, and nothing shrinks or truncates. VoiceOver reads one element per
+/// theme with the direction in words.
 struct ThemeBarsView: View {
     private let datasets: [ThemeChartDataset]
     private let showsFigures: Bool
@@ -222,7 +226,7 @@ struct ThemeBarsView: View {
     }
 }
 
-/// One theme: the end words, the track and the words under it, all from its `ThemeBarRowContent`.
+/// One theme: its title, the end words, the track and the words under it, all from its `ThemeBarRowContent`.
 private struct ThemeBarRow: View {
     let content: ThemeBarRowContent
 
@@ -234,6 +238,8 @@ private struct ThemeBarRow: View {
 
     var body: some View {
         VStack(alignment: dynamicTypeSize.isAccessibilitySize ? .leading : .center, spacing: 6) {
+            semiboldCaption(axis.title)
+                .frame(maxWidth: .infinity, alignment: .leading)
             endWords
             ThemeBarTrack(marks: content.marks)
             figures
@@ -252,10 +258,10 @@ private struct ThemeBarRow: View {
         } else {
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .firstTextBaseline, spacing: 0) {
-                    captionText(axis.lowLabel, color: BillboardColors.secondaryText)
+                    captionText(axis.leftLabel, color: BillboardColors.secondaryText)
                         .fixedSize()
                     Spacer(minLength: BillboardStyle.Space.m)
-                    captionText(axis.highLabel, color: BillboardColors.secondaryText)
+                    captionText(axis.rightLabel, color: BillboardColors.secondaryText)
                         .fixedSize()
                 }
                 stackedEndWords
@@ -265,9 +271,9 @@ private struct ThemeBarRow: View {
 
     private var stackedEndWords: some View {
         VStack(spacing: 2) {
-            captionText(axis.lowLabel, color: BillboardColors.secondaryText, alignment: .leading)
+            captionText(axis.leftLabel, color: BillboardColors.secondaryText, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            captionText(axis.highLabel, color: BillboardColors.secondaryText, alignment: .trailing)
+            captionText(axis.rightLabel, color: BillboardColors.secondaryText, alignment: .trailing)
                 .frame(maxWidth: .infinity, alignment: .trailing)
         }
     }
@@ -292,7 +298,7 @@ private struct ThemeBarRow: View {
     private func scoreAndCount(_ score: String, count: String?) -> some View {
         if dynamicTypeSize.isAccessibilitySize {
             VStack(alignment: .leading, spacing: 2) {
-                scoreLine(score)
+                semiboldCaption(score)
                 if let count {
                     captionText(count, color: BillboardColors.secondaryText)
                 }
@@ -300,7 +306,7 @@ private struct ThemeBarRow: View {
         } else {
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .firstTextBaseline, spacing: 0) {
-                    scoreLine(score)
+                    semiboldCaption(score)
                         .fixedSize()
                     if let count {
                         captionText(ThemeBarsCopy.figureSeparator + count, color: BillboardColors.secondaryText)
@@ -308,7 +314,7 @@ private struct ThemeBarRow: View {
                     }
                 }
                 VStack(alignment: .center, spacing: 2) {
-                    scoreLine(score)
+                    semiboldCaption(score)
                     if let count {
                         captionText(count, color: BillboardColors.secondaryText)
                     }
@@ -317,7 +323,8 @@ private struct ThemeBarRow: View {
         }
     }
 
-    private func scoreLine(_ text: String) -> some View {
+    /// The title and the score line: the `caption` size, semibold `ink`.
+    private func semiboldCaption(_ text: String) -> some View {
         Text(text)
             .font(TextRole.Face.text.font(size: TextRole.caption.scaledSize(for: dynamicTypeSize), weight: .semibold))
             .foregroundStyle(BillboardColors.primaryText)
@@ -335,15 +342,15 @@ private struct ThemeBarRow: View {
 }
 
 /// The drawing of one theme, decoration only (its row says everything in words): a 1 pt `rule` track from end to
-/// end with short end ticks, each profile's bar from the middle to its value, and the middle tick on top, 2 pt
+/// end with short end ticks, each profile's bar from the middle to its position, and the middle tick on top, 2 pt
 /// `ruleHeavy` standing 4 pt past the bars as on the Yea / Nay bar (`MajorityTick`). One profile: a 12 pt bar, `ink`
 /// at 8% inside a 1 pt `ink` edge. Two: 7 pt bars either side of the track, the first that solid bar, the second a
 /// 1.5 pt `ink2` dashed outline (4 on, 3 off) with nothing inside. No profile with a score: the track is dashed in
 /// `rule2` and the middle tick is `rule2` too.
 struct ThemeBarTrack: View {
     struct Mark: Equatable {
-        /// 0 (the left-hand word) to 1 (the right-hand word).
-        let value: Double
+        /// 0 (the left-hand word) to 1 (the right-hand word), as `CivicProfileResponse.position(for:)` gives it.
+        let position: Double
         let style: ThemeChartDataset.Style
     }
 
@@ -384,19 +391,19 @@ struct ThemeBarTrack: View {
     }
 
     /// Exactly halfway (0.5, within rounding): no bar, a displayed 5, and "in the middle" for VoiceOver.
-    static func isHalfway(_ value: Double) -> Bool {
-        abs(value - 0.5) < 0.000_001
+    static func isHalfway(_ position: Double) -> Bool {
+        abs(position - 0.5) < 0.000_001
     }
 
-    /// Where a value sits between the track's ends, clamped to them.
-    static func x(for value: Double, minX: CGFloat, maxX: CGFloat) -> CGFloat {
-        minX + CGFloat(min(max(value, 0), 1)) * (maxX - minX)
+    /// Where a position falls between the track's ends, clamped to them.
+    static func x(for position: Double, minX: CGFloat, maxX: CGFloat) -> CGFloat {
+        minX + CGFloat(min(max(position, 0), 1)) * (maxX - minX)
     }
 
-    /// A bar's left and right edges: from the middle to the value, either way; empty at exactly the middle.
-    static func barEdges(value: Double, minX: CGFloat, maxX: CGFloat) -> (left: CGFloat, right: CGFloat) {
+    /// A bar's left and right edges: from the middle to the position, either way; empty at exactly the middle.
+    static func barEdges(position: Double, minX: CGFloat, maxX: CGFloat) -> (left: CGFloat, right: CGFloat) {
         let middle = (minX + maxX) / 2
-        let end = x(for: value, minX: minX, maxX: maxX)
+        let end = x(for: position, minX: minX, maxX: maxX)
         return (min(middle, end), max(middle, end))
     }
 
@@ -410,10 +417,10 @@ struct ThemeBarTrack: View {
         let midY = size.height / 2
         let isCompare = marks.count > 1
         return marks.enumerated().map { index, mark in
-            guard let mark, maxX > minX, !isHalfway(mark.value) else { return nil }
-            let edges = barEdges(value: mark.value, minX: minX, maxX: maxX)
+            guard let mark, maxX > minX, !isHalfway(mark.position) else { return nil }
+            let edges = barEdges(position: mark.position, minX: minX, maxX: maxX)
             let width = max(edges.right - edges.left, min(minimumBarWidth, (maxX - minX) / 2))
-            let left = mark.value > 0.5 ? edges.left : edges.right - width
+            let left = mark.position > 0.5 ? edges.left : edges.right - width
             let height = isCompare ? thinBarHeight : barHeight
             let top: CGFloat
             if isCompare {

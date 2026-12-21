@@ -32,8 +32,8 @@ final class CongressMemberCivicProfileTests: XCTestCase {
         XCTAssertEqual(decoded.totalEvidenceWithProfile, 110)
         XCTAssertEqual(decoded.minEvidenceRequired, 25)
         XCTAssertTrue(decoded.isReady)
-        XCTAssertEqual(decoded.value(for: .individualVsCommunity), 0.65, accuracy: 0.0001)
-        XCTAssertEqual(decoded.value(for: .localVsFederal), 0.55, accuracy: 0.0001)
+        XCTAssertEqual(decoded.wireValue(for: .individualVsCommunity), 0.65, "the value as sent")
+        XCTAssertEqual(decoded.wireValue(for: .localVsFederal), 0.55)
         XCTAssertNil(decoded.displayScoreIfAvailable(for: .freeMarketVsRegulated))
     }
 
@@ -80,7 +80,7 @@ final class CongressMemberCivicProfileTests: XCTestCase {
         let decoded = try JSONDecoder().decode(CivicProfileResponse.self, from: Data(json.utf8))
 
         XCTAssertEqual(decoded.axes.count, 1)
-        XCTAssertNil(decoded.signalValue(for: .localVsFederal))
+        XCTAssertNil(decoded.wireValue(for: .localVsFederal))
         XCTAssertNil(decoded.displayScoreIfAvailable(for: .privacyVsSecurity))
         XCTAssertEqual(decoded.axesWithoutSignal.count, 5)
 
@@ -237,7 +237,7 @@ final class CongressMemberCivicProfileTests: XCTestCase {
         let absent = try userProfile("{\(base)}")
         XCTAssertNil(absent.themeVotes)
         XCTAssertNil(absent.themeCount(for: .individualVsCommunity))
-        XCTAssertEqual(absent.signalValue(for: .individualVsCommunity), 0.6)
+        XCTAssertEqual(absent.wireValue(for: .individualVsCommunity), 0.6)
 
         let null = try userProfile(#"{\#(base),"themeVotes":null}"#)
         XCTAssertNil(null.themeVotes)
@@ -259,7 +259,7 @@ final class CongressMemberCivicProfileTests: XCTestCase {
         XCTAssertNil(mixed.themeCount(for: .traditionalVsProgressive), "null")
         XCTAssertNil(mixed.themeCount(for: .interventionistVsRestrained), "a fraction")
         XCTAssertEqual(mixed.themeCount(for: .privacyVsSecurity), 0, "zero is a count")
-        XCTAssertEqual(mixed.signalValue(for: .individualVsCommunity), 0.6)
+        XCTAssertEqual(mixed.wireValue(for: .individualVsCommunity), 0.6)
     }
 
     /// A member's count comes from the diagnostics (votes and bills), never from `themeVotes`; without diagnostics a

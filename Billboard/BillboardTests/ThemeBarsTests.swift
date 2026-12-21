@@ -4,9 +4,11 @@ import XCTest
 @testable import Billboard
 
 /// UX-40 L4: the Civic Profile's six diverging theme bars (Civic Record spec 3.27, approved sample of 2026-11-23,
-/// decisions of the same day). The bars' geometry at the ends, at the middle and either side of it; the approved words;
-/// what VoiceOver reads on Profile and on a member page's Compare to you, as in the approved sample's transcript; and
-/// renders at the default text size, AX3 and AX5, light and dark.
+/// decisions of the same day), with a title over each theme and the sides of four of them swapped (project decision of
+/// 2026-12-21). Each theme's title, sides and scores; the bars' geometry at the ends, at the middle and either side of
+/// it, and that a bar, its score and its spoken direction agree; the approved words; what VoiceOver reads on Profile and
+/// on a member page's Compare to you, as in the approved sample's transcript; and renders at the default text size, AX3
+/// and AX5, light and dark.
 @MainActor
 final class ThemeBarsTests: XCTestCase {
     private struct Variant {
@@ -48,8 +50,9 @@ final class ThemeBarsTests: XCTestCase {
         Dictionary(uniqueKeysWithValues: zip(CivicProfileAxis.allCases.map(\.rawValue), values))
     }
 
-    /// 47 votes; every theme past the 8-vote floor. Scores 7, 4, 7, 6, 5, 3: the 5 (0.45) draws a short bar to the
-    /// left of the middle, the 6 (0.56) one to the right.
+    /// 47 votes; every theme past the 8-vote floor. The values are the wire's; the scores shown are 4, 7, 4, 5, 5, 3. The
+    /// fourth theme's sides are swapped and the fifth's are not: 0.56 and 0.45 are both a 5 and a short bar to the left
+    /// of the middle.
     private static let you = CivicProfileResponse(
         axes: axes([0.66, 0.37, 0.71, 0.56, 0.45, 0.21]),
         votesUsed: 47,
@@ -62,8 +65,8 @@ final class ThemeBarsTests: XCTestCase {
         themeVotes: counts([31, 18, 26, 22, 11, 9])
     )
 
-    /// 29 votes: Restrained / Intervene has only the floor's 8 votes and a long bar (9/10), and Privacy / Security has
-    /// 3 votes, short of the floor, so no score.
+    /// 29 votes, scores 4, 6, 5, 6, 9: Foreign policy has only the floor's 8 votes and a long bar (9/10), and Personal
+    /// data has 3 votes, short of the floor, so no score.
     private static let youFewVotes = CivicProfileResponse(
         axes: axes([0.62, 0.48, 0.58, 0.41, 0.92, nil]),
         votesUsed: 29,
@@ -87,7 +90,7 @@ final class ThemeBarsTests: XCTestCase {
 
     private static let memberName = "Jordan Ellis"
 
-    /// A fictional member: 33 votes, 3 sponsored and 4 cosponsored bills; scores 7, 5, 7, 6, 4, 8 and the votes and
+    /// A fictional member: 33 votes, 3 sponsored and 4 cosponsored bills; scores 4, 6, 4, 5, 4, 8 and the votes and
     /// bills behind each theme.
     private static let member: CivicProfileResponse = {
         let evidence = [24, 15, 21, 17, 9, 12]
@@ -126,18 +129,214 @@ final class ThemeBarsTests: XCTestCase {
         CivicProfileResponse(axes: [axis.rawValue: value], votesUsed: 30, totalVotesWithProfile: 30, minVotesRequired: 25, isReady: true)
     }
 
+    // MARK: - Titles and sides (project decision of 2026-12-21)
+
+    /// A theme as the app shows it and as the server scores it, written out here rather than read from the model.
+    private struct Theme {
+        let axis: CivicProfileAxis
+        let title: String
+        /// The words as shown: a score of 1 and a score of 10.
+        let left: String
+        let right: String
+        /// The words a wire value of 0 and of 1 stand for. Swapping a theme's sides must not change them.
+        let atZero: String
+        let atOne: String
+
+        var isSwapped: Bool {
+            left == atOne
+        }
+    }
+
+    private static let themes = [
+        Theme(axis: .individualVsCommunity, title: "Responsibility", left: "Community", right: "Individual", atZero: "Individual", atOne: "Community"),
+        Theme(axis: .localVsFederal, title: "Who decides", left: "Federal", right: "Local", atZero: "Local", atOne: "Federal"),
+        Theme(axis: .freeMarketVsRegulated, title: "Business rules", left: "Regulated", right: "Free Market", atZero: "Free Market", atOne: "Regulated"),
+        Theme(axis: .traditionalVsProgressive, title: "Institutions", left: "Change", right: "Keep as is", atZero: "Keep as is", atOne: "Change"),
+        Theme(axis: .interventionistVsRestrained, title: "Foreign policy", left: "Restrained", right: "Intervene", atZero: "Restrained", atOne: "Intervene"),
+        Theme(axis: .privacyVsSecurity, title: "Personal data", left: "Privacy", right: "Security", atZero: "Privacy", atOne: "Security")
+    ]
+
+    /// Each theme's title and end words, in the rubric's order, and its line in the chart explanation.
+    func testEachThemesTitleAndSides() {
+        XCTAssertEqual(CivicProfileAxis.allCases, Self.themes.map(\.axis), "the order is unchanged")
+        XCTAssertEqual(Self.themes.filter(\.isSwapped).count, 4)
+        for theme in Self.themes {
+            XCTAssertEqual(theme.axis.title, theme.title)
+            XCTAssertEqual(theme.axis.leftLabel, theme.left, theme.title)
+            XCTAssertEqual(theme.axis.rightLabel, theme.right, theme.title)
+            XCTAssertEqual(theme.axis.endWords, "\(theme.left) / \(theme.right)")
+            XCTAssertEqual(ThemeBarsCopy.spokenTheme(theme.axis), "\(theme.title): \(theme.left) to \(theme.right).")
+            // The words say what a theme is about, never a side of politics.
+            for text in [theme.axis.explanation, theme.axis.endWords, ThemeBarsCopy.direction(theme.axis, position: 0), ThemeBarsCopy.direction(theme.axis, position: 1)] {
+                for banned in ["left", "right", "liberal", "conservative"] {
+                    XCTAssertNil(text.range(of: "\\b\(banned)\\b", options: [.regularExpression, .caseInsensitive]), "\"\(text)\" says \(banned)")
+                }
+            }
+        }
+        XCTAssertEqual(CivicProfileAxis.allCases.map(\.explanation), [
+            "Responsibility: Community (1) to Individual (10)",
+            "Who decides: Federal (1) to Local (10)",
+            "Business rules: Regulated (1) to Free Market (10)",
+            "Institutions: Change (1) to Keep as is (10)",
+            "Foreign policy: Restrained (1) to Intervene (10)",
+            "Personal data: Privacy (1) to Security (10)"
+        ])
+    }
+
+    /// Each theme's score for wire values at the ends, on both sides, either side of halfway and exactly halfway, which
+    /// is a 5 whichever way round the theme is shown. A value past the ends is clamped, and a theme the server left out
+    /// has no position and no score.
+    func testEachThemesScoreForAWireValue() throws {
+        let wireValues = [-0.4, 0, 0.2, 0.499, 0.5, 0.501, 0.8, 1, 1.4]
+        for theme in Self.themes {
+            let scores = theme.isSwapped ? [10, 10, 8, 6, 5, 5, 3, 1, 1] : [1, 1, 3, 5, 5, 6, 8, 10, 10]
+            for (wire, score) in zip(wireValues, scores) {
+                let profile = Self.profile(theme.axis, wire)
+                XCTAssertEqual(profile.wireValue(for: theme.axis), wire, "\(theme.title): as sent")
+                let position = try XCTUnwrap(profile.position(for: theme.axis))
+                XCTAssertEqual(position, theme.isSwapped ? 1 - wire : wire, accuracy: 0.000_001, "\(theme.title) at \(wire)")
+                XCTAssertEqual(profile.displayScoreIfAvailable(for: theme.axis), score, "\(theme.title) at \(wire)")
+                XCTAssertEqual(profile.displayScore(for: theme.axis), score, "\(theme.title) at \(wire)")
+            }
+            XCTAssertNil(CivicProfileResponse.empty.position(for: theme.axis), theme.title)
+            XCTAssertNil(CivicProfileResponse.empty.displayScoreIfAvailable(for: theme.axis), theme.title)
+        }
+    }
+
+    /// For all six themes the bar is drawn on the side of the word the wire value stands for, VoiceOver says that word,
+    /// and the score is on the same side of 5. Exactly halfway there is no bar, "in the middle" and a 5. A theme turned
+    /// round in one of these and not in another, or turned twice, fails here.
+    func testTheBarTheScoreAndTheDirectionAgree() throws {
+        let size = CGSize(width: 202, height: ThemeBarTrack.height(profileCount: 1))
+        for theme in Self.themes {
+            for wire in [0, 0.2, 0.45, 0.496, 0.504, 0.55, 0.8, 1] {
+                let profile = Self.profile(theme.axis, wire)
+                let row = try XCTUnwrap(ThemeBarsView(profile: profile).rows.first { $0.axis == theme.axis })
+                let bar = try XCTUnwrap(ThemeBarTrack.barRects(for: row.marks, in: size).first ?? nil, "\(theme.title) at \(wire)")
+                let score = try XCTUnwrap(profile.displayScoreIfAvailable(for: theme.axis))
+                let word = wire > 0.5 ? theme.atOne : theme.atZero
+                let isOnTheRight = bar.midX > size.width / 2
+                XCTAssertEqual(isOnTheRight ? theme.right : theme.left, word, "\(theme.title) at \(wire): the bar's side")
+                XCTAssertEqual(score > 5, isOnTheRight, "\(theme.title) at \(wire): \(score)/10")
+                XCTAssertEqual(
+                    row.spokenText,
+                    "\(theme.title): \(theme.left) to \(theme.right). You: \(score)/10, toward \(word).",
+                    "\(theme.title) at \(wire)"
+                )
+            }
+            let halfway = try XCTUnwrap(ThemeBarsView(profile: Self.profile(theme.axis, 0.5)).rows.first { $0.axis == theme.axis })
+            XCTAssertEqual(ThemeBarTrack.barRects(for: halfway.marks, in: size), [nil], "\(theme.title): no bar at halfway")
+            XCTAssertEqual(halfway.spokenText, "\(theme.title): \(theme.left) to \(theme.right). You: 5/10, in the middle.")
+        }
+    }
+
+    /// In Compare to you a member and you are shown the same way round: with the same wire value on a theme, the two
+    /// bars run over the same stretch of the track and the scores and directions are the same, as on the chart of one;
+    /// with values on either side of halfway, the bars are on either side too.
+    func testAMemberAndYouAgreeInCompare() throws {
+        let size = CGSize(width: 202, height: ThemeBarTrack.height(profileCount: 2))
+        func compareRow(_ theme: Theme, member: Double, you: Double) throws -> ThemeBarRowContent {
+            let datasets = CongressMemberCivicProfileCard.comparisonDatasets(
+                member: Self.profile(theme.axis, member),
+                user: Self.profile(theme.axis, you),
+                memberName: Self.memberName
+            )
+            return try XCTUnwrap(ThemeBarsView(datasets: datasets).rows.first { $0.axis == theme.axis })
+        }
+        for theme in Self.themes {
+            for wire in [0.2, 0.45, 0.5, 0.55, 0.8] {
+                let row = try compareRow(theme, member: wire, you: wire)
+                let alone = try XCTUnwrap(ThemeBarsView(profile: Self.profile(theme.axis, wire)).rows.first { $0.axis == theme.axis })
+                let position = try XCTUnwrap(alone.marks.first ?? nil).position
+                XCTAssertEqual(row.marks, [ThemeBarTrack.Mark(position: position, style: .solid), ThemeBarTrack.Mark(position: position, style: .dashed)], theme.title)
+                let bars = ThemeBarTrack.barRects(for: row.marks, in: size)
+                XCTAssertEqual(bars[0]?.minX, bars[1]?.minX, "\(theme.title) at \(wire)")
+                XCTAssertEqual(bars[0]?.maxX, bars[1]?.maxX, "\(theme.title) at \(wire)")
+
+                let score = try XCTUnwrap(Self.profile(theme.axis, wire).displayScoreIfAvailable(for: theme.axis))
+                let direction = wire == 0.5 ? "in the middle" : "toward \(wire > 0.5 ? theme.atOne : theme.atZero)"
+                XCTAssertEqual(
+                    row.spokenText,
+                    "\(theme.title): \(theme.left) to \(theme.right). Jordan Ellis: \(score)/10, \(direction). You: \(score)/10, \(direction)."
+                )
+                XCTAssertEqual(
+                    CivicProfileComparisonSummary.spokenRow(theme.axis, member: score, user: nil),
+                    "\(theme.title): \(theme.left) to \(theme.right). Member \(score), You not enough data"
+                )
+            }
+
+            let apart = try compareRow(theme, member: 0.2, you: 0.8)
+            let bars = ThemeBarTrack.barRects(for: apart.marks, in: size)
+            let memberBar = try XCTUnwrap(bars[0])
+            let yourBar = try XCTUnwrap(bars[1])
+            XCTAssertEqual(memberBar.midX > size.width / 2, theme.isSwapped, "\(theme.title): the member's side")
+            XCTAssertEqual(yourBar.midX > size.width / 2, !theme.isSwapped, "\(theme.title): your side")
+        }
+    }
+
+    /// Details on a locked member's card, which has no chart, lists each theme by its title and end words with its
+    /// score, turned the same way as the chart, or Not enough data.
+    func testALockedMembersDetailsNameTheThemesAndTheirSides() {
+        let ready: Set<CivicProfileAxis> = [.individualVsCommunity, .localVsFederal]
+        let coverage = Dictionary(uniqueKeysWithValues: CivicProfileAxis.allCases.map { axis in
+            (axis.rawValue, CivicProfileAxisCoverage(evidenceCount: 4, weightedEvidence: 4, isReady: ready.contains(axis)))
+        })
+        let locked = CivicProfileResponse(
+            axes: Self.axes([0.75, 0.375, nil, nil, nil, nil]),
+            votesUsed: 9,
+            totalVotesWithProfile: 12,
+            sponsoredBillsUsed: 4,
+            cosponsoredBillsUsed: 7,
+            minVotesRequired: 25,
+            isReady: false,
+            diagnostics: CivicProfileDiagnostics(
+                rollingWindow: 100,
+                evidenceWeights: CivicProfileEvidenceWeights(voteYea: 1, voteNay: 1, sponsor: 0.5, cosponsor: 0.25),
+                weightedEvidenceUsed: 12,
+                totalWeightedEvidenceWithProfile: 12,
+                minWeightedEvidenceRequired: 25,
+                minAxisWeightedEvidenceRequired: 6,
+                minAxesRequired: 3,
+                axesWithSufficientSignal: 2,
+                axisCoverage: coverage,
+                readinessReasons: [],
+                latestEvidenceAt: nil
+            )
+        )
+        let host = AccessibilityTreeText.Host(
+            ScrollView {
+                CongressMemberCivicProfileCard(mode: .profile(locked), memberName: Self.memberName)
+                    .environmentObject(CivicProfileStore(service: FakeCivicService()))
+            },
+            size: CGSize(width: 390, height: 2000),
+            settle: 0.3
+        )
+        defer { host.close() }
+        XCTAssertTrue(host.activate("Details", settle: 1), "tapped Details")
+        let rows = host.elements().map(\.label).filter { label in Self.themes.contains { label.hasPrefix($0.title) } }
+        XCTAssertEqual(rows, [
+            "Responsibility: Community to Individual. 3/10",
+            "Who decides: Federal to Local. 7/10",
+            "Business rules: Regulated to Free Market. Not enough data",
+            "Institutions: Change to Keep as is. Not enough data",
+            "Foreign policy: Restrained to Intervene. Not enough data",
+            "Personal data: Privacy to Security. Not enough data"
+        ])
+    }
+
     // MARK: - Geometry
 
-    /// A value's place on the track and its bar, from the middle to the value either way, at the ends, either side of
-    /// the middle where a 5 starts and a 6 ends (0.389 and 0.611), and at exactly halfway, where there is no bar.
-    /// Values outside 0 to 1 are clamped to the ends.
-    func testABarRunsFromTheMiddleToTheValue() {
-        // The bands named above: a 5 from 0.389 up to halfway, a 6 from just above halfway up to 0.611.
+    /// A position's place on the track and its bar, from the middle to the position either way, at the ends, either side
+    /// of the middle where a 5 starts and a 6 ends (0.389 and 0.611), and at exactly halfway, where there is no bar.
+    /// Positions outside 0 to 1 are clamped to the ends.
+    func testABarRunsFromTheMiddleToThePosition() {
+        // The bands named above: a 5 from 0.389 up to halfway, a 6 from just above halfway up to 0.611. Personal data is
+        // shown the wire's way round, so its value is its position.
         for (value, score) in [(0.3888, 4), (0.389, 5), (0.5, 5), (0.5001, 6), (0.611, 6), (0.6112, 7)] {
-            XCTAssertEqual(Self.profile(.individualVsCommunity, value).displayScoreIfAvailable(for: .individualVsCommunity), score, "\(value)")
+            XCTAssertEqual(Self.profile(.privacyVsSecurity, value).displayScoreIfAvailable(for: .privacyVsSecurity), score, "\(value)")
         }
 
-        let cases: [(value: Double, x: CGFloat, left: CGFloat, right: CGFloat)] = [
+        let cases: [(position: Double, x: CGFloat, left: CGFloat, right: CGFloat)] = [
             (0, 0, 0, 50),
             (0.389, 38.9, 38.9, 50),
             (0.5, 50, 50, 50),
@@ -147,14 +346,14 @@ final class ThemeBarsTests: XCTestCase {
             (1.4, 100, 50, 100)
         ]
         for item in cases {
-            XCTAssertEqual(ThemeBarTrack.x(for: item.value, minX: 0, maxX: 100), item.x, accuracy: 0.000_1, "x at \(item.value)")
-            let edges = ThemeBarTrack.barEdges(value: item.value, minX: 0, maxX: 100)
-            XCTAssertEqual(edges.left, item.left, accuracy: 0.000_1, "left edge at \(item.value)")
-            XCTAssertEqual(edges.right, item.right, accuracy: 0.000_1, "right edge at \(item.value)")
+            XCTAssertEqual(ThemeBarTrack.x(for: item.position, minX: 0, maxX: 100), item.x, accuracy: 0.000_1, "x at \(item.position)")
+            let edges = ThemeBarTrack.barEdges(position: item.position, minX: 0, maxX: 100)
+            XCTAssertEqual(edges.left, item.left, accuracy: 0.000_1, "left edge at \(item.position)")
+            XCTAssertEqual(edges.right, item.right, accuracy: 0.000_1, "right edge at \(item.position)")
         }
         // The track can start past 0.
         XCTAssertEqual(ThemeBarTrack.x(for: 0.25, minX: 1, maxX: 201), 51, accuracy: 0.000_1)
-        XCTAssertEqual(ThemeBarTrack.barEdges(value: 0.25, minX: 1, maxX: 201).right, 101, accuracy: 0.000_1, "the middle")
+        XCTAssertEqual(ThemeBarTrack.barEdges(position: 0.25, minX: 1, maxX: 201).right, 101, accuracy: 0.000_1, "the middle")
     }
 
     /// The bars as drawn: one profile's 12 pt bar centred on the track, two profiles' 7 pt bars either side of it.
@@ -164,38 +363,38 @@ final class ThemeBarsTests: XCTestCase {
         let size = CGSize(width: 202, height: ThemeBarTrack.height(profileCount: 1))
         XCTAssertEqual(size.height, 20, "a 12 pt bar and the middle tick's 4 pt above and below")
 
-        let single = ThemeBarTrack.barRects(for: [ThemeBarTrack.Mark(value: 0.75, style: .solid)], in: size)
+        let single = ThemeBarTrack.barRects(for: [ThemeBarTrack.Mark(position: 0.75, style: .solid)], in: size)
         let bar = try XCTUnwrap(single.first ?? nil)
         XCTAssertEqual(bar.minX, 101, accuracy: 0.000_1, "from the middle")
         XCTAssertEqual(bar.maxX, 151, accuracy: 0.000_1, "to three quarters of the track")
         XCTAssertEqual(bar.height, ThemeBarTrack.barHeight)
         XCTAssertEqual(bar.midY, size.height / 2, accuracy: 0.000_1, "centred on the track")
 
-        let left = try XCTUnwrap(ThemeBarTrack.barRects(for: [ThemeBarTrack.Mark(value: 0.25, style: .solid)], in: size).first ?? nil)
+        let left = try XCTUnwrap(ThemeBarTrack.barRects(for: [ThemeBarTrack.Mark(position: 0.25, style: .solid)], in: size).first ?? nil)
         XCTAssertEqual(left.minX, 51, accuracy: 0.000_1, "a score below halfway is a bar to the left")
         XCTAssertEqual(left.maxX, 101, accuracy: 0.000_1)
 
-        XCTAssertEqual(ThemeBarTrack.barRects(for: [ThemeBarTrack.Mark(value: 0.5, style: .solid)], in: size), [nil], "no bar at exactly halfway")
-        XCTAssertEqual(ThemeBarTrack.barRects(for: [ThemeBarTrack.Mark(value: 0.500_000_1, style: .solid)], in: size), [nil], "nor within rounding of it")
+        XCTAssertEqual(ThemeBarTrack.barRects(for: [ThemeBarTrack.Mark(position: 0.5, style: .solid)], in: size), [nil], "no bar at exactly halfway")
+        XCTAssertEqual(ThemeBarTrack.barRects(for: [ThemeBarTrack.Mark(position: 0.500_000_1, style: .solid)], in: size), [nil], "nor within rounding of it")
 
         // Just off halfway a bar is still drawn, at least 4 pt wide on its side, so it shows past the 2 pt middle
         // tick drawn over it, with room for the dashed outline.
         XCTAssertGreaterThan(ThemeBarTrack.minimumBarWidth, ThemeBarTrack.middleTickWidth / 2 + ThemeBarTrack.dashedLineWidth)
-        let justRight = try XCTUnwrap(ThemeBarTrack.barRects(for: [ThemeBarTrack.Mark(value: 0.504, style: .solid)], in: size).first ?? nil)
+        let justRight = try XCTUnwrap(ThemeBarTrack.barRects(for: [ThemeBarTrack.Mark(position: 0.504, style: .solid)], in: size).first ?? nil)
         XCTAssertEqual(justRight.minX, 101, accuracy: 0.000_1, "from the middle")
         XCTAssertEqual(justRight.width, ThemeBarTrack.minimumBarWidth, accuracy: 0.000_1, "0.8 pt widened to the minimum")
-        let justLeft = try XCTUnwrap(ThemeBarTrack.barRects(for: [ThemeBarTrack.Mark(value: 0.496, style: .solid)], in: size).first ?? nil)
+        let justLeft = try XCTUnwrap(ThemeBarTrack.barRects(for: [ThemeBarTrack.Mark(position: 0.496, style: .solid)], in: size).first ?? nil)
         XCTAssertEqual(justLeft.maxX, 101, accuracy: 0.000_1, "to the middle")
         XCTAssertEqual(justLeft.width, ThemeBarTrack.minimumBarWidth, accuracy: 0.000_1)
         XCTAssertEqual(ThemeBarTrack.barRects(for: [nil], in: size), [nil], "no bar without a score")
         XCTAssertTrue(ThemeBarTrack(marks: [nil]).isEmpty, "a dashed track without a score")
         XCTAssertTrue(ThemeBarTrack(marks: [nil, nil]).isEmpty)
-        XCTAssertFalse(ThemeBarTrack(marks: [ThemeBarTrack.Mark(value: 0.5, style: .solid)]).isEmpty, "halfway is a score: a solid track")
+        XCTAssertFalse(ThemeBarTrack(marks: [ThemeBarTrack.Mark(position: 0.5, style: .solid)]).isEmpty, "halfway is a score: a solid track")
 
         let compareSize = CGSize(width: 202, height: ThemeBarTrack.height(profileCount: 2))
         XCTAssertEqual(compareSize.height, 25, "two 7 pt bars, the 3 pt gap and the overhang")
         let compare = ThemeBarTrack.barRects(
-            for: [ThemeBarTrack.Mark(value: 0.75, style: .solid), ThemeBarTrack.Mark(value: 0.25, style: .dashed)],
+            for: [ThemeBarTrack.Mark(position: 0.75, style: .solid), ThemeBarTrack.Mark(position: 0.25, style: .dashed)],
             in: compareSize
         )
         let memberBar = try XCTUnwrap(compare[0])
@@ -206,17 +405,17 @@ final class ThemeBarsTests: XCTestCase {
         XCTAssertEqual(yourBar.maxX, 101, accuracy: 0.000_1)
 
         let nearMiddle = ThemeBarTrack.barRects(
-            for: [ThemeBarTrack.Mark(value: 0.75, style: .solid), ThemeBarTrack.Mark(value: 0.504, style: .dashed)],
+            for: [ThemeBarTrack.Mark(position: 0.75, style: .solid), ThemeBarTrack.Mark(position: 0.504, style: .dashed)],
             in: compareSize
         )
         let yourShortBar = try XCTUnwrap(nearMiddle[1])
         XCTAssertEqual(yourShortBar.minX, 101, accuracy: 0.000_1, "your 6 just off halfway is to the right")
         XCTAssertEqual(yourShortBar.width, ThemeBarTrack.minimumBarWidth, accuracy: 0.000_1, "and shows past the tick")
 
-        let oneMissing = ThemeBarTrack.barRects(for: [ThemeBarTrack.Mark(value: 0.75, style: .solid), nil], in: compareSize)
+        let oneMissing = ThemeBarTrack.barRects(for: [ThemeBarTrack.Mark(position: 0.75, style: .solid), nil], in: compareSize)
         XCTAssertNotNil(oneMissing[0])
         XCTAssertNil(oneMissing[1], "no bar for the profile without a score")
-        XCTAssertFalse(ThemeBarTrack(marks: [ThemeBarTrack.Mark(value: 0.75, style: .solid), nil]).isEmpty)
+        XCTAssertFalse(ThemeBarTrack(marks: [ThemeBarTrack.Mark(position: 0.75, style: .solid), nil]).isEmpty)
     }
 
     // MARK: - Words (approved 2026-11-23)
@@ -255,47 +454,47 @@ final class ThemeBarsTests: XCTestCase {
         }
     }
 
-    /// The direction is said only to VoiceOver (approved 2026-11-23) and comes from the value, as the bar is drawn: exactly halfway
-    /// is "in the middle", and a displayed 5 just under halfway is toward the left-hand word.
+    /// The direction is said only to VoiceOver (approved 2026-11-23) and comes from the position, as the bar is drawn:
+    /// exactly halfway is "in the middle", and a displayed 5 just under halfway is toward the left-hand word.
     func testTheDirectionInWords() {
-        XCTAssertEqual(ThemeBarsCopy.direction(.individualVsCommunity, value: 0.66), "toward Community")
-        XCTAssertEqual(ThemeBarsCopy.direction(.individualVsCommunity, value: 0.2), "toward Individual")
-        XCTAssertEqual(ThemeBarsCopy.direction(.individualVsCommunity, value: 0.5), "in the middle")
-        XCTAssertEqual(ThemeBarsCopy.direction(.individualVsCommunity, value: 0.500_000_1), "in the middle", "as the bar: none")
-        XCTAssertEqual(ThemeBarsCopy.direction(.individualVsCommunity, value: 0.504), "toward Community", "as the bar: a short one")
+        XCTAssertEqual(ThemeBarsCopy.direction(.individualVsCommunity, position: 0.66), "toward Individual")
+        XCTAssertEqual(ThemeBarsCopy.direction(.individualVsCommunity, position: 0.2), "toward Community")
+        XCTAssertEqual(ThemeBarsCopy.direction(.individualVsCommunity, position: 0.5), "in the middle")
+        XCTAssertEqual(ThemeBarsCopy.direction(.individualVsCommunity, position: 0.500_000_1), "in the middle", "as the bar: none")
+        XCTAssertEqual(ThemeBarsCopy.direction(.individualVsCommunity, position: 0.504), "toward Individual", "as the bar: a short one")
 
         for value in [0.389, 0.45, 0.499] {
             let fiveBelow = Self.profile(.interventionistVsRestrained, value)
             XCTAssertEqual(fiveBelow.displayScoreIfAvailable(for: .interventionistVsRestrained), 5, "\(value) shows as 5")
             XCTAssertEqual(
                 ThemeBarsCopy.spokenSingle(.interventionistVsRestrained, dataset: ThemeChartDataset(profile: fiveBelow, label: "You"), count: nil, shortfall: nil),
-                "Restrained to Intervene. You: 5/10, toward Restrained.",
+                "Foreign policy: Restrained to Intervene. You: 5/10, toward Restrained.",
                 "\(value)"
             )
         }
         XCTAssertEqual(
             ThemeBarsCopy.spokenSingle(.individualVsCommunity, dataset: ThemeChartDataset(profile: Self.profile(.individualVsCommunity, 0.5), label: "You"), count: "12 votes", shortfall: nil),
-            "Individual to Community. You: 5/10, in the middle. 12 votes."
+            "Responsibility: Community to Individual. You: 5/10, in the middle. 12 votes."
         )
         XCTAssertEqual(
-            ThemeBarsCopy.spokenSingle(.individualVsCommunity, dataset: ThemeChartDataset(profile: Self.profile(.individualVsCommunity, 0.611), label: "You"), count: nil, shortfall: nil),
-            "Individual to Community. You: 6/10, toward Community."
+            ThemeBarsCopy.spokenSingle(.individualVsCommunity, dataset: ThemeChartDataset(profile: Self.profile(.individualVsCommunity, 0.389), label: "You"), count: nil, shortfall: nil),
+            "Responsibility: Community to Individual. You: 6/10, toward Individual."
         )
     }
 
-    // MARK: - VoiceOver (the approved sample's voiceover.txt)
+    // MARK: - VoiceOver (the approved sample's voiceover.txt, with the titles and sides of 2026-12-21)
 
     /// "Profile: Your Civic Profile" in the approved sample.
     private static let spokenProfile = [
         "Your Civic Profile",
         "About the civic profile chart",
         "Based on 47 votes",
-        "Individual to Community. You: 7/10, toward Community. 31 votes.",
-        "Local to Federal. You: 4/10, toward Local. 18 votes.",
-        "Free Market to Regulated. You: 7/10, toward Regulated. 26 votes.",
-        "Keep as is to Change. You: 6/10, toward Change. 22 votes.",
-        "Restrained to Intervene. You: 5/10, toward Restrained. 11 votes.",
-        "Privacy to Security. You: 3/10, toward Privacy. 9 votes.",
+        "Responsibility: Community to Individual. You: 4/10, toward Community. 31 votes.",
+        "Who decides: Federal to Local. You: 7/10, toward Local. 18 votes.",
+        "Business rules: Regulated to Free Market. You: 4/10, toward Regulated. 26 votes.",
+        "Institutions: Change to Keep as is. You: 5/10, toward Change. 22 votes.",
+        "Foreign policy: Restrained to Intervene. You: 5/10, toward Restrained. 11 votes.",
+        "Personal data: Privacy to Security. You: 3/10, toward Privacy. 9 votes.",
         "Theme scores come from AI ratings of each bill."
     ]
 
@@ -304,22 +503,22 @@ final class ThemeBarsTests: XCTestCase {
         "Civic Profile",
         "About the civic profile chart",
         "Based on 33 votes, 3 sponsored and 4 cosponsored bills",
-        "Individual to Community. Jordan Ellis: 7/10, toward Community. You: 7/10, toward Community.",
-        "Local to Federal. Jordan Ellis: 5/10, toward Local. You: 4/10, toward Local.",
-        "Free Market to Regulated. Jordan Ellis: 7/10, toward Regulated. You: 7/10, toward Regulated.",
-        "Keep as is to Change. Jordan Ellis: 6/10, toward Change. You: 6/10, toward Change.",
-        "Restrained to Intervene. Jordan Ellis: 4/10, toward Restrained. You: 5/10, toward Restrained.",
-        "Privacy to Security. Jordan Ellis: 8/10, toward Security. You: 3/10, toward Privacy.",
+        "Responsibility: Community to Individual. Jordan Ellis: 4/10, toward Community. You: 4/10, toward Community.",
+        "Who decides: Federal to Local. Jordan Ellis: 6/10, toward Local. You: 7/10, toward Local.",
+        "Business rules: Regulated to Free Market. Jordan Ellis: 4/10, toward Regulated. You: 4/10, toward Regulated.",
+        "Institutions: Change to Keep as is. Jordan Ellis: 5/10, toward Change. You: 5/10, toward Change.",
+        "Foreign policy: Restrained to Intervene. Jordan Ellis: 4/10, toward Restrained. You: 5/10, toward Restrained.",
+        "Personal data: Privacy to Security. Jordan Ellis: 8/10, toward Security. You: 3/10, toward Privacy.",
         "Jordan Ellis, solid bar",
         "You, dashed bar",
         "Your chart is based on 47 bill votes.",
         "Scores by theme",
-        "Individual / Community: Member 7, You 7",
-        "Local / Federal: Member 5, You 4",
-        "Free Market / Regulated: Member 7, You 7",
-        "Keep as is / Change: Member 6, You 6",
-        "Restrained / Intervene: Member 4, You 5",
-        "Privacy / Security: Member 8, You 3",
+        "Responsibility: Community to Individual. Member 4, You 4",
+        "Who decides: Federal to Local. Member 6, You 7",
+        "Business rules: Regulated to Free Market. Member 4, You 4",
+        "Institutions: Change to Keep as is. Member 5, You 5",
+        "Foreign policy: Restrained to Intervene. Member 4, You 5",
+        "Personal data: Privacy to Security. Member 8, You 3",
         "Theme scores come from AI ratings of each bill.",
         "Details",
         "Member only"
@@ -330,12 +529,12 @@ final class ThemeBarsTests: XCTestCase {
         "Your Civic Profile",
         "About the civic profile chart",
         "Based on 29 votes",
-        "Individual to Community. You: 7/10, toward Community. 19 votes.",
-        "Local to Federal. You: 5/10, toward Local. 14 votes.",
-        "Free Market to Regulated. You: 6/10, toward Regulated. 17 votes.",
-        "Keep as is to Change. You: 5/10, toward Keep as is. 12 votes.",
-        "Restrained to Intervene. You: 9/10, toward Intervene. 8 votes.",
-        "Privacy to Security. Not enough data. 3 of 8 votes.",
+        "Responsibility: Community to Individual. You: 4/10, toward Community. 19 votes.",
+        "Who decides: Federal to Local. You: 6/10, toward Local. 14 votes.",
+        "Business rules: Regulated to Free Market. You: 5/10, toward Regulated. 17 votes.",
+        "Institutions: Change to Keep as is. You: 6/10, toward Keep as is. 12 votes.",
+        "Foreign policy: Restrained to Intervene. You: 9/10, toward Intervene. 8 votes.",
+        "Personal data: Privacy to Security. Not enough data. 3 of 8 votes.",
         "Theme scores come from AI ratings of each bill.",
         "Some themes need more votes before they get a score."
     ]
@@ -405,21 +604,21 @@ final class ThemeBarsTests: XCTestCase {
     /// these words come from the rows the view draws, not from the accessibility tree.
     func testTheRowsShowTheScoreAndCount() {
         XCTAssertEqual(ThemeBarsView(profile: Self.you).rows.map(\.figures.lines), [
-            ["You: 7/10 · 31 votes"],
-            ["You: 4/10 · 18 votes"],
-            ["You: 7/10 · 26 votes"],
-            ["You: 6/10 · 22 votes"],
+            ["You: 4/10 · 31 votes"],
+            ["You: 7/10 · 18 votes"],
+            ["You: 4/10 · 26 votes"],
+            ["You: 5/10 · 22 votes"],
             ["You: 5/10 · 11 votes"],
             ["You: 3/10 · 9 votes"]
         ])
-        XCTAssertEqual(ThemeBarsView(profile: Self.you).rows.first?.figures, .score("You: 7/10", count: "31 votes"))
+        XCTAssertEqual(ThemeBarsView(profile: Self.you).rows.first?.figures, .score("You: 4/10", count: "31 votes"))
 
         let few = ThemeBarsView(profile: Self.youFewVotes).rows
         XCTAssertEqual(few.map(\.figures.lines), [
-            ["You: 7/10 · 19 votes"],
-            ["You: 5/10 · 14 votes"],
-            ["You: 6/10 · 17 votes"],
-            ["You: 5/10 · 12 votes"],
+            ["You: 4/10 · 19 votes"],
+            ["You: 6/10 · 14 votes"],
+            ["You: 5/10 · 17 votes"],
+            ["You: 6/10 · 12 votes"],
             ["You: 9/10 · 8 votes"],
             ["Not enough data · 3 of 8 votes"]
         ])
@@ -427,34 +626,34 @@ final class ThemeBarsTests: XCTestCase {
 
         let member = ThemeBarsView(profile: Self.member, scoreSubjectLabel: "Member").rows
         XCTAssertEqual(member.map(\.figures.lines), [
-            ["Member: 7/10 · 24 votes and bills"],
-            ["Member: 5/10 · 15 votes and bills"],
-            ["Member: 7/10 · 21 votes and bills"],
-            ["Member: 6/10 · 17 votes and bills"],
+            ["Member: 4/10 · 24 votes and bills"],
+            ["Member: 6/10 · 15 votes and bills"],
+            ["Member: 4/10 · 21 votes and bills"],
+            ["Member: 5/10 · 17 votes and bills"],
             ["Member: 4/10 · 9 votes and bills"],
             ["Member: 8/10 · 12 votes and bills"]
         ])
-        XCTAssertEqual(member.first?.spokenText, "Individual to Community. Member: 7/10, toward Community. 24 votes and bills.")
+        XCTAssertEqual(member.first?.spokenText, "Responsibility: Community to Individual. Member: 4/10, toward Community. 24 votes and bills.")
     }
 
     /// From a server without the counts the rows show no count line and VoiceOver reads no count, and a theme
     /// without a score says only "Not enough data"; the scores are unchanged.
     func testWithoutCountsTheCountLineIsHidden() {
         let rows = ThemeBarsView(profile: Self.youWithoutCounts).rows
-        XCTAssertEqual(rows.map(\.figures.lines), [["You: 7/10"], ["You: 4/10"], ["You: 7/10"], ["You: 6/10"], ["You: 5/10"], ["Not enough data"]])
-        XCTAssertEqual(rows.first?.figures, .score("You: 7/10", count: nil), "no count line")
+        XCTAssertEqual(rows.map(\.figures.lines), [["You: 4/10"], ["You: 7/10"], ["You: 4/10"], ["You: 5/10"], ["You: 5/10"], ["Not enough data"]])
+        XCTAssertEqual(rows.first?.figures, .score("You: 4/10", count: nil), "no count line")
 
         let host = AccessibilityTreeText.Host(ThemeBarsView(profile: Self.youWithoutCounts).padding(16), size: CGSize(width: 390, height: 1400))
         let spoken = host.elements().map(\.label).filter { !$0.isEmpty }
         let strings = host.strings()
         host.close()
         XCTAssertEqual(spoken, [
-            "Individual to Community. You: 7/10, toward Community.",
-            "Local to Federal. You: 4/10, toward Local.",
-            "Free Market to Regulated. You: 7/10, toward Regulated.",
-            "Keep as is to Change. You: 6/10, toward Change.",
-            "Restrained to Intervene. You: 5/10, toward Restrained.",
-            "Privacy to Security. Not enough data."
+            "Responsibility: Community to Individual. You: 4/10, toward Community.",
+            "Who decides: Federal to Local. You: 7/10, toward Local.",
+            "Business rules: Regulated to Free Market. You: 4/10, toward Regulated.",
+            "Institutions: Change to Keep as is. You: 5/10, toward Change.",
+            "Foreign policy: Restrained to Intervene. You: 5/10, toward Restrained.",
+            "Personal data: Privacy to Security. Not enough data."
         ])
         XCTAssertFalse(strings.contains { $0.contains("vote") }, "\(strings)")
     }
@@ -466,13 +665,13 @@ final class ThemeBarsTests: XCTestCase {
         let datasets = CongressMemberCivicProfileCard.comparisonDatasets(member: Self.member, user: Self.youWithoutCounts, memberName: Self.memberName)
         XCTAssertEqual(
             ThemeBarsCopy.spokenCompare(.privacyVsSecurity, datasets: datasets),
-            "Privacy to Security. Jordan Ellis: 8/10, toward Security. You: not enough data."
+            "Personal data: Privacy to Security. Jordan Ellis: 8/10, toward Security. You: not enough data."
         )
         let rows = ThemeBarsView(datasets: datasets).rows
         XCTAssertEqual(rows.map(\.figures.lines), [[], [], [], [], [], ["You: Not enough data"]])
-        XCTAssertEqual(rows.last?.marks, [ThemeBarTrack.Mark(value: 0.82, style: .solid), nil], "only the member's bar")
+        XCTAssertEqual(rows.last?.marks, [ThemeBarTrack.Mark(position: 0.82, style: .solid), nil], "only the member's bar")
         let text = AccessibilityTreeText.text(of: ThemeBarsView(datasets: datasets).padding(16), size: CGSize(width: 390, height: 1400))
-        XCTAssertTrue(text.contains("Privacy to Security. Jordan Ellis: 8/10, toward Security. You: not enough data."), text)
+        XCTAssertTrue(text.contains("Personal data: Privacy to Security. Jordan Ellis: 8/10, toward Security. You: not enough data."), text)
 
         let neither = CongressMemberCivicProfileCard.comparisonDatasets(
             member: Self.profile(.individualVsCommunity, 0.7),
@@ -482,12 +681,34 @@ final class ThemeBarsTests: XCTestCase {
         let privacy = try XCTUnwrap(ThemeBarsView(datasets: neither).rows.last)
         XCTAssertEqual(privacy.figures.lines, ["Not enough data"])
         XCTAssertEqual(privacy.marks, [nil, nil], "no bar, and a dashed track")
-        XCTAssertEqual(privacy.spokenText, "Privacy to Security. Jordan Ellis: not enough data. You: not enough data.")
+        XCTAssertEqual(privacy.spokenText, "Personal data: Privacy to Security. Jordan Ellis: not enough data. You: not enough data.")
         XCTAssertEqual(ThemeBarsCopy.missingLines(.individualVsCommunity, datasets: neither), [], "both have a score")
         XCTAssertEqual(ThemeBarsCopy.missingLines(.localVsFederal, datasets: neither), ["Jordan Ellis: Not enough data"])
     }
 
     // MARK: - Renders
+
+    /// Each theme's title has a line of its own above the end words, at the leading edge, in the `caption` size
+    /// semibold, at the default size, the largest size before the accessibility ones, AX3 and AX5: the first line of the
+    /// chart is as wide as "Responsibility" on its own, whole and not shrunk, with nothing else on it.
+    func testTheTitleHasItsOwnLineAboveTheEndWords() throws {
+        for size in [DynamicTypeSize.large, .xxxLarge, .accessibility3, .accessibility5] {
+            let variant = Variant(scheme: .light, size: size)
+            let font = TextRole.Face.text.font(size: TextRole.caption.scaledSize(for: size), weight: .semibold)
+            let title = try render(
+                Text("Responsibility").font(font).foregroundStyle(BillboardColors.primaryText).fixedSize()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(BillboardColors.document),
+                variant: variant
+            )
+            let chart = try render(ThemeBarsView(profile: Self.you).background(BillboardColors.document), variant: variant)
+            let alone = try XCTUnwrap(try inkEdges(of: title, rows: 0..<title.height), variant.name)
+            let firstLine = try XCTUnwrap(try inkEdges(of: chart, rows: 0..<title.height), variant.name)
+            // Pixels at 2x: within 1 pt at both ends.
+            XCTAssertEqual(Double(firstLine.left), Double(alone.left), accuracy: 2, "\(variant.name): at the leading edge")
+            XCTAssertEqual(Double(firstLine.right), Double(alone.right), accuracy: 2, "\(variant.name): the whole title and nothing after it")
+        }
+    }
 
     /// One profile (yours, and a member's with its votes and bills), one theme short of votes, and Compare to you
     /// with its legend, light and dark, at the default size, AX3 and AX5 (on a 375 pt phone).
@@ -542,6 +763,29 @@ final class ThemeBarsTests: XCTestCase {
 
     /// Whether every pixel is the same colour (a failed drawing is one colour).
     private func isOneColour(_ image: CGImage) throws -> Bool {
+        let bytes = try rgbaBytes(of: image)
+        guard bytes.count >= 4 else { return true }
+        let first = Array(bytes[0..<4])
+        return !stride(from: 4, to: bytes.count, by: 4).contains { Array(bytes[$0..<($0 + 4)]) != first }
+    }
+
+    /// The first and last columns with ink in some rows of an image, in pixels, against the ground in its top right
+    /// corner; nil when the rows are blank.
+    private func inkEdges(of image: CGImage, rows: Range<Int>) throws -> (left: Int, right: Int)? {
+        let bytes = try rgbaBytes(of: image)
+        let width = image.width
+        func brightness(_ x: Int, _ y: Int) -> Int {
+            let start = (y * width + x) * 4
+            return bytes[start..<(start + 3)].reduce(0) { $0 + Int($1) }
+        }
+        let ground = brightness(width - 1, 0)
+        let inked = (0..<width).filter { x in rows.contains { y in abs(brightness(x, y) - ground) > 150 } }
+        guard let left = inked.first, let right = inked.last else { return nil }
+        return (left, right)
+    }
+
+    /// An image's pixels, four bytes each (red, green, blue, alpha), the top row first.
+    private func rgbaBytes(of image: CGImage) throws -> [UInt8] {
         let width = image.width
         let height = image.height
         let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
@@ -560,8 +804,6 @@ final class ThemeBarsTests: XCTestCase {
             return true
         }
         XCTAssertTrue(drawn, "bitmap context")
-        guard bytes.count >= 4 else { return true }
-        let first = Array(bytes[0..<4])
-        return !stride(from: 4, to: bytes.count, by: 4).contains { Array(bytes[$0..<($0 + 4)]) != first }
+        return bytes
     }
 }

@@ -382,7 +382,8 @@ struct ThemeBarsLegend: View {
 }
 
 /// "Data behind this chart": how much data there is and each theme's status, as ruled rows on the document (no
-/// box). The member's votes and bills are the page's own sections now, How they voted and Their bills (UX-39d).
+/// box): the theme's title with its end words under it, since a locked member's scores have no chart to give them their
+/// direction. The member's votes and bills are the page's own sections now, How they voted and Their bills (UX-39d).
 private struct CivicProfileSignalDetails: View {
     let profile: CivicProfileResponse
 
@@ -409,12 +410,14 @@ private struct CivicProfileSignalDetails: View {
                     }
                     let coverage = profile.coverage(for: axis)
                     FigureRow(
-                        label: "\(axis.lowLabel) / \(axis.highLabel)",
+                        label: axis.title,
+                        note: axis.endWords,
                         figure: CongressMemberCivicProfileCopy.themeStatus(
                             score: profile.displayScoreIfAvailable(for: axis),
                             coverage: coverage
                         ),
-                        isDim: coverage?.isReady != true
+                        isDim: coverage?.isReady != true,
+                        spokenLabel: ThemeBarsCopy.spokenTheme(axis)
                     )
                 }
             }
@@ -457,9 +460,10 @@ struct CivicProfileScoresHead: View {
 }
 
 /// "Scores by theme" beside your chart (spec 3.27): column heads MEMBER and YOU in the `label` role,
-/// then one row per theme, the theme in `body` and the scores in the `figure` face, right-aligned,
-/// dotted rules between rows. A theme without enough data shows a dash, and VoiceOver says "not enough
-/// data". At accessibility sizes the scores go under the theme in words.
+/// then one row per theme, its title in `body` with its end words under it in `caption` `ink2` (a score of 1 is the first
+/// word, 10 the second; project decision of 2026-12-21) and the scores in the `figure` face, right-aligned, dotted rules
+/// between rows. A theme without enough data shows a dash, and VoiceOver says "not enough data". At accessibility sizes
+/// the scores go under the theme in words.
 struct CivicProfileComparisonSummary: View {
     let memberProfile: CivicProfileResponse
     let userProfile: CivicProfileResponse
@@ -486,15 +490,12 @@ struct CivicProfileComparisonSummary: View {
 
     @ViewBuilder
     private func row(_ axis: CivicProfileAxis) -> some View {
-        let theme = "\(axis.lowLabel) / \(axis.highLabel)"
         let member = memberProfile.displayScoreIfAvailable(for: axis)
         let user = userProfile.displayScoreIfAvailable(for: axis)
         Group {
             if dynamicTypeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(theme)
-                        .textRole(.body)
-                        .foregroundStyle(BillboardColors.primaryText)
+                    theme(axis)
                     Text(Self.accessibilitySizeScores(member: member, user: user))
                         .textRole(.figure)
                         .foregroundStyle(BillboardColors.secondaryText)
@@ -502,9 +503,7 @@ struct CivicProfileComparisonSummary: View {
                 .fixedSize(horizontal: false, vertical: true)
             } else {
                 HStack(alignment: .firstTextBaseline, spacing: BillboardStyle.Space.s) {
-                    Text(theme)
-                        .textRole(.body)
-                        .foregroundStyle(BillboardColors.primaryText)
+                    theme(axis)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     figure(member)
@@ -513,7 +512,24 @@ struct CivicProfileComparisonSummary: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(theme): Member \(Self.spoken(member)), You \(Self.spoken(user))")
+        .accessibilityLabel(Self.spokenRow(axis, member: member, user: user))
+    }
+
+    /// The theme's title and, under it, the end words that give the scores their direction.
+    private func theme(_ axis: CivicProfileAxis) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(axis.title)
+                .textRole(.body)
+                .foregroundStyle(BillboardColors.primaryText)
+            Text(axis.endWords)
+                .textRole(.caption)
+                .foregroundStyle(BillboardColors.secondaryText)
+        }
+    }
+
+    /// A row as VoiceOver reads it: "Responsibility: Community to Individual. Member 4, You 7".
+    static func spokenRow(_ axis: CivicProfileAxis, member: Int?, user: Int?) -> String {
+        "\(ThemeBarsCopy.spokenTheme(axis)) Member \(spoken(member)), You \(spoken(user))"
     }
 
     private func figure(_ score: Int?) -> some View {

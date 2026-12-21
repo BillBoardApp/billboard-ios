@@ -1,7 +1,24 @@
 import Foundation
 
+/// The titles over the six themes' end words, one constant each, so a title is reworded in one place (project decision
+/// of 2026-12-21).
+enum CivicProfileThemeTitle {
+    static let individualVsCommunity = "Responsibility"
+    static let localVsFederal = "Who decides"
+    static let freeMarketVsRegulated = "Business rules"
+    static let traditionalVsProgressive = "Institutions"
+    static let interventionistVsRestrained = "Foreign policy"
+    static let privacyVsSecurity = "Personal data"
+}
+
 /// The six themes of the Civic Profile chart.
-/// Each is a spectrum between two positions, its low end (a score of 1) and its high end (10).
+/// Each is a spectrum between two positions. The server scores a profile on it from 0 to 1 (the wire value); the app
+/// shows it between a word on the left (a score of 1) and a word on the right (10), under a title.
+///
+/// This type alone decides which word stands on which side. The sides of four themes were swapped by a project decision
+/// of 2026-12-21, for display only: the wire keys and values, the contract and the server are unchanged. So a wire value
+/// is never shown as it is: `position(forWireValue:)` turns it into a place between the left and right words, and only
+/// `CivicProfileResponse.position(for:)` calls it, for the bars, the scores and the words alike.
 enum CivicProfileAxis: String, CaseIterable, Codable, Hashable {
     case individualVsCommunity
     case localVsFederal
@@ -10,8 +27,54 @@ enum CivicProfileAxis: String, CaseIterable, Codable, Hashable {
     case interventionistVsRestrained
     case privacyVsSecurity
 
-    /// Short label for the "low" end of this axis (value closer to 0).
-    var lowLabel: String {
+    /// What the theme is about, over its end words: "Responsibility".
+    var title: String {
+        switch self {
+        case .individualVsCommunity: return CivicProfileThemeTitle.individualVsCommunity
+        case .localVsFederal: return CivicProfileThemeTitle.localVsFederal
+        case .freeMarketVsRegulated: return CivicProfileThemeTitle.freeMarketVsRegulated
+        case .traditionalVsProgressive: return CivicProfileThemeTitle.traditionalVsProgressive
+        case .interventionistVsRestrained: return CivicProfileThemeTitle.interventionistVsRestrained
+        case .privacyVsSecurity: return CivicProfileThemeTitle.privacyVsSecurity
+        }
+    }
+
+    /// The word on the left, a displayed score of 1.
+    var leftLabel: String {
+        areSidesSwapped ? wireHighLabel : wireLowLabel
+    }
+
+    /// The word on the right, a displayed score of 10.
+    var rightLabel: String {
+        areSidesSwapped ? wireLowLabel : wireHighLabel
+    }
+
+    /// Both words in the order they are shown, under the title in a table: "Community / Individual".
+    var endWords: String {
+        "\(leftLabel) / \(rightLabel)"
+    }
+
+    /// The theme's line in the chart explanation: "Responsibility: Community (1) to Individual (10)".
+    var explanation: String {
+        "\(title): \(leftLabel) (1) to \(rightLabel) (10)"
+    }
+
+    /// Where a wire value sits between the words as they are shown: 0 at the left word, 1 at the right word. Exactly
+    /// halfway stays halfway.
+    func position(forWireValue value: Double) -> Double {
+        areSidesSwapped ? 1 - value : value
+    }
+
+    /// Whether the theme is shown the other way round from the wire (project decision of 2026-12-21).
+    private var areSidesSwapped: Bool {
+        switch self {
+        case .individualVsCommunity, .localVsFederal, .freeMarketVsRegulated, .traditionalVsProgressive: return true
+        case .interventionistVsRestrained, .privacyVsSecurity: return false
+        }
+    }
+
+    /// The word at the wire's low end (a value of 0). Private: what is shown is `leftLabel` and `rightLabel`.
+    private var wireLowLabel: String {
         switch self {
         case .individualVsCommunity: return "Individual"
         case .localVsFederal: return "Local"
@@ -24,8 +87,8 @@ enum CivicProfileAxis: String, CaseIterable, Codable, Hashable {
         }
     }
 
-    /// Short label for the "high" end of this axis (value closer to 1).
-    var highLabel: String {
+    /// The word at the wire's high end (a value of 1).
+    private var wireHighLabel: String {
         switch self {
         case .individualVsCommunity: return "Community"
         case .localVsFederal: return "Federal"
@@ -35,11 +98,6 @@ enum CivicProfileAxis: String, CaseIterable, Codable, Hashable {
         case .interventionistVsRestrained: return "Intervene"
         case .privacyVsSecurity: return "Security"
         }
-    }
-
-    /// Clarifies what a higher score on this axis represents.
-    var explanation: String {
-        "\(lowLabel) (1) to \(highLabel) (10)"
     }
 }
 
@@ -85,8 +143,8 @@ struct CivicProfileEvidenceItem: Codable, Equatable, Identifiable {
 
 /// Response from `GET /civic-profile`.
 struct CivicProfileResponse: Codable, Equatable {
-    /// Axis values normalized to 0..1. An axis without enough evidence is absent (the server
-    /// omits axes below its per-axis evidence floor); treat a missing axis as "not enough data".
+    /// Axis values normalized to 0..1, as sent (`position(for:)` is what is shown). An axis without enough evidence is
+    /// absent (the server omits axes below its per-axis evidence floor); treat a missing axis as "not enough data".
     let axes: [String: Double]
     /// Number of non-abstain votes used for computation.
     let votesUsed: Int
@@ -251,39 +309,41 @@ struct CivicProfileResponse: Codable, Equatable {
         !isReady && lockedBy == "themes"
     }
 
-    /// Typed optional accessor: nil means this axis does not have enough signal.
-    func signalValue(for axis: CivicProfileAxis) -> Double? {
+    /// A theme's value as the server sent it, in the wire's order; nil means the theme does not have enough data.
+    /// Never shown as it is: views read `position(for:)`.
+    func wireValue(for axis: CivicProfileAxis) -> Double? {
         axes[axis.rawValue]
+    }
+
+    /// Where the profile sits on a theme as the app shows it, 0 at its left word and 1 at its right word; nil when the
+    /// theme does not have enough data, so a missing theme is not drawn as a real score. Every bar, score and direction
+    /// comes from this.
+    func position(for axis: CivicProfileAxis) -> Double? {
+        wireValue(for: axis).map(axis.position(forWireValue:))
     }
 
     /// Axes that have no score yet because there is not enough evidence for them.
     var axesWithoutSignal: [CivicProfileAxis] {
-        CivicProfileAxis.allCases.filter { signalValue(for: $0) == nil }
+        CivicProfileAxis.allCases.filter { wireValue(for: $0) == nil }
     }
 
-    /// Typed accessor: returns the value for a given axis, or 0.5 (center) if missing.
-    /// Views should use `signalValue(for:)` so a missing axis is not drawn as a real score.
-    func value(for axis: CivicProfileAxis) -> Double {
-        signalValue(for: axis) ?? 0.5
-    }
-
-    /// Converts a normalized axis value into a user-facing 1...10 scale.
+    /// The score shown for a theme, from 1 (its left word) to 10 (its right word), 5 at exactly halfway and for a theme
+    /// without enough data.
     func displayScore(for axis: CivicProfileAxis) -> Int {
-        displayScore(forNormalizedValue: value(for: axis))
+        displayScoreIfAvailable(for: axis) ?? 5
     }
 
-    /// Converts a normalized axis value into a user-facing 1...10 scale when signal exists.
+    /// The score shown for a theme, from 1 (its left word) to 10 (its right word), when it has enough data.
     func displayScoreIfAvailable(for axis: CivicProfileAxis) -> Int? {
-        guard let signal = signalValue(for: axis) else { return nil }
-        return displayScore(forNormalizedValue: signal)
+        position(for: axis).map(displayScore(atPosition:))
     }
 
-    private func displayScore(forNormalizedValue value: Double) -> Int {
-        let normalizedValue = min(max(value, 0), 1)
-        if abs(normalizedValue - 0.5) < 0.000_001 {
+    private func displayScore(atPosition position: Double) -> Int {
+        let clamped = min(max(position, 0), 1)
+        if abs(clamped - 0.5) < 0.000_001 {
             return 5
         }
-        return min(10, max(1, Int((normalizedValue * 9).rounded()) + 1))
+        return min(10, max(1, Int((clamped * 9).rounded()) + 1))
     }
 
     /// Number of additional votes needed to unlock the chart.
