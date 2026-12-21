@@ -762,8 +762,8 @@ private struct BillDetailContent: View {
     /// unwatches the bill or any member of its group (for a group, `watch == false` would unwatch the
     /// other members, and `true` would add a Watch row on the vote target). Yea and Nay are saved on
     /// tap, as before (APPF-11); Abstain also takes the bill off the Bills list but keeps the screen
-    /// open, showing "You abstained" with Change. An Abstain held from elsewhere on a bill still on
-    /// Bills here is recorded again when tapped (`BillVoteBarModel.recordsHeldAbstain`).
+    /// open, showing "You abstained" with Change. An Abstain held from elsewhere on a bill not dismissed
+    /// here is recorded again when tapped (`BillVoteBarModel.recordsHeldAbstain`).
     private func castVote(_ choice: VoteChoice, isRetry: Bool = false) {
         let vote = UserVote(choice.voteType)
         let scrollsToYourVote = BillDetail.scrollsToYourVote(afterAVoteHere: didJustVote, isRetry: isRetry)

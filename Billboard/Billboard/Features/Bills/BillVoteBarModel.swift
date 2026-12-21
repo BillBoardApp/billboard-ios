@@ -40,8 +40,8 @@ struct BillVoteBarModel: Equatable {
     /// Change was tapped: the buttons are open over a vote.
     var isChanging: Bool = false
     /// The shown Abstain was not chosen on this screen (the vote store held it: another device, a
-    /// reinstall, an R1 swipe) and the bill is still on Bills on this device (`recordsHeldAbstain`).
-    /// A tap on Abstain then records it again, which also takes the bill off Bills, instead of only
+    /// reinstall, an R1 swipe) and the bill is not dismissed on this device (`recordsHeldAbstain`).
+    /// A tap on Abstain then records it again, which also dismisses the bill here, instead of only
     /// closing the buttons.
     var recordsHeldAbstain: Bool = false
 
@@ -146,9 +146,10 @@ struct BillVoteBarModel: Equatable {
     }
 
     /// `recordsHeldAbstain`: the bar shows an Abstain not chosen on this screen (no `pending`
-    /// choice), on a bill still listed on Bills here (`isListedHere`: some bill of its card, every
-    /// member of a companion group, is not dismissed on this device). Skips and dismissals stay on
-    /// the device (spec D 2.1.1), so a bill abstained on elsewhere is listed here.
+    /// choice), on a bill not dismissed on this device (`isListedHere`: some bill of its card, every
+    /// member of a companion group, is not). Skips and dismissals stay on the device (spec D 2.1.1), so
+    /// a bill abstained on elsewhere is not dismissed here. The Bills list leaves it out by the held
+    /// Abstain alone (`UpdatesDerivation.isUserAbstained`); the tap dismisses it here too.
     static func recordsHeldAbstain(pending: VoteChoice?, shown: VoteChoice?, isListedHere: @autoclosure () -> Bool) -> Bool {
         pending == nil && shown == .abstain && isListedHere()
     }

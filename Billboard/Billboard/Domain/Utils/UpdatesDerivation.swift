@@ -47,7 +47,8 @@ nonisolated enum StarterFeed {
 }
 
 enum BillboardQueueDerivation {
-    /// The pending bills for the Bills list: in the history window (the row's `storedAt`), not voted, not skipped, open
+    /// The pending bills for the Bills list: in the history window (the row's `storedAt`), not voted (Yea or Nay,
+    /// `UpdatesDerivation.isUserVoted`), not abstained on (`isUserAbstained`, by the same rules), not skipped, open
     /// (`isOpen`: of the Congress in office, `currentCongress`, since an earlier Congress's bills are past bills,
     /// REL-46; and not decided, `BillStatus.isDecided`, unless Passed by one chamber only, UX-38), and eligible for the
     /// profile (topics, life areas and members it follows, or an active priority; for a profile that follows no topics
@@ -92,6 +93,7 @@ enum BillboardQueueDerivation {
             guard !dismissedBillIDs.contains(bill.id) else { continue }
             guard isEligible(bill) else { continue }
             guard isOpen(bill, currentCongress: currentCongress) else { continue }
+            guard !UpdatesDerivation.isUserAbstained(bill, voteIndex: voteIndex) else { continue }
 
             pendingBills.append(bill)
         }
@@ -140,6 +142,10 @@ enum BillboardQueueDerivation {
             UpdatesDerivation.isUserVoted(bill, voteIndex: voteIndex, voteLookup: voteLookup)
         }
 
+        func isAbstained(_ bill: Bill) -> Bool {
+            UpdatesDerivation.isUserAbstained(bill, voteIndex: voteIndex)
+        }
+
         /// Of a Congress that has ended (REL-46), whatever its status, or Passed, Became law (Finalized, REL-44) or
         /// Failed, except a Passed bill that has passed only one chamber (UX-38): see `isOpen`. A group shares its
         /// Congress, so all its members close together.
@@ -154,14 +160,15 @@ enum BillboardQueueDerivation {
                 && !dismissedBillIDs.contains(bill.id)
                 && isEligible(bill)
                 && !isClosed(bill)
+                && !isAbstained(bill)
         }
 
         /// A group's card, or nil when the group is not queued. A group is shown when any member is in the history
-        /// window, and hidden when any member is voted or dismissed or every member is closed (`isClosed`: decided,
-        /// except Passed by one chamber only). A member that passed only one chamber is closed too when another member
-        /// went further (`Bill.wentPastOneChamber`: became law, vetoed, or Passed by both chambers): the group has no
-        /// congressional vote left (UX-38, approved 2026-11-23), so it does not come back as a card stamped BECAME
-        /// LAW, VETOED or PASSED. A New or Updated member still opens such a group, as before.
+        /// window, and hidden when any member is voted, abstained on or dismissed, or every member is closed
+        /// (`isClosed`: decided, except Passed by one chamber only). A member that passed only one chamber is closed too
+        /// when another member went further (`Bill.wentPastOneChamber`: became law, vetoed, or Passed by both chambers):
+        /// the group has no congressional vote left (UX-38, approved 2026-11-23), so it does not come back as a card
+        /// stamped BECAME LAW, VETOED or PASSED. A New or Updated member still opens such a group, as before.
         ///
         /// The card is an open member's bill: the primary's when it is open and among `members` (the store adds each
         /// visible bill's partner), else the first recent open member's, else the first open member's. So a closed
@@ -172,7 +179,8 @@ enum BillboardQueueDerivation {
             guard members.contains(where: isRecent),
                   !members.contains(where: isVoted),
                   dismissedBillIDs.isDisjoint(with: memberIDs),
-                  members.contains(where: isEligible) else { return nil }
+                  members.contains(where: isEligible),
+                  !members.contains(where: isAbstained) else { return nil }
             let groupWentFurther = members.contains(where: \.wentPastOneChamber)
             let open = members.filter { !isClosed($0) && !(groupWentFurther && $0.passedOneChamberOnly != nil) }
             return open.first(where: { companions.memberGuid(for: $0) == group.primaryGuid })
@@ -252,6 +260,11 @@ enum UpdatesDerivation {
         /// The companion groups (APPF-23) the index was built with. A vote on any member marks every
         /// member voted, and the queue shows one card per group. Empty: today's per-bill behaviour.
         var companions: CompanionGroupIndex = .empty
+        /// The bills the person holds an Abstain on, by guid and by bill, with every member of their companion groups.
+        /// Kept apart from the votes, because an Abstain is no Yea or Nay: only the queue reads them
+        /// (`isUserAbstained`), never a voted list.
+        var abstainedGuids: Set<String> = []
+        var abstainedIdentityKeys: Set<String> = []
     }
 
     /// The bill a vote belongs to: its `BillsStore.BillIdentityKey` (congress, normalized type and
@@ -282,10 +295,12 @@ enum UpdatesDerivation {
 
     /// The votes in `bills`, by guid and by bill. With `companions`, a vote on one member of a group
     /// counts for every member (the group shows as voted when any member has a counted vote).
+    /// `abstainedGuids` (`BillVoteStore.abstainedGuids`) are the Abstains the queue leaves out by the same rules.
     nonisolated static func voteIdentityIndex(
         for bills: [Bill],
         voteLookup: (String) -> VoteState,
-        companions: CompanionGroupIndex = .empty
+        companions: CompanionGroupIndex = .empty,
+        abstainedGuids: Set<String> = []
     ) -> VoteIdentityIndex {
         var votedGuids = Set<String>()
         var votedIdentityKeys = Set<String>()
@@ -308,7 +323,16 @@ enum UpdatesDerivation {
             }
         }
 
-        return VoteIdentityIndex(votedGuids: votedGuids, votedIdentityKeys: votedIdentityKeys, companions: companions)
+        var index = VoteIdentityIndex(votedGuids: votedGuids, votedIdentityKeys: votedIdentityKeys, companions: companions)
+        for abstainedGuid in abstainedGuids {
+            for guid in [abstainedGuid] + (companions.group(forGUID: abstainedGuid)?.memberGuids ?? []) {
+                index.abstainedGuids.insert(guid)
+                if let key = CompanionGroupIndex.identityKey(forGUID: guid) {
+                    index.abstainedIdentityKeys.insert(key.stringValue)
+                }
+            }
+        }
+        return index
     }
 
     nonisolated static func isUserVoted(
@@ -329,5 +353,15 @@ enum UpdatesDerivation {
         // A member voted from another screen (its bill is not in `bills`): the vote store knows it.
         guard let group = voteIndex.companions.group(for: bill) else { return false }
         return group.memberGuids.contains { voteLookup($0).countsAsVote }
+    }
+
+    /// True when the person holds an Abstain on `bill` or on a member of its companion group (`voteIndex`): the queue
+    /// leaves the bill out as it leaves out a voted one. The queue asks it last, since it costs a key per bill.
+    nonisolated static func isUserAbstained(_ bill: Bill, voteIndex: VoteIdentityIndex) -> Bool {
+        guard !voteIndex.abstainedGuids.isEmpty else { return false }
+        if let guid = bill.guid?.trimmingCharacters(in: .whitespacesAndNewlines), voteIndex.abstainedGuids.contains(guid) {
+            return true
+        }
+        return logicalVoteIdentityKey(for: bill).map(voteIndex.abstainedIdentityKeys.contains) ?? false
     }
 }

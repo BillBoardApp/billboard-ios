@@ -21,6 +21,8 @@ nonisolated enum TabBadgeCalculator {
         /// `BillsStore.companionGroupIndex` (APPF-23). With groups the Home badge counts one per
         /// group card. Empty: per bill.
         var companions: CompanionGroupIndex = .empty
+        /// Guids whose vote row is an Abstain (`BillVoteStore.abstainedGuids`): off the list, so off its badge.
+        var abstainedGuids: Set<String> = []
         /// The history-window setting, never the session-widened `historyWindow`: NEW counts only on a bill
         /// introduced inside it, as the slips stamp it (UX-29).
         var newStampWindow: BillboardHistoryWindow = .default
@@ -69,7 +71,8 @@ nonisolated enum TabBadgeCalculator {
         let voteIndex = UpdatesDerivation.voteIdentityIndex(
             for: bills,
             voteLookup: voteLookup,
-            companions: snapshot.companions
+            companions: snapshot.companions,
+            abstainedGuids: snapshot.abstainedGuids
         )
 
         return BillboardQueueDerivation.badgeCount(

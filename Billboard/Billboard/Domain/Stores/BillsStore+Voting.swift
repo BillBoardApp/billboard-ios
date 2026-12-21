@@ -548,29 +548,6 @@ extension BillsStore {
         return bill(for: billID)?.userWatched == true
     }
 
-    /// Guids whose vote row is an Abstain, among `bills`: a bill's guid when the vote store holds an
-    /// Abstain on it, and every member guid of a companion group whose counted row is an Abstain. The
-    /// Skipped list leaves these out: an Abstain from bill detail also dismisses the bill, but it is a
-    /// vote, not a skip (spec D 2.1.4).
-    func abstainedGuids(in bills: [Bill]) -> Set<String> {
-        guard let voteStore else { return [] }
-        var guids = Set<String>()
-        var checkedGroups = Set<String>()
-        for bill in bills {
-            if let group = companionGroupIndex.group(for: bill) {
-                guard checkedGroups.insert(group.primaryGuid).inserted else { continue }
-                if let row = companionVote(for: group).countedRow, row.vote == .abstain {
-                    guids.formUnion(group.memberGuids)
-                    guids.insert(row.guid)
-                }
-                continue
-            }
-            guard let guid = Self.trimmedOrNil(bill.guid), voteStore.heldVote(for: guid) == .abstain else { continue }
-            guids.insert(guid)
-        }
-        return guids
-    }
-
     /// Dismisses every bill the card stands for, on this device only (an abstain from bill detail, or
     /// a passed bill or alert opened from Bills and left). Never writes a vote. Returns the bills it
     /// dismissed that were not dismissed before (a refused Abstain puts them back, APPF-27).

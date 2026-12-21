@@ -450,15 +450,14 @@ extension BillsSearchView {
         voteStore: BillVoteStore,
         historyWindow: BillboardHistoryWindow
     ) -> [BillBoardItem] {
-        let bills = billsStore.activeManifestBills
-        return BillBoardDerivedCollections.skippedItems(from: BillBoardDerivedCollections.Input(
-            bills: bills,
+        BillBoardDerivedCollections.skippedItems(from: BillBoardDerivedCollections.Input(
+            bills: billsStore.activeManifestBills,
             dismissedBillIDs: readState.dismissedBillIDs,
             userProfile: userProfile,
             historyWindow: historyWindow,
             voteStatesByBillID: voteStore.statesByBillId,
             companions: billsStore.companionGroupIndex,
-            abstainedGuids: billsStore.abstainedGuids(in: bills)
+            abstainedGuids: voteStore.abstainedGuids
         ))
     }
 
