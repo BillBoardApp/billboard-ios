@@ -11,11 +11,14 @@ import SwiftUI
 /// What the What happens next block says after a vote made on the page (UX-41 concept 1), worked out from the bill,
 /// the vote, the person's members and their notification settings, so it is tested without a page.
 ///
-/// It never says a chamber has no recorded vote unless it knows. A companion group's other member is read too, since
-/// a chamber's roll call may sit on it, and a chamber whose other member is not loaded gets no line. So does a chamber
-/// whose actions mention a recorded vote that its roll call does not hold yet. A representative missing from their
-/// chamber's roll call (sworn in later) gets no row, never "Not voting", and the person's members are not listed while
-/// the members manifest has not loaded.
+/// It reads each chamber as How Congress voted shows it (`BillOfficialVotesSection.entries`), so the two never
+/// disagree: the same chambers (a simple resolution only its own), this bill's own record before a companion group's
+/// other member's, the same roll call for the person's members, and the same words for a passage without a recorded
+/// vote. It never says a chamber has no recorded vote unless it knows: a chamber whose vote How Congress voted says is
+/// not in yet or not known (a recorded vote no roll call holds yet, a companion not loaded, a passage known only from
+/// the President, a full page of actions) gets no line. A representative missing from their chamber's roll call (sworn
+/// in later) gets no row, never "Not voting", and the person's members are not listed while the members manifest has
+/// not loaded.
 ///
 /// Neutral by construction: only the "You" row depends on the vote, the members come in roster order, and nothing
 /// compares the vote with theirs.
@@ -81,16 +84,32 @@ struct AfterVoteSummary: Equatable {
         let asksForAddress: Bool
     }
 
-    /// What the bill, and a companion group's other members, say of one chamber.
+    /// One chamber as How Congress voted shows it (`BillOfficialVotesSection.ChamberEntry`), read for this block.
     enum ChamberRecord: Equatable {
-        /// A recorded vote, with its roll call when the bill carries one (only the counts otherwise).
+        /// A recorded vote, this bill's or a companion's, with its roll call when the bill carries one (only the counts
+        /// otherwise).
         case recorded(Bill.OfficialChamberVote?)
-        /// Passed with no recorded vote: by unanimous consent, by voice vote, or in words that do not say how.
-        case passedWithoutRecordedVote(FloorMethod)
+        /// Passed with no recorded vote, in How Congress voted's words, which say how and name a companion: "The Senate
+        /// passed S. 1874 by unanimous consent, so there are no member votes."
+        case passedWithoutRecordedVote(String)
+        /// Not voted on yet, or voted down without a recorded vote.
         case noRecordedVote
-        /// Not known: a companion group's other member is not loaded, or an action mentions a recorded vote that no
-        /// roll call holds yet. The chamber gets no line.
+        /// Not known: a recorded vote that no roll call holds yet, a companion not loaded, a passage known only from
+        /// the President, or a full page of actions. The chamber gets no line.
         case unknown
+
+        init(_ entry: BillOfficialVotesSection.ChamberEntry) {
+            switch entry {
+            case .rollCall(_, let vote):
+                self = .recorded(vote)
+            case .line(let line):
+                switch line.kind {
+                case .passedWithoutRecordedVote: self = .passedWithoutRecordedVote(line.text)
+                case .failedWithoutRecordedVote, .notVotedYet: self = .noRecordedVote
+                case .recordedVotePending, .notKnown: self = .unknown
+                }
+            }
+        }
     }
 
     let latestAction: LatestAction?
@@ -104,8 +123,8 @@ struct AfterVoteSummary: Equatable {
     let promise: String?
 
     /// - Parameters:
-    ///   - companions: a companion group's other members, each its loaded bill with details, or nil while it is not
-    ///     loaded; empty for a bill in no group.
+    ///   - companions: a companion group's other members, each with its loaded bill with details, or nil while it is
+    ///     not loaded; empty for a bill in no group.
     ///   - block: why notifications can't reach this device for a bill the person follows
     ///     (`BillWatchNotificationBlock.make(…, isWatching: true, …)`: nothing asks for iOS's permission after a vote).
     ///   - isWatching: the bill, or a member of its group, is watched.
@@ -115,7 +134,7 @@ struct AfterVoteSummary: Equatable {
         bill: Bill,
         vote: VoteChoice,
         representatives: Representatives,
-        companions: [Bill?] = [],
+        companions: [BillOfficialVotesSection.Companion] = [],
         block: BillWatchNotificationBlock?,
         isWatching: Bool,
         isVoteSaved: Bool,
@@ -127,19 +146,19 @@ struct AfterVoteSummary: Equatable {
         // drops the promise and the "yet" line.
         let seats = Self.seats(representatives, billCongress: BillOfficialVotesSection.congress(of: bill), now: now)
         let isFromEndedCongress = seats.isFromEndedCongress
-        var records: [CongressChamber: ChamberRecord] = [:]
-        let chambers = Self.chambers(of: [bill] + companions.compactMap { $0 })
-        for chamber in chambers {
-            records[chamber] = Self.record(of: chamber, bill: bill, companions: companions)
+        // Each chamber as How Congress voted shows it, House first.
+        let records = BillOfficialVotesSection.entries(for: bill, companions: companions, now: now).map { entry in
+            (entry.chamber, ChamberRecord(entry))
         }
 
         latestAction = Self.latestAction(for: bill, now: now, locale: locale, timeZone: timeZone)
-        self.representatives = Self.representativesPart(representatives, vote: vote, seats: seats, records: records)
-        chamberLines = Self.chamberLines(
-            chambers.map { ($0, records[$0] ?? .unknown) },
-            isFromEndedCongress: isFromEndedCongress,
-            measure: AfterVoteCopy.Measure(typeCode: Self.typeCode(of: bill))
+        self.representatives = Self.representativesPart(
+            representatives,
+            vote: vote,
+            seats: seats,
+            records: Dictionary(records, uniquingKeysWith: { first, _ in first })
         )
+        chamberLines = Self.chamberLines(records, isFromEndedCongress: isFromEndedCongress)
         promise = isWatching || !isVoteSaved || isFromEndedCongress ? nil : AfterVoteCopy.promise(blockedBy: block)
     }
 
@@ -244,21 +263,6 @@ struct AfterVoteSummary: Equatable {
         bill.billTypeCode ?? BillsStore.normalizedBillType(bill.billType)
     }
 
-    /// What `chamber` has done with the bill, from the bill and its group's other members.
-    static func record(of chamber: CongressChamber, bill: Bill, companions: [Bill?]) -> ChamberRecord {
-        let loaded = [bill] + companions.compactMap { $0 }
-        if let source = loaded.first(where: { hasRecordedVote(in: chamber, $0) }) {
-            return .recorded(chamber == .house ? source.officialVotes?.house : source.officialVotes?.senate)
-        }
-        // The roll call may sit on a member that is not loaded.
-        if companions.contains(where: { $0 == nil }) { return .unknown }
-        if loaded.contains(where: { mentionsRecordedVote(in: chamber, $0.actions) }) { return .unknown }
-        if let source = loaded.first(where: { actionsShowPassage(in: chamber, $0.actions) }) {
-            return .passedWithoutRecordedVote(passageMethod(in: chamber, source.actions) ?? .unstated)
-        }
-        return .noRecordedVote
-    }
-
     /// The bill carries a roll call for `chamber`, or its counts (How Congress voted's `CongressChamberTally`).
     static func hasRecordedVote(in chamber: CongressChamber, _ bill: Bill) -> Bool {
         CongressChamberTally.tallies(for: bill).contains { $0.chamber == chamber }
@@ -282,41 +286,44 @@ struct AfterVoteSummary: Equatable {
         case unanimousConsent
         /// "by voice vote".
         case voiceVote
-        /// The action does not say, or the passage is known only from the measure reaching the President.
+        /// The action does not say how.
         case unstated
     }
 
-    /// What one bill's own roll calls and actions say of `chamber`, the first that holds: its roll call (or counts);
-    /// an action that mentions a recorded vote no roll call here holds yet; a passage, then a failure, without one;
-    /// else nothing. How Congress voted reads each bill of a companion group with it.
+    /// What one bill's own roll calls and actions say of `chamber`. How Congress voted reads each bill of a companion
+    /// group with it.
     enum ChamberEvidence: Equatable {
         case rollCall
         case recordedVotePending
         case passedWithoutRecordedVote(FloorMethod)
+        /// The chamber passed the measure, known only from the measure reaching the President or a veto: its passage
+        /// action, which says how, is not stored.
+        case passageNotStored
         case failedWithoutRecordedVote(FloorMethod)
         case none
     }
 
+    /// The first of these that holds: the bill's roll call (or counts) in `chamber`; its passage there, read from the
+    /// passage action alone (`outcomeTexts`): a recorded vote no roll call here holds yet when those words name one,
+    /// else how it passed without one, or not stored when only the President or a veto shows it; its failure there
+    /// (codes 9000 and 18000), the same way; an action that mentions the chamber's recorded vote no roll call here holds
+    /// yet; else nothing. So another action's recorded vote (on cloture, on the other chamber's amendment) never hides
+    /// how the chamber passed the measure.
     static func evidence(of chamber: CongressChamber, on bill: Bill) -> ChamberEvidence {
         if hasRecordedVote(in: chamber, bill) { return .rollCall }
-        if mentionsRecordedVote(in: chamber, bill.actions) { return .recordedVotePending }
-        if let method = passageMethod(in: chamber, bill.actions) { return .passedWithoutRecordedVote(method) }
-        if let method = failureMethod(in: chamber, bill.actions) { return .failedWithoutRecordedVote(method) }
-        return .none
-    }
-
-    /// How `chamber` passed the measure, read from its passage action alone (`outcomeTexts`); nil when the actions
-    /// show no passage there (`actionsShowPassage`). A passage known only from the President is `.unstated`.
-    static func passageMethod(in chamber: CongressChamber, _ actions: [Bill.BillAction]) -> FloorMethod? {
-        guard actionsShowPassage(in: chamber, actions) else { return nil }
-        return floorMethod(in: chamber, outcomeTexts(code: passageCode(of: chamber), in: chamber, actions))
-    }
-
-    /// How `chamber` voted the measure down, read from its failure action alone (codes 9000 and 18000); nil without one.
-    static func failureMethod(in chamber: CongressChamber, _ actions: [Bill.BillAction]) -> FloorMethod? {
-        let code = chamber == .house ? EndedCongress.houseFailureCode : EndedCongress.senateFailureCode
-        let texts = outcomeTexts(code: code, in: chamber, actions)
-        return texts.isEmpty ? nil : floorMethod(in: chamber, texts)
+        let mentioned = mentionsRecordedVote(in: chamber, bill.actions)
+        if actionsShowPassage(in: chamber, bill.actions) {
+            let texts = outcomeTexts(code: passageCode(of: chamber), in: chamber, bill.actions)
+            if texts.isEmpty { return mentioned ? .recordedVotePending : .passageNotStored }
+            if namesRecordedVote(texts) { return .recordedVotePending }
+            return .passedWithoutRecordedVote(floorMethod(in: chamber, texts))
+        }
+        let failure = outcomeTexts(code: failureCode(of: chamber), in: chamber, bill.actions)
+        if !failure.isEmpty {
+            if namesRecordedVote(failure) { return .recordedVotePending }
+            return .failedWithoutRecordedVote(floorMethod(in: chamber, failure))
+        }
+        return mentioned ? .recordedVotePending : .none
     }
 
     /// The words of `chamber`'s newest action coded `code` (the Library of Congress's "Passed/agreed to in House: On
@@ -374,7 +381,10 @@ struct AfterVoteSummary: Equatable {
     /// roll call ("(Roll no. 150)") and a Senate one ("Yea-Nay Vote. 51 - 43. Record Vote Number: 623.") name their
     /// chamber by their form, whatever else the text says: a House floor action often does not name the House.
     /// Other words for a recorded vote (yeas and nays, a recorded vote, a roll call) count for the chamber whose
-    /// passage code the action has, or else each chamber it names.
+    /// action it is, never for a chamber it only names: a House action ("H…" or "E…" code), including one about "the
+    /// Senate amendments", is the House's; a Senate action (no code) the Senate's; the Library of Congress's passage and
+    /// failure codes their chamber's; any other Library of Congress action each chamber it names. A committee's own vote
+    /// ("Ordered to be Reported by the Yeas and Nays: 26 - 16.") is not its chamber's.
     static func mentionsRecordedVote(in chamber: CongressChamber, _ actions: [Bill.BillAction]) -> Bool {
         actions.contains { recordedVoteChambers(of: $0).contains(chamber) }
     }
@@ -387,11 +397,21 @@ struct AfterVoteSummary: Equatable {
         }
         if matches(houseRollCallPattern) { return [.house] }
         if matches(senateRecordVotePattern) { return [.senate] }
-        guard matches(recordedVotePattern) else { return [] }
+        guard matches(recordedVotePattern), trimmed(action.type).lowercased() != "committee" else { return [] }
         let code = trimmed(action.actionCode)
-        if code == passageCode(of: .house) { return [.house] }
-        if code == passageCode(of: .senate) { return [.senate] }
+        if code.isEmpty { return [.senate] }
+        if code.hasPrefix("H") || code.hasPrefix("E") { return [.house] }
+        if code == passageCode(of: .house) || code == failureCode(of: .house) { return [.house] }
+        if code == passageCode(of: .senate) || code == failureCode(of: .senate) { return [.senate] }
         return Set([CongressChamber.house, .senate].filter { text.contains(CongressMemberLabel.chamberWord($0)) })
+    }
+
+    /// The words name a recorded vote in any form: a passage or failure that was not without one.
+    private static func namesRecordedVote(_ texts: [String]) -> Bool {
+        let words = texts.joined(separator: " ")
+        return [houseRollCallPattern, senateRecordVotePattern, recordedVotePattern].contains { pattern in
+            words.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
+        }
     }
 
     /// The House Clerk's roll call: "(Roll no. 150)".
@@ -404,26 +424,25 @@ struct AfterVoteSummary: Equatable {
         chamber == .house ? EndedCongress.housePassageCode : EndedCongress.senatePassageCode
     }
 
+    private static func failureCode(of chamber: CongressChamber) -> String {
+        chamber == .house ? EndedCongress.houseFailureCode : EndedCongress.senateFailureCode
+    }
+
     // MARK: Lines
 
     /// One line per chamber with no recorded vote or a passage without one, House first; "Congress hasn't held a
     /// recorded vote on this bill yet." when both chambers have none, except on a bill of a Congress that has ended,
-    /// which keeps the two lines (the page's ENDED stamp and note say the rest). A passage says how, as How Congress
-    /// voted says it (`AfterVoteCopy.passedWithoutRecordedVote`): "The Senate passed it by unanimous consent, so there
-    /// are no member votes.", "agreed to it" for a resolution (`measure`).
-    static func chamberLines(
-        _ records: [(CongressChamber, ChamberRecord)],
-        isFromEndedCongress: Bool,
-        measure: AfterVoteCopy.Measure = .bill
-    ) -> [String] {
+    /// which keeps the two lines (the page's ENDED stamp and note say the rest). A passage says how in How Congress
+    /// voted's words (`AfterVoteCopy.passedWithoutRecordedVote`): "The Senate passed it by unanimous consent, so there
+    /// are no member votes.", "agreed to it" for a resolution, "passed S. 1874" for a companion's.
+    static func chamberLines(_ records: [(CongressChamber, ChamberRecord)], isFromEndedCongress: Bool) -> [String] {
         if records.count == 2, records.allSatisfy({ $0.1 == .noRecordedVote }), !isFromEndedCongress {
             return [AfterVoteCopy.noRecordedVoteYet]
         }
         return records.compactMap { chamber, record in
             switch record {
             case .noRecordedVote: return AfterVoteCopy.noRecordedVote(in: chamber)
-            case .passedWithoutRecordedVote(let method):
-                return AfterVoteCopy.passedWithoutRecordedVote(in: chamber, measure: measure, method: method)
+            case .passedWithoutRecordedVote(let line): return line
             case .recorded, .unknown: return nil
             }
         }
@@ -463,7 +482,9 @@ struct BillAfterVoteSection: View {
                 if !summary.chamberLines.isEmpty {
                     VStack(alignment: .leading, spacing: BillboardStyle.Space.s) {
                         ForEach(summary.chamberLines, id: \.self) { line in
-                            note(line)
+                            // A companion's number kept on one line, and read as How Congress voted reads it.
+                            note(BillSlipContent.printedBillNumbers(in: line))
+                                .accessibilityLabel(BillSlipContent.spokenBillNumbers(in: line))
                         }
                     }
                 }

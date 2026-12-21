@@ -322,15 +322,25 @@ struct BillSlipContent: Equatable {
     /// Every bill number in `text` in its spoken form: "Identical to H.R. 900 and S. 456" → "Identical to
     /// House bill 900 and Senate bill 456".
     static func spokenBillNumbers(in text: String) -> String {
+        replacingBillNumbers(in: text, with: SpokenForm.billNumber)
+    }
+
+    /// Every bill number in `text` kept on one line when it wraps: "The Senate passed S. 1874 …" with a no-break space
+    /// in "S. 1874", as printed.
+    static func printedBillNumbers(in text: String) -> String {
+        replacingBillNumbers(in: text) { $0.replacingOccurrences(of: " ", with: "\u{00A0}") }
+    }
+
+    private static func replacingBillNumbers(in text: String, with replacement: (String) -> String) -> String {
         let pattern = #"\b(?:H\.\s?R\.|H\.\s?(?:J\.\s?|Con\.\s?)?Res\.|S\.\s?(?:J\.\s?|Con\.\s?)?Res\.|S\.)\s?\d+"#
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return text }
-        var spoken = text
+        var replaced = text
         let matches = regex.matches(in: text, range: NSRange(text.startIndex..., in: text))
         for match in matches.reversed() {
-            guard let range = Range(match.range, in: spoken) else { continue }
-            spoken.replaceSubrange(range, with: SpokenForm.billNumber(String(spoken[range])))
+            guard let range = Range(match.range, in: replaced) else { continue }
+            replaced.replaceSubrange(range, with: replacement(String(replaced[range])))
         }
-        return spoken
+        return replaced
     }
 }
 

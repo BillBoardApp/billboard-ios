@@ -794,7 +794,7 @@ enum BillWatchCopy {
 /// say a chamber passed a bill the same way: `passedWithoutRecordedVote` (its generic form approved by a project
 /// decision of 2026-12-11), its unanimous-consent, voice-vote and resolution forms, and the lines for a chamber without
 /// a roll call to show (these follow a project decision of 2026-12-21). A change to their words changes both. A line
-/// about a companion's vote names it ("S. 1874") in place of "it".
+/// about a companion's vote names it ("S. 1874") in place of "it" ("voted down S. 1874" for a failure).
 enum AfterVoteCopy {
     static let title = "What happens next"
     static let latestActionLabel = "Latest action"
@@ -854,14 +854,16 @@ enum AfterVoteCopy {
     }
 
     /// "The House voted it down by voice vote, so there are no member votes.", or "…without a recorded vote…" when the
-    /// failure action does not say a voice vote.
+    /// failure action does not say a voice vote. A companion's failure names it after the verb: "The House voted down
+    /// H.R. 900 by voice vote, so there are no member votes."
     static func failedWithoutRecordedVote(
         in chamber: CongressChamber,
         method: AfterVoteSummary.FloorMethod = .unstated,
         companion: String? = nil
     ) -> String {
         let how = method == .voiceVote ? "by voice vote" : "without a recorded vote"
-        return "The \(CongressMemberLabel.chamberWord(chamber)) voted \(companion ?? "it") down \(how), so there are no member votes."
+        let votedDown = companion.map { "voted down \($0)" } ?? "voted it down"
+        return "The \(CongressMemberLabel.chamberWord(chamber)) \(votedDown) \(how), so there are no member votes."
     }
 
     /// "The Senate held a recorded vote on it. The member votes aren't in yet.": an action mentions the chamber's
@@ -870,8 +872,9 @@ enum AfterVoteCopy {
         "The \(CongressMemberLabel.chamberWord(chamber)) held a recorded vote on \(companion ?? "it"). The member votes aren't in yet."
     }
 
-    /// "The Senate's vote on this bill isn't in yet.", or "The Senate's vote on S. 1874 isn't in yet." while a companion
-    /// is not loaded: the chamber's state is not known.
+    /// "The Senate's vote on this bill isn't in yet.", or "The Senate's vote on S. 1874 isn't in yet." for a companion:
+    /// the chamber's state is not known (a companion not loaded, a passage known only from the President, a full page
+    /// of actions).
     static func voteNotKnown(in chamber: CongressChamber, companion: String? = nil) -> String {
         "The \(CongressMemberLabel.chamberWord(chamber))'s vote on \(companion ?? "this bill") isn't in yet."
     }

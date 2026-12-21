@@ -104,14 +104,8 @@ struct YourMembersOnRollCalls {
         roles = YourMemberRole.roles(state: state, district: district, manifest: manifest)
         self.state = state.uppercasedTrimmed
         self.district = district
-        isFromEndedCongress = Self.isFromEndedCongress(billCongress: billCongress, now: now)
-    }
-
-    /// The one rule for an ended Congress: a bill of `billCongress` is from an earlier Congress than the one in office
-    /// at `now`, or its Congress is not known.
-    static func isFromEndedCongress(billCongress: Int?, now: Date) -> Bool {
         let inOffice = CongressCalendar.session(on: now).congress
-        return billCongress.map { $0 < inOffice } ?? true
+        isFromEndedCongress = billCongress.map { $0 < inOffice } ?? true
     }
 
     /// The tag on `member`'s row in `chamber`'s roll call, or nil.
