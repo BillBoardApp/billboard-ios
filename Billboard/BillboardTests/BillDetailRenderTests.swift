@@ -1521,12 +1521,13 @@ final class BillDetailRenderTests: XCTestCase {
         Bill.OfficialVoteMember(bioguideId: id, displayName: name, party: party, state: state, district: district, votePosition: position)
     }
 
+    /// The House's roll call, which names members last name first ("Ellis, Jordan").
     private static func houseVote(members: Int = 2) -> Bill.OfficialChamberVote {
         let named = [
-            member("E000001", "Jordan Ellis", "R", "TX", "7", "Yea"),
-            member("D000002", "Jane Doe", "D", "CA", "12", "Aye"),
-            member("S000003", "Sam Roe", "R", "OH", "4", "No"),
-            member("P000004", "Pat Lee", "D", "NY", "10", "Not Voting")
+            member("E000001", "Ellis, Jordan", "R", "TX", "7", "Yea"),
+            member("D000002", "Doe, Jane", "D", "CA", "12", "Aye"),
+            member("S000003", "Roe, Sam", "R", "OH", "4", "No"),
+            member("P000004", "Lee, Pat", "D", "NY", "10", "Not Voting")
         ]
         let extra = (0..<max(0, members - named.count)).map { index in
             member("X\(String(format: "%06d", index))", "Member \(index)", index.isMultiple(of: 2) ? "D" : "R", "VA", "\(index % 11 + 1)", "Yea")
@@ -2471,7 +2472,8 @@ final class BillDetailRenderTests: XCTestCase {
         ]
     }
 
-    /// The document bill with a Senate roll call too; H.R. 1234 unless `guid` names another bill.
+    /// The document bill with a Senate roll call too, which names members by last name, party and state ("Stone
+    /// (R-TX)"); H.R. 1234 unless `guid` names another bill.
     private static func billWithBothChambers(guid: String = "BILLS-119hr1234") -> Bill {
         var bill = documentBill(houseMembers: 4, guid: guid)
         bill.officialVotes = Bill.OfficialVotesBreakdown(
@@ -2480,9 +2482,9 @@ final class BillDetailRenderTests: XCTestCase {
                 yea: 52, nay: 47, present: 0, notVoting: 1, totalCounted: 100,
                 actionCode: nil, actionDate: "2026-10-13", resultText: "Passed", memberDataAvailable: true,
                 members: [
-                    member("M000020", "Casey Moore", "D", "OH", nil, "Yea"),
-                    member("T000011", "Riley Hart", "R", "TX", nil, "Nay"),
-                    member("T000010", "Avery Stone", "R", "TX", nil, "Yea")
+                    member("M000020", "Moore (D-OH)", "D", "OH", nil, "Yea"),
+                    member("T000011", "Hart (R-TX)", "R", "TX", nil, "Nay"),
+                    member("T000010", "Stone (R-TX)", "R", "TX", nil, "Yea")
                 ]
             ),
             lastSyncedAt: nil,
@@ -2602,20 +2604,20 @@ final class BillDetailRenderTests: XCTestCase {
     /// January 10, 2027: the 120th Congress is in office, and 119th bills stay open.
     private static let after120th = Date(timeIntervalSince1970: 1_799_600_400)
 
-    /// A 119th bill with both chambers' roll calls: in the House TX-7's Jordan Ellis, TX-8's Morgan Fry and CA-12's
-    /// Jane Doe; in the Senate Texas's Avery Stone and Riley Hart, and Ohio's Casey Moore.
+    /// A 119th bill with both chambers' roll calls, named as each chamber names them: in the House TX-7's Jordan Ellis,
+    /// TX-8's Morgan Fry and CA-12's Jane Doe; in the Senate Texas's Avery Stone and Riley Hart, and Ohio's Casey Moore.
     private static func bill119() -> Bill {
         rollCallBill(
             congress: 119,
             house: [
-                member("E000001", "Jordan Ellis", "R", "TX", "7", "Yea"),
-                member("E000002", "Morgan Fry", "D", "TX", "8", "Nay"),
-                member("D000002", "Jane Doe", "D", "CA", "12", "Yea")
+                member("E000001", "Ellis, Jordan", "R", "TX", "7", "Yea"),
+                member("E000002", "Fry, Morgan", "D", "TX", "8", "Nay"),
+                member("D000002", "Doe, Jane", "D", "CA", "12", "Yea")
             ],
             senate: [
-                member("T000010", "Avery Stone", "R", "TX", nil, "Yea"),
-                member("T000011", "Riley Hart", "R", "TX", nil, "Nay"),
-                member("M000020", "Casey Moore", "D", "OH", nil, "Yea")
+                member("T000010", "Stone (R-TX)", "R", "TX", nil, "Yea"),
+                member("T000011", "Hart (R-TX)", "R", "TX", nil, "Nay"),
+                member("M000020", "Moore (D-OH)", "D", "OH", nil, "Yea")
             ]
         )
     }
@@ -2626,13 +2628,13 @@ final class BillDetailRenderTests: XCTestCase {
         rollCallBill(
             congress: 120,
             house: [
-                member("E000002", "Morgan Fry", "D", "TX", "7", "Nay"),
-                member("D000002", "Jane Doe", "D", "CA", "12", "Yea")
+                member("E000002", "Fry, Morgan", "D", "TX", "7", "Nay"),
+                member("D000002", "Doe, Jane", "D", "CA", "12", "Yea")
             ],
             senate: [
-                member("E000001", "Jordan Ellis", "R", "TX", nil, "Yea"),
-                member("T000010", "Avery Stone", "R", "TX", nil, "Yea"),
-                member("M000020", "Casey Moore", "D", "OH", nil, "Nay")
+                member("T000010", "Stone (R-TX)", "R", "TX", nil, "Yea"),
+                member("E000001", "Ellis (R-TX)", "R", "TX", nil, "Yea"),
+                member("M000020", "Moore (D-OH)", "D", "OH", nil, "Nay")
             ]
         )
     }
@@ -2775,7 +2777,8 @@ final class BillDetailRenderTests: XCTestCase {
 
     /// After the changeover, the same 119th bill with the 120th roster: Jordan Ellis, now a senator, is not tagged on
     /// the House roll call (nor sorted first); Morgan Fry, TX-7's member now, voted for TX-8 and is not tagged; Riley
-    /// Hart has left and is a plain row; Avery Stone is still tagged. A 120th bill then tags the 120th members.
+    /// Hart has left and is a plain row, with the last name the Senate's roll call gives; Avery Stone is still tagged. A
+    /// 120th bill then tags the 120th members, in last-name order.
     func testHowCongressVotedAfterThe120thCongressStartsTagsNobodyWrongly() throws {
         let host = AccessibilityTreeText.Host(
             yourMembersVotes(try Self.roster120(), bill: Self.bill119(), now: Self.after120th),
@@ -2783,7 +2786,7 @@ final class BillDetailRenderTests: XCTestCase {
         )
         let strings = host.strings()
         let ellis = "Representative Jordan Ellis, Republican, Texas's 7th district, Yea"
-        let hart = "Senator Riley Hart, Republican, Texas, Nay"
+        let hart = "Senator Hart, Republican, Texas, Nay"
         assertInOrder([
             "Representative Jane Doe, Democrat, California's 12th district, Yea",
             ellis,
@@ -2806,8 +2809,8 @@ final class BillDetailRenderTests: XCTestCase {
         assertInOrder([
             "Representative Morgan Fry, Democrat, Texas's 7th district, your representative, Nay",
             "Representative Jane Doe, Democrat, California's 12th district, Yea",
-            "Senator Avery Stone, Republican, Texas, your senator, Yea",
             "Senator Jordan Ellis, Republican, Texas, your senator, Yea",
+            "Senator Avery Stone, Republican, Texas, your senator, Yea",
             "Senator Casey Moore, Democrat, Ohio, Nay"
         ], in: current.strings(), "the 120th members, tagged")
     }
@@ -2817,16 +2820,19 @@ final class BillDetailRenderTests: XCTestCase {
     /// are not in the tree; its spoken form is.)
     func testYourMemberTagIsLaidOutInTheRow() {
         let column: CGFloat = 375 - 2 * BillboardStyle.Space.xl
-        let member = Self.member("E000001", "Jordan Ellis", "R", "TX", "7", "Yea")
+        let member = Self.member("E000001", "Ellis, Jordan", "R", "TX", "7", "Yea")
         func size<Content: View>(_ view: Content, at dynamicTypeSize: DynamicTypeSize) -> CGSize {
             let controller = UIHostingController(rootView: view.environment(\.dynamicTypeSize, dynamicTypeSize))
             return controller.sizeThatFits(in: CGSize(width: column, height: .greatestFiniteMagnitude))
         }
         for dynamicTypeSize in [DynamicTypeSize.large, .accessibility5] {
-            let plain = size(CongressMemberVoteRow(member: member, chamber: .house), at: dynamicTypeSize)
+            let plain = size(CongressMemberVoteRow(member: member, name: "Jordan Ellis", chamber: .house), at: dynamicTypeSize)
             for role in [YourMemberRole.senator, .representative] {
                 let tag = size(IndexTag(title: role.tagTitle, systemImage: "person"), at: dynamicTypeSize)
-                let tagged = size(CongressMemberVoteRow(member: member, chamber: .house, yourRole: role, opensPage: true), at: dynamicTypeSize)
+                let tagged = size(
+                    CongressMemberVoteRow(member: member, name: "Jordan Ellis", chamber: .house, yourRole: role, opensPage: true),
+                    at: dynamicTypeSize
+                )
                 XCTAssertGreaterThanOrEqual(tagged.height - plain.height, tag.height - 0.5, "\(role.tagTitle) at \(dynamicTypeSize)")
                 XCTAssertLessThanOrEqual(tagged.width, column + 0.5, "\(role.tagTitle) at \(dynamicTypeSize)")
                 XCTAssertLessThanOrEqual(tag.width, column + 0.5, "\(role.tagTitle) at \(dynamicTypeSize)")
@@ -2863,6 +2869,85 @@ final class BillDetailRenderTests: XCTestCase {
                 accuracy: 0.03,
                 "the document ground (\(variant.name))"
             )
+        }
+    }
+
+    // MARK: How Congress voted: the members' names
+
+    /// Each row prints and reads the member's name first name first: the members manifest's for a member it has (Amy
+    /// Young, Casey Moore), else the roll call's own, tidied (Zoe Abel; two senators named Reed keep the party and state
+    /// that tell them apart). The list is still in last-name order: by first name, Amy Young would come before Zoe Abel.
+    func testHowCongressVotedNamesMembersFirstNameFirstInLastNameOrder() throws {
+        let bill = Self.rollCallBill(
+            congress: 119,
+            house: [
+                Self.member("Y000001", "Young, Amy", "R", "OH", "4", "Yea"),
+                Self.member("A000009", "Abel, Zoe", "D", "CA", "12", "Yea")
+            ],
+            senate: [
+                Self.member("R000002", "Reed (R-ME)", "R", "ME", nil, "Yea"),
+                Self.member("M000020", "Moore (D-OH)", "D", "OH", nil, "Yea"),
+                Self.member("R000001", "Reed (R-FL)", "R", "FL", nil, "Yea")
+            ]
+        )
+        let manifest = [
+            try Self.manifestMember("Y000001", "Amy Young", chamber: "House of Representatives", state: "OH", district: 4, party: "R"),
+            try Self.manifestMember("M000020", "Casey Moore", chamber: "Senate", state: "OH", party: "D")
+        ]
+        let host = AccessibilityTreeText.Host(
+            yourMembersVotes(manifest, bill: bill, now: Self.before120th),
+            size: CGSize(width: 375, height: 2400)
+        )
+        defer { host.close() }
+        let strings = host.strings()
+        XCTAssertEqual(strings.filter { $0.hasPrefix("Representative ") || $0.hasPrefix("Senator ") }, [
+            "Representative Zoe Abel, Democrat, California's 12th district, Yea",
+            "Representative Amy Young, Republican, Ohio's 4th district, Yea",
+            "Senator Casey Moore, Democrat, Ohio, Yea",
+            "Senator Reed (R-FL), Republican, Florida, Yea",
+            "Senator Reed (R-ME), Republican, Maine, Yea"
+        ], "\(strings)")
+    }
+
+    /// A long name wraps in both lists rather than being cut or pushing the position off the page: How Congress voted's
+    /// row at the default size (the affiliation goes under the name) and at AX5, and What happens next's.
+    func testALongMemberNameWrapsInTheColumn() throws {
+        let long = "Alexandria Catherine Montgomery-Fitzgerald, Jr."
+        let column: CGFloat = 375 - 2 * BillboardStyle.Space.xl
+        let manifest = [
+            try Self.manifestMember("E000001", long, chamber: "House of Representatives", state: "TX", district: 7, party: "R")
+        ]
+        let summary = AfterVoteSummary(
+            bill: Self.billWithBothChambers(),
+            vote: .yea,
+            representatives: .known(state: "TX", district: "7", manifest: manifest),
+            block: nil,
+            isWatching: false,
+            isVoteSaved: true,
+            now: Self.before120th
+        )
+        let label = "Representative \(long), Republican, Texas's 7th district, Yea"
+        XCTAssertEqual(summary.representatives?.members.map(\.accessibilityLabel), [label])
+
+        let member = Self.member("E000001", "Montgomery-Fitzgerald, Alexandria Catherine, Jr.", "R", "TX", "7", "Yea")
+        func size(_ name: String, at dynamicTypeSize: DynamicTypeSize) -> CGSize {
+            let row = CongressMemberVoteRow(member: member, name: name, chamber: .house, opensPage: true)
+            let controller = UIHostingController(rootView: row.environment(\.dynamicTypeSize, dynamicTypeSize))
+            return controller.sizeThatFits(in: CGSize(width: column, height: .greatestFiniteMagnitude))
+        }
+        for dynamicTypeSize in [DynamicTypeSize.large, .accessibility5] {
+            let wrapped = size(long, at: dynamicTypeSize)
+            XCTAssertLessThanOrEqual(wrapped.width, column + 0.5, "\(dynamicTypeSize)")
+            XCTAssertGreaterThan(wrapped.height, size("Jo Ellis", at: dynamicTypeSize).height, "\(dynamicTypeSize)")
+
+            let host = AccessibilityTreeText.Host(
+                onDocument(BillAfterVoteSection(summary: summary)).environment(\.dynamicTypeSize, dynamicTypeSize),
+                size: CGSize(width: 375, height: 4000)
+            )
+            defer { host.close() }
+            let frame = try XCTUnwrap(host.frame(of: label), "\(dynamicTypeSize): \(host.text())")
+            XCTAssertLessThanOrEqual(frame.maxX, 375 - BillboardStyle.Space.xl + 0.5, "\(dynamicTypeSize)")
+            XCTAssertGreaterThanOrEqual(frame.minX, BillboardStyle.Space.xl - 0.5, "\(dynamicTypeSize)")
         }
     }
 

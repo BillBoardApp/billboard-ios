@@ -100,20 +100,22 @@ final class BillAfterVoteTests: XCTestCase {
         ]
     }
 
+    /// Named as the House's roll calls name them, last name first.
     private static let houseRows = [
-        member("E000001", "Jordan Ellis", "R", "TX", "7", "Yea"),
-        member("E000002", "Morgan Fry", "D", "TX", "8", "Nay"),
-        member("A000003", "Sky Cedar", "R", "AK", "0", "Nay"),
-        member("N000001", "Lee Norton", "D", "DC", nil, "Present"),
-        member("P000001", "Rae Palm", "R", "PR", "98", "Yea")
+        member("E000001", "Ellis, Jordan", "R", "TX", "7", "Yea"),
+        member("E000002", "Fry, Morgan", "D", "TX", "8", "Nay"),
+        member("A000003", "Cedar, Sky", "R", "AK", "0", "Nay"),
+        member("N000001", "Norton, Lee", "D", "DC", nil, "Present"),
+        member("P000001", "Palm, Rae", "R", "PR", "98", "Yea")
     ]
 
+    /// Named as the Senate's roll calls name them: the last name, the party and the state.
     private static let senateRows = [
-        member("T000010", "Avery Stone", "R", "TX", nil, "Yea"),
-        member("T000011", "Riley Hart", "R", "TX", nil, "No"),
-        member("A000001", "Quinn Alder", "R", "AK", nil, "Yea"),
-        member("A000002", "Drew Birch", "R", "AK", nil, "Not Voting"),
-        member("M000020", "Casey Moore", "D", "OH", nil, "Yea")
+        member("T000010", "Stone (R-TX)", "R", "TX", nil, "Yea"),
+        member("T000011", "Hart (R-TX)", "R", "TX", nil, "No"),
+        member("A000001", "Alder (R-AK)", "R", "AK", nil, "Yea"),
+        member("A000002", "Birch (R-AK)", "R", "AK", nil, "Not Voting"),
+        member("M000020", "Moore (D-OH)", "D", "OH", nil, "Yea")
     ]
 
     private func summary(
@@ -144,8 +146,9 @@ final class BillAfterVoteTests: XCTestCase {
         )
     }
 
+    /// The names the rows print.
     private func names(_ summary: AfterVoteSummary) -> [String] {
-        summary.representatives?.members.map(\.member.displayName) ?? []
+        summary.representatives?.members.map(\.name) ?? []
     }
 
     // MARK: - The words
@@ -303,8 +306,8 @@ final class BillAfterVoteTests: XCTestCase {
 
     /// A member who did not vote reads "Not voting"; one missing from the roll call (sworn in later) has no row.
     func testAMemberWhoDidNotVoteAndOneMissingFromTheList() throws {
-        let house = [Self.member("E000001", "Jordan Ellis", "R", "TX", "7", "Not Voting")]
-        let senate = [Self.member("T000010", "Avery Stone", "R", "TX", nil, "Nay")]
+        let house = [Self.member("E000001", "Ellis, Jordan", "R", "TX", "7", "Not Voting")]
+        let senate = [Self.member("T000010", "Stone (R-TX)", "R", "TX", nil, "Nay")]
         let result = try summary(Self.bill(house: house, senate: senate))
         XCTAssertEqual(names(result), ["Avery Stone", "Jordan Ellis"], "Riley Hart is not on the Senate's list")
         XCTAssertEqual(result.representatives?.members.map(\.position.word), ["Nay", "Not voting"])
@@ -319,6 +322,25 @@ final class BillAfterVoteTests: XCTestCase {
         let waiting = try summary(countsOnly)
         XCTAssertEqual(names(waiting), [], "no member rows yet: never a false Not voting")
         XCTAssertEqual(waiting.chamberLines, ["The Senate hasn't held a recorded vote on this bill."], "the House voted")
+    }
+
+    /// The rows name the members as the members manifest and the Congress tab do, printed and spoken, whatever the roll
+    /// call calls them; the roll call's own name stays on the vote it came with.
+    func testTheMembersAreNamedAsTheCongressTabNamesThem() throws {
+        let result = try summary(Self.bill(house: Self.houseRows, senate: Self.senateRows))
+        let rows = try XCTUnwrap(result.representatives?.members)
+        XCTAssertEqual(rows.map(\.name), ["Riley Hart", "Avery Stone", "Jordan Ellis"])
+        XCTAssertEqual(rows.map(\.member.displayName), ["Hart (R-TX)", "Stone (R-TX)", "Ellis, Jordan"], "the data is unchanged")
+        for row in rows {
+            XCTAssertTrue(row.accessibilityLabel.contains(" \(row.name), Republican, "), row.accessibilityLabel)
+            XCTAssertFalse(row.accessibilityLabel.contains(row.member.displayName), row.accessibilityLabel)
+        }
+
+        // A manifest entry with a blank name falls back to the roll call's, tidied.
+        let blank = [
+            try Self.manifestMember("E000001", " ", chamber: "House of Representatives", state: "TX", district: 7, party: "R")
+        ]
+        XCTAssertEqual(names(try summary(Self.bill(house: Self.houseRows), manifest: blank)), ["Jordan Ellis"])
     }
 
     /// An at-large seat, DC's delegate and a territory's member, picked as the Congress tab picks them.
@@ -389,8 +411,11 @@ final class BillAfterVoteTests: XCTestCase {
         XCTAssertNotNil(try summary(Self.bill(), now: Self.before120th).promise)
 
         // Jordan Ellis is a senator now (his House row is not his seat), and Morgan Fry voted for TX-8.
-        let house = [Self.member("E000001", "Jordan Ellis", "R", "TX", "7", "Yea"), Self.member("E000002", "Morgan Fry", "D", "TX", "8", "Nay")]
-        let senate = [Self.member("T000010", "Avery Stone", "R", "TX", nil, "Yea")]
+        let house = [
+            Self.member("E000001", "Ellis, Jordan", "R", "TX", "7", "Yea"),
+            Self.member("E000002", "Fry, Morgan", "D", "TX", "8", "Nay")
+        ]
+        let senate = [Self.member("T000010", "Stone (R-TX)", "R", "TX", nil, "Yea")]
         let after = try summary(Self.bill(house: house, senate: senate), manifest: try Self.roster120(), now: Self.after120th)
         XCTAssertEqual(names(after), ["Avery Stone"])
     }
