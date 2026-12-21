@@ -365,9 +365,32 @@ final class BillVoteStoreTests: XCTestCase {
         XCTAssertEqual(service.batchRequests, [["BILLS-119hr2"], ["BILLS-119hr2"]])
         XCTAssertEqual(relaunched.vote(for: billId), .unknown)
 
-        // Opening the bill still reads its row, as before.
+        // Opening the bill still reads its row, which takes the bill off the list again.
         await relaunched.fetchVotes(for: [billId])
         XCTAssertEqual(relaunched.abstainedGuids, [billId])
+    }
+
+    /// Rows held under a legacy text-version guid are on the plain bill the push names, so they go with its own row;
+    /// S. 4500 is another bill. A vote not saved yet keeps its mark. Opening the plain bill reads the server's row.
+    @MainActor
+    func testAnUpdatedPushAlsoClearsTheBillsRowsUnderLegacyGuids() async {
+        let service = FakeBillVotesService()
+        service.batchResult = .success(["BILLS-119hr4500ih": remote(.abstain), "BILLS-119s4500is": remote(.abstain)])
+        service.setFeedbackError = URLError(.timedOut)
+        let store = makeStore(service)
+        await store.fetchVotes(for: ["BILLS-119hr4500ih", "BILLS-119s4500is"])
+        await store.setVote(billId: "BILLS-119hr4500rh", vote: .nay)
+        XCTAssertEqual(store.abstainedGuids, ["BILLS-119hr4500ih", "BILLS-119s4500is"], "precondition")
+
+        store.clearVote(for: "BILLS-119hr4500")
+
+        XCTAssertEqual(store.abstainedGuids, ["BILLS-119s4500is"])
+        XCTAssertNil(store.heldVote(for: "BILLS-119hr4500rh"))
+        XCTAssertEqual(store.unsavedVotes, ["BILLS-119hr4500rh": .nay])
+
+        service.singleResult = .success(remote(.abstain))
+        await store.fetchVoteIfNeeded(for: "BILLS-119hr4500")
+        XCTAssertEqual(store.abstainedGuids, ["BILLS-119hr4500", "BILLS-119s4500is"])
     }
 
     /// What happens while the read is out wins over its older answer: a vote cast here, an "updated" push.

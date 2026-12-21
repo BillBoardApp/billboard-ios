@@ -561,4 +561,97 @@ final class PushNotificationPayloadTests: XCTestCase {
         XCTAssertEqual(store.companionMemberBillIDs(forGUID: senate), [UUID.deterministic(from: senate), UUID.deterministic(from: house)])
         _ = scope
     }
+
+    /// A new phone does not know the group's vote, so an "updated" push has no row to clear. The Bills list's own read
+    /// must not take off, with the old vote, the card the push brought in; opening it reads the vote, and the card
+    /// leaves. Any other push leaves the card to the list's read.
+    @MainActor
+    func testUpdatedPushForAGroupWhoseVoteIsNotKnownKeepsItsCardOutOfTheListsRead() async {
+        let house = "BILLS-119hr900"
+        let senate = "BILLS-119s456"
+        let other = "BILLS-119hr1"
+        let group = BillCompanionGroup(primaryGuid: house, memberGuids: [house, senate], relationship: "identical")
+
+        /// The guids the list's read asks for after a push of `type` for `pushed`, and the held Abstains after that read
+        /// and once the card is opened, when the server holds an Abstain on the House bill.
+        func afterPush(
+            of type: String,
+            for pushed: String
+        ) async -> (read: [[String]], listRead: Set<String>, opened: Set<String>) {
+            let votes = FakeBillVotesService()
+            votes.batchResult = .success([
+                house: .voted(.init(vote: .abstain, votedAt: Date(timeIntervalSinceNow: -3600))),
+                senate: .notVoted
+            ])
+            let (store, voteStore, scope) = await makeCompanionStore(
+                bills: [companionTestBill(house), companionTestBill(senate), companionTestBill(other)],
+                groups: [group],
+                votes: votes
+            )
+            let revoteGuids = PushDeepLinkRouter.clearVotesForUpdatedPush(
+                guids: [pushed],
+                notificationType: type,
+                billsStore: store,
+                readState: AppReadState(scope: .user("updated-push-tests"), store: InMemoryReadStateStore()),
+                voteStore: voteStore
+            )
+            XCTAssertEqual(revoteGuids, [], "no vote known: nothing to clear")
+
+            await voteStore.readListedVotes([[house, senate], [other]])
+            let read = votes.batchRequests
+            let listRead = voteStore.abstainedGuids
+            await voteStore.fetchVotes(for: group)
+            _ = scope
+            return (read, listRead, voteStore.abstainedGuids)
+        }
+
+        for pushed in [house, senate] {
+            let updated = await afterPush(of: "updated", for: pushed)
+            XCTAssertEqual(updated.read, [[other]], "the group's card is left out: \(pushed)")
+            XCTAssertEqual(updated.listRead, [], "so it stays until it is opened: \(pushed)")
+            XCTAssertEqual(updated.opened, [house], "opened: the old Abstain takes it off: \(pushed)")
+        }
+
+        let passed = await afterPush(of: "passed", for: house)
+        XCTAssertEqual(passed.read, [[house, senate, other]])
+        XCTAssertEqual(passed.listRead, [house])
+    }
+
+    /// Where the vote is known to sit on the other member, the push stays information only: nothing is marked, and the
+    /// group stays off the list.
+    @MainActor
+    func testUpdatedPushForTheMemberWithoutAKnownAbstainKeepsTheGroupOffTheList() async {
+        let house = "BILLS-119hr900"
+        let senate = "BILLS-119s456"
+        let group = BillCompanionGroup(primaryGuid: house, memberGuids: [house, senate], relationship: "identical")
+        let votes = FakeBillVotesService()
+        let (store, voteStore, scope) = await makeCompanionStore(
+            bills: [companionTestBill(house), companionTestBill(senate)],
+            groups: [group],
+            votes: votes
+        )
+        let readState = AppReadState(scope: .user("updated-push-tests"), store: InMemoryReadStateStore())
+        await voteStore.setVote(billId: house, vote: .abstain)
+        store.dismiss(billID: UUID.deterministic(from: house), readState: readState)
+        func push(_ guid: String) -> [String] {
+            PushDeepLinkRouter.clearVotesForUpdatedPush(
+                guids: [guid],
+                notificationType: "updated",
+                billsStore: store,
+                readState: readState,
+                voteStore: voteStore
+            )
+        }
+
+        XCTAssertEqual(push(senate), [])
+        XCTAssertEqual(voteStore.abstainedGuids, [house])
+        XCTAssertEqual(readState.dismissedBillIDs.count, 2, "still dismissed")
+        await voteStore.readListedVotes([[house, senate]])
+        XCTAssertEqual(votes.batchRequests, [[senate]], "not marked: a card of the group would still be read")
+
+        XCTAssertEqual(push(house), [house])
+        XCTAssertEqual(voteStore.abstainedGuids, [])
+        XCTAssertTrue(readState.dismissedBillIDs.isEmpty, "the push on the bill that holds the vote brings the card back")
+        _ = scope
+    }
 }
