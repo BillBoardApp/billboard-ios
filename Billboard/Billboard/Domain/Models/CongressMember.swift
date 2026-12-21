@@ -372,7 +372,8 @@ struct CongressMemberNameSortKey: Comparable {
     private static let generationalSuffixes: Set<String> = ["jr", "sr", "ii", "iii", "iv"]
     private static let surnameParticles: Set<String> = ["da", "de", "del", "della", "der", "di", "du", "la", "le", "van", "von"]
 
-    private static func isGenerationalSuffix(_ token: String) -> Bool {
+    /// "Jr.", "Sr", "III": a whole token, with or without its full stop.
+    static func isGenerationalSuffix(_ token: String) -> Bool {
         let cleaned = token
             .trimmingCharacters(in: .whitespaces)
             .trimmingCharacters(in: CharacterSet(charactersIn: ".,"))
