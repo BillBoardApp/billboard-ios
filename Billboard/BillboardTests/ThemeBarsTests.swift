@@ -125,6 +125,36 @@ final class ThemeBarsTests: XCTestCase {
         )
     }()
 
+    /// A member short of votes and bills: a locked card with no chart, and two themes with enough data (3 and 7).
+    private static let lockedMember: CivicProfileResponse = {
+        let ready: Set<CivicProfileAxis> = [.individualVsCommunity, .localVsFederal]
+        let coverage = Dictionary(uniqueKeysWithValues: CivicProfileAxis.allCases.map { axis in
+            (axis.rawValue, CivicProfileAxisCoverage(evidenceCount: 4, weightedEvidence: 4, isReady: ready.contains(axis)))
+        })
+        return CivicProfileResponse(
+            axes: axes([0.75, 0.375, nil, nil, nil, nil]),
+            votesUsed: 9,
+            totalVotesWithProfile: 12,
+            sponsoredBillsUsed: 4,
+            cosponsoredBillsUsed: 7,
+            minVotesRequired: 25,
+            isReady: false,
+            diagnostics: CivicProfileDiagnostics(
+                rollingWindow: 100,
+                evidenceWeights: CivicProfileEvidenceWeights(voteYea: 1, voteNay: 1, sponsor: 0.5, cosponsor: 0.25),
+                weightedEvidenceUsed: 12,
+                totalWeightedEvidenceWithProfile: 12,
+                minWeightedEvidenceRequired: 25,
+                minAxisWeightedEvidenceRequired: 6,
+                minAxesRequired: 3,
+                axesWithSufficientSignal: 2,
+                axisCoverage: coverage,
+                readinessReasons: [],
+                latestEvidenceAt: nil
+            )
+        )
+    }()
+
     private static func profile(_ axis: CivicProfileAxis, _ value: Double) -> CivicProfileResponse {
         CivicProfileResponse(axes: [axis.rawValue: value], votesUsed: 30, totalVotesWithProfile: 30, minVotesRequired: 25, isReady: true)
     }
@@ -277,35 +307,9 @@ final class ThemeBarsTests: XCTestCase {
     /// Details on a locked member's card, which has no chart, lists each theme by its title and end words with its
     /// score, turned the same way as the chart, or Not enough data.
     func testALockedMembersDetailsNameTheThemesAndTheirSides() {
-        let ready: Set<CivicProfileAxis> = [.individualVsCommunity, .localVsFederal]
-        let coverage = Dictionary(uniqueKeysWithValues: CivicProfileAxis.allCases.map { axis in
-            (axis.rawValue, CivicProfileAxisCoverage(evidenceCount: 4, weightedEvidence: 4, isReady: ready.contains(axis)))
-        })
-        let locked = CivicProfileResponse(
-            axes: Self.axes([0.75, 0.375, nil, nil, nil, nil]),
-            votesUsed: 9,
-            totalVotesWithProfile: 12,
-            sponsoredBillsUsed: 4,
-            cosponsoredBillsUsed: 7,
-            minVotesRequired: 25,
-            isReady: false,
-            diagnostics: CivicProfileDiagnostics(
-                rollingWindow: 100,
-                evidenceWeights: CivicProfileEvidenceWeights(voteYea: 1, voteNay: 1, sponsor: 0.5, cosponsor: 0.25),
-                weightedEvidenceUsed: 12,
-                totalWeightedEvidenceWithProfile: 12,
-                minWeightedEvidenceRequired: 25,
-                minAxisWeightedEvidenceRequired: 6,
-                minAxesRequired: 3,
-                axesWithSufficientSignal: 2,
-                axisCoverage: coverage,
-                readinessReasons: [],
-                latestEvidenceAt: nil
-            )
-        )
         let host = AccessibilityTreeText.Host(
             ScrollView {
-                CongressMemberCivicProfileCard(mode: .profile(locked), memberName: Self.memberName)
+                CongressMemberCivicProfileCard(mode: .profile(Self.lockedMember), memberName: Self.memberName)
                     .environmentObject(CivicProfileStore(service: FakeCivicService()))
             },
             size: CGSize(width: 390, height: 2000),
@@ -322,6 +326,99 @@ final class ThemeBarsTests: XCTestCase {
             "Foreign policy: Restrained to Intervene. Not enough data",
             "Personal data: Privacy to Security. Not enough data"
         ])
+    }
+
+    /// The rows of Details draw a theme's end words on a line under its title, so a locked member's scores, which have
+    /// no chart, have a direction for sighted readers too. VoiceOver reads a row by a label of its own, so a missing
+    /// caption would not show in what is spoken. Each row on the card is as tall as a `FigureRow` with the end words as
+    /// its note, which is a line taller than one without, at the default size, AX3 and AX5. All three are VoiceOver's
+    /// frames, which leave out a row's padding.
+    func testDetailsDrawsTheEndWordsUnderEachTitle() throws {
+        for variant in Self.variants where variant.scheme == .light {
+            let size = variant.size
+            // The rows are read first and their host closed, since closing a reference row's host turns the
+            // accessibility tree off.
+            let rows = try detailsRowFrames(variant)
+            for (theme, row) in zip(Self.themes, rows) {
+                let context = "\(theme.title), \(variant.name)"
+                let status = detailsStatus(theme.axis)
+                let endWords = "\(theme.left) / \(theme.right)"
+                let bare = try frameHeight(of: FigureRow(label: theme.title, figure: status), width: row.width, size: size)
+                let noted = try frameHeight(of: FigureRow(label: theme.title, note: endWords, figure: status), width: row.width, size: size)
+                let caption = height(of: Text(endWords).textRole(.caption), width: row.width, size: size)
+                XCTAssertGreaterThanOrEqual(noted, bare + caption - 1, "\(context): a note has a line of its own")
+                XCTAssertEqual(row.height, noted, accuracy: 1, "\(context): the end words are drawn (\(bare) pt without them)")
+            }
+        }
+    }
+
+    /// What Details says of a theme on the locked member's card: "3/10" or "Not enough data".
+    private func detailsStatus(_ axis: CivicProfileAxis) -> String {
+        CongressMemberCivicProfileCopy.themeStatus(
+            score: Self.lockedMember.displayScoreIfAvailable(for: axis),
+            coverage: Self.lockedMember.coverage(for: axis)
+        )
+    }
+
+    /// VoiceOver's frame of each theme's row in Details on the locked member's card, in the order of `themes`.
+    private func detailsRowFrames(_ variant: Variant) throws -> [CGRect] {
+        let host = AccessibilityTreeText.Host(
+            ScrollView {
+                CongressMemberCivicProfileCard(mode: .profile(Self.lockedMember), memberName: Self.memberName)
+                    .environmentObject(CivicProfileStore(service: FakeCivicService()))
+            }
+            .environment(\.dynamicTypeSize, variant.size),
+            size: CGSize(width: variant.width, height: 4000),
+            settle: 0.3
+        )
+        defer { host.close() }
+        XCTAssertTrue(host.activate("Details", settle: 1), "\(variant.name): tapped Details")
+        return try Self.themes.map { theme in
+            try XCTUnwrap(
+                host.frame(of: "\(ThemeBarsCopy.spokenTheme(theme.axis)) \(detailsStatus(theme.axis))"),
+                "\(theme.title), \(variant.name): \(host.text())"
+            )
+        }
+    }
+
+    /// The height of VoiceOver's frame of a row on its own at a width and a text size.
+    private func frameHeight(of row: FigureRow, width: CGFloat, size: DynamicTypeSize) throws -> CGFloat {
+        let host = AccessibilityTreeText.Host(
+            row.environment(\.dynamicTypeSize, size),
+            size: CGSize(width: width, height: 1000)
+        )
+        defer { host.close() }
+        return try XCTUnwrap(host.frame(of: "\(row.label): \(row.figure)"), host.text()).height
+    }
+
+    /// The rows of the Compare table draw a theme's end words under its title too, for the same reason: each row is at
+    /// least as tall as the title and the end words together, and at accessibility sizes the scores under them.
+    func testCompareDrawsTheEndWordsUnderEachTitle() throws {
+        for variant in Self.variants where variant.scheme == .light {
+            let size = variant.size
+            let host = AccessibilityTreeText.Host(
+                CivicProfileComparisonSummary(memberProfile: Self.member, userProfile: Self.youFewVotes)
+                    .environment(\.dynamicTypeSize, size),
+                size: CGSize(width: variant.width, height: 4000)
+            )
+            defer { host.close() }
+            for theme in Self.themes {
+                let context = "\(theme.title), \(variant.name)"
+                let member = Self.member.displayScoreIfAvailable(for: theme.axis)
+                let you = Self.youFewVotes.displayScoreIfAvailable(for: theme.axis)
+                let row = try XCTUnwrap(
+                    host.frame(of: CivicProfileComparisonSummary.spokenRow(theme.axis, member: member, user: you)),
+                    "\(context): \(host.text())"
+                )
+                var lines = height(of: Text(theme.title).textRole(.body), width: variant.width, size: size)
+                lines += height(of: Text("\(theme.left) / \(theme.right)").textRole(.caption), width: variant.width, size: size)
+                if size.isAccessibilitySize {
+                    let scores = CivicProfileComparisonSummary.accessibilitySizeScores(member: member, user: you)
+                    lines += height(of: Text(scores).textRole(.figure), width: variant.width, size: size)
+                }
+                XCTAssertGreaterThanOrEqual(row.height, lines - 1, "\(context): the end words are drawn")
+            }
+        }
     }
 
     // MARK: - Geometry
@@ -752,6 +849,13 @@ final class ThemeBarsTests: XCTestCase {
         renderer.scale = 2
         renderer.proposedSize = ProposedViewSize(width: variant.width, height: nil)
         return try XCTUnwrap(renderer.cgImage, "render failed for \(variant.name)")
+    }
+
+    /// The height of a view at a width and a text size, laid out as on a page.
+    private func height<Content: View>(of view: Content, width: CGFloat, size: DynamicTypeSize) -> CGFloat {
+        let controller = UIHostingController(rootView: view.environment(\.dynamicTypeSize, size))
+        controller.safeAreaRegions = []
+        return controller.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height
     }
 
     private func attach(_ image: CGImage, name: String) {
