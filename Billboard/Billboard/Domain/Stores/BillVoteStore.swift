@@ -216,25 +216,46 @@ final class BillVoteStore: ObservableObject {
 
     /// Clear cached vote state for a bill so it resurfaces as unvoted.
     /// Used when a push notification arrives indicating the bill has changed. The bill is also marked as one the push
-    /// asked for a new vote on, so the Bills list's own read never takes it off again (`readListedVotes(_:)`).
+    /// asked for a new vote on (`markAskedAgain(for:)`).
+    ///
+    /// The copies held under the bill's other guids (a legacy text-version guid such as `BILLS-119hr4500ih` beside
+    /// `BILLS-119hr4500`) go the same way: they are votes on the same bill, and an Abstain among them would keep the
+    /// bill off the list (`abstainedGuids`).
     func clearVote(for billId: String) {
         let cleaned = billId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return }
         cache.markAskedAgain(billId: cleaned)
-        cache.remove(billId: cleaned)
-        statesByBillId.removeValue(forKey: cleaned)
-        // Only the app's copy goes: the server keeps the vote row, so a vote not saved yet stays in `unsavedVotes`, and
-        // the next read of the bill (its cache is "unknown" now) confirms it when the server holds it (UX-49b).
-        // A refused vote still in flight rolls back to "unknown", not to the dropped copy, so a read decides; a vote
-        // not saved yet that it replaced comes back with it, still not saved.
-        if let pending = unconfirmedVotes[cleaned] {
-            unconfirmedVotes[cleaned] = UnconfirmedVote(
-                baseline: .unknown,
-                baselineVotedAt: nil,
-                baselineUnsaved: pending.baselineUnsaved,
-                latest: pending.latest
-            )
+        for guid in [cleaned] + otherHeldGuids(ofBill: cleaned) {
+            cache.remove(billId: guid)
+            statesByBillId.removeValue(forKey: guid)
+            // Only the app's copy goes: the server keeps the vote row, so a vote not saved yet stays in `unsavedVotes`,
+            // and the next read of the bill (its cache is "unknown" now) confirms it when the server holds it (UX-49b).
+            // A refused vote still in flight rolls back to "unknown", not to the dropped copy, so a read decides; a vote
+            // not saved yet that it replaced comes back with it, still not saved.
+            if let pending = unconfirmedVotes[guid] {
+                unconfirmedVotes[guid] = UnconfirmedVote(
+                    baseline: .unknown,
+                    baselineVotedAt: nil,
+                    baselineUnsaved: pending.baselineUnsaved,
+                    latest: pending.latest
+                )
+            }
         }
+    }
+
+    /// The guids other than `billId` that name the same bill (its plain guid, its text versions) and have a state here,
+    /// as every cached row does.
+    private func otherHeldGuids(ofBill billId: String) -> [String] {
+        guard let plain = CompanionGroupIndex.plainGuid(billId) else { return [] }
+        return statesByBillId.keys.filter { $0 != billId && CompanionGroupIndex.plainGuid($0) == plain }
+    }
+
+    /// Marks a bill as one an "updated" push asked for a new vote on (`BillVoteCache.askedAgain`): the Bills list's own
+    /// read leaves its card alone until the bill is opened (`readListedVotes(_:)`). Used alone for a companion group
+    /// whose vote this device does not know, which has no row to clear.
+    func markAskedAgain(for billId: String) {
+        guard let cleaned = BillsStore.trimmedOrNil(billId) else { return }
+        cache.markAskedAgain(billId: cleaned)
     }
 
     /// Detail-screen helper: fetch a single bill only if missing/expired, or also when cached as not
@@ -738,6 +759,9 @@ final class BillVoteStore: ObservableObject {
     /// as not voted, because an Abstain counts nowhere as a Yea or Nay; the Bills list, its badge and the Skipped list
     /// read them here and leave those bills out. Every change to them also publishes `statesByBillId`, which those
     /// lists follow. It reads only the cached rows (at most 500), so the lists can ask on every refresh.
+    ///
+    /// After an "updated" push an Abstain goes as a Yea or a Nay does: the push clears the row and brings the bill back
+    /// (`clearVote(for:)`), and opening the bill reads the row again, which takes it off, also without a new vote.
     var abstainedGuids: Set<String> {
         cache.abstainedBillIds()
     }
@@ -798,7 +822,8 @@ extension BillVoteStore {
     /// - Only vote rows are stored. "Not voted" stays unknown, as before the read: the cache holds 500 rows and drops
     ///   the oldest, so a row for every listed bill would push real votes out.
     /// - A card an "updated" push asked for a new vote on (`BillVoteCache.askedAgain`) is not read, and is left as it is
-    ///   when the push comes while the read is out: the server still holds the old vote, which would hide the bill.
+    ///   when the push comes while the read is out: the server still holds the old vote, which would hide the bill
+    ///   before it was opened.
     /// - A vote being sent or not saved yet is known here, so it is not read, and one made while the read was out is left
     ///   as it is.
     func readListedVotes(_ cards: [[String]]) async {

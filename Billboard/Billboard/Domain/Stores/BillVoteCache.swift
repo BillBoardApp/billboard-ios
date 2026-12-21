@@ -62,9 +62,13 @@ final class BillVoteCache {
     private(set) var unsavedVotes: [String: UnsavedVote] = [:]
 
     /// The bills an "updated" push asked for a new vote on, by plain guid, with the time of the push
-    /// (`markAskedAgain(billId:)`). Their row went with the push, but the server keeps the old vote, so the Bills list's
-    /// own read (`BillVoteStore.readListedVotes(_:)`) leaves them out: it would hide the bill the push brought back.
-    /// Saved, so a relaunch still knows them. A mark goes after the rows' TTL, and with the rows at sign-out.
+    /// (`markAskedAgain(billId:)`). A row this device held went with the push, but the server keeps the old vote, which
+    /// would hide the bill the push brought back before the person opened it. So the Bills list's own read
+    /// (`BillVoteStore.readListedVotes(_:)`) leaves them out; the mark has no other use. Opening the bill reads its row,
+    /// and a Yea, a Nay or an Abstain then takes it off the list again.
+    ///
+    /// Saved, so a relaunch still knows them. A mark goes after the rows' TTL, and with the rows at sign-out. It is
+    /// accepted that a card never opened stays out of the list's read, and so on the list, for up to 90 days.
     private(set) var askedAgain: [String: Date] = [:]
 
     /// The bills whose Abstain row this cache dropped when it was created: the rows an earlier build left

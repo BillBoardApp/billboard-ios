@@ -247,51 +247,144 @@ final class UpdatesDerivationTests: XCTestCase {
         XCTAssertEqual(index.votedIdentityKeys, [])
     }
 
-    /// A reinstall or a second phone: bill detail reads the person's Abstain from the server, and nothing was
-    /// dismissed on this device. The card leaves the list and the badge, is no skip and no vote; an "updated" push
-    /// (`PushDeepLinkRouter`: it clears the row) brings it back.
-    func testAnAbstainReadFromTheServerTakesTheBillOffTheListAndAnUpdatedPushBringsItBack() async {
-        let abstained = bill("BILLS-119hr1", type: "hr", number: "1")
-        let open = bill("BILLS-119hr2", type: "hr", number: "2")
+    // MARK: - Votes read from the server, and "updated" pushes
+
+    /// The Bills list, its badge and the Skipped list as the stores hold them now, with `dismissed` bills.
+    private func billsTab(
+        _ store: BillsStore,
+        _ voteStore: BillVoteStore,
+        dismissed: Set<UUID> = []
+    ) -> (listed: Set<String?>, badge: Int, skipped: [String?]) {
+        let input = BillBoardDerivedCollections.Input(
+            bills: store.bills,
+            dismissedBillIDs: dismissed,
+            userProfile: .placeholder(),
+            historyWindow: .oneWeek,
+            voteStatesByBillID: voteStore.statesByBillId,
+            abstainedGuids: voteStore.abstainedGuids
+        )
+        let badge = TabBadgeCalculator.counts(for: badgeSnapshot(
+            bills: store.bills,
+            votes: voteStore.statesByBillId,
+            abstained: voteStore.abstainedGuids,
+            dismissed: dismissed,
+            groups: .empty
+        )).home
+        return (
+            Set(BillBoardDerivedCollections.derive(from: input).liveBoardItems.map(\.bill.guid)),
+            badge,
+            BillBoardDerivedCollections.skippedItems(from: input).map(\.bill.guid)
+        )
+    }
+
+    /// An "updated" push for `guid`, as the router handles one that arrives in the app, or its tap.
+    @discardableResult
+    private func pushUpdated(_ guid: String, _ store: BillsStore, _ voteStore: BillVoteStore, readState: AppReadState) -> [String] {
+        PushDeepLinkRouter.clearVotesForUpdatedPush(
+            guids: [guid],
+            notificationType: "updated",
+            billsStore: store,
+            readState: readState,
+            voteStore: voteStore
+        )
+    }
+
+    private func emptyReadState() -> AppReadState {
+        AppReadState(scope: .user("updates-derivation-tests"), store: InMemoryReadStateStore())
+    }
+
+    /// A reinstall or a second phone: bill detail reads the person's vote from the server, and nothing was dismissed on
+    /// this device. The card leaves the list and the badge, and is no skip. An "updated" push brings it back; opening it
+    /// reads the old row again and it leaves, without a new vote. An Abstain goes through all of it as a Yea does.
+    func testAVoteReadFromTheServerTakesTheBillOffTheListAndAnUpdatedPushBringsItBackUntilItIsOpened() async {
+        for vote in [VoteType.abstain, .yea] {
+            let voted = bill("BILLS-119hr1", type: "hr", number: "1")
+            let open = bill("BILLS-119hr2", type: "hr", number: "2")
+            let votes = FakeBillVotesService()
+            votes.singleResult = .success(.voted(.init(vote: vote, votedAt: Date(timeIntervalSinceNow: -3600))))
+            let (store, voteStore, scope) = await makeCompanionStore(bills: [voted, open], groups: [], votes: votes)
+            var tab = billsTab(store, voteStore)
+            XCTAssertEqual(tab.listed, ["BILLS-119hr1", "BILLS-119hr2"], "precondition: this phone does not know the row: \(vote)")
+            XCTAssertEqual(tab.badge, 2, "\(vote)")
+
+            await voteStore.fetchVoteIfNeeded(for: "BILLS-119hr1") // opening the bill
+
+            XCTAssertEqual(voteStore.vote(for: "BILLS-119hr1"), vote == .abstain ? .notVoted : .voted(.yea), "an Abstain is no Yea or Nay")
+            tab = billsTab(store, voteStore)
+            XCTAssertEqual(tab.listed, ["BILLS-119hr2"], "\(vote)")
+            XCTAssertEqual(tab.badge, 1, "\(vote)")
+            XCTAssertEqual(billsTab(store, voteStore, dismissed: [voted.id]).skipped, [], "a vote, not a skip: \(vote)")
+
+            XCTAssertEqual(pushUpdated("BILLS-119hr1", store, voteStore, readState: emptyReadState()), ["BILLS-119hr1"])
+
+            tab = billsTab(store, voteStore)
+            XCTAssertEqual(tab.listed, ["BILLS-119hr1", "BILLS-119hr2"], "the push brings it back: \(vote)")
+            XCTAssertEqual(tab.badge, 2, "\(vote)")
+            XCTAssertEqual(billsTab(store, voteStore, dismissed: [voted.id]).skipped, ["BILLS-119hr1"], "skipped unopened: \(vote)")
+
+            await voteStore.fetchVoteIfNeeded(for: "BILLS-119hr1") // opening the card the push brought back
+
+            XCTAssertEqual(votes.singleRequests.count, 2, "precondition: the cleared row is read again")
+            tab = billsTab(store, voteStore)
+            XCTAssertEqual(tab.listed, ["BILLS-119hr2"], "opened, it leaves without a new vote: \(vote)")
+            XCTAssertEqual(tab.badge, 1, "\(vote)")
+            XCTAssertEqual(billsTab(store, voteStore, dismissed: [voted.id]).skipped, [], "\(vote)")
+            _ = scope
+        }
+    }
+
+    /// The old row could not be read when the card was opened (offline), so the card stays; an Abstain made there then
+    /// takes it off.
+    func testANewAbstainAfterAnUpdatedPushTakesTheBillOffTheList() async {
         let votes = FakeBillVotesService()
-        votes.singleResult = .success(.voted(.init(vote: .abstain, votedAt: Date(timeIntervalSinceNow: -3600))))
-        let (store, voteStore, scope) = await makeCompanionStore(bills: [abstained, open], groups: [], votes: votes)
-        func input(dismissed: Set<UUID> = []) -> BillBoardDerivedCollections.Input {
-            BillBoardDerivedCollections.Input(
-                bills: store.bills,
-                dismissedBillIDs: dismissed,
-                userProfile: .placeholder(),
-                historyWindow: .oneWeek,
-                voteStatesByBillID: voteStore.statesByBillId,
-                abstainedGuids: voteStore.abstainedGuids
-            )
-        }
-        func listed() -> [String?] {
-            BillBoardDerivedCollections.derive(from: input()).liveBoardItems.map(\.bill.guid)
-        }
-        func badge() -> Int {
-            TabBadgeCalculator.counts(for: badgeSnapshot(
-                bills: store.bills,
-                votes: voteStore.statesByBillId,
-                abstained: voteStore.abstainedGuids,
-                groups: .empty
-            )).home
-        }
-        XCTAssertEqual(Set(listed()), ["BILLS-119hr1", "BILLS-119hr2"], "precondition: this phone does not know the row yet")
-        XCTAssertEqual(badge(), 2)
+        let (store, voteStore, scope) = await makeCompanionStore(
+            bills: [bill("BILLS-119hr1", type: "hr", number: "1"), bill("BILLS-119hr2", type: "hr", number: "2")],
+            groups: [],
+            votes: votes
+        )
+        await voteStore.setVote(billId: "BILLS-119hr1", vote: .abstain)
+        XCTAssertEqual(billsTab(store, voteStore).listed, ["BILLS-119hr2"], "precondition")
+        pushUpdated("BILLS-119hr1", store, voteStore, readState: emptyReadState())
+        votes.singleResult = .failure(URLError(.notConnectedToInternet))
+        await voteStore.fetchVoteIfNeeded(for: "BILLS-119hr1", reportError: false)
+        XCTAssertEqual(billsTab(store, voteStore).listed, ["BILLS-119hr1", "BILLS-119hr2"])
+        XCTAssertEqual(billsTab(store, voteStore).badge, 2)
 
-        await voteStore.fetchVoteIfNeeded(for: "BILLS-119hr1") // opening the bill
+        await voteStore.setVote(billId: "BILLS-119hr1", vote: .abstain)
 
-        XCTAssertEqual(voteStore.vote(for: "BILLS-119hr1"), .notVoted, "still no Yea or Nay")
-        XCTAssertEqual(listed(), ["BILLS-119hr2"])
-        XCTAssertEqual(badge(), 1)
-        XCTAssertTrue(BillBoardDerivedCollections.derive(from: input()).votedRecent.isEmpty)
-        XCTAssertTrue(BillBoardDerivedCollections.skippedItems(from: input(dismissed: [abstained.id])).isEmpty, "a vote, not a skip")
+        XCTAssertEqual(billsTab(store, voteStore).listed, ["BILLS-119hr2"])
+        XCTAssertEqual(billsTab(store, voteStore).badge, 1)
+        _ = scope
+    }
 
-        store.revoteGUIDs(forUpdatedPushGUID: "BILLS-119hr1").forEach(voteStore.clearVote(for:))
+    /// The person abstains after the push came, and taps its notification only later: the tap clears that Abstain and
+    /// undoes its dismissal, and the page it opens reads the Abstain again, so the card does not stay on the list.
+    func testAnUpdatedPushTappedAfterALaterAbstainLeavesNoCardOnceItsPageIsOpen() async {
+        let abstained = bill("BILLS-119hr1", type: "hr", number: "1")
+        let votes = FakeBillVotesService()
+        let (store, voteStore, scope) = await makeCompanionStore(
+            bills: [abstained, bill("BILLS-119hr2", type: "hr", number: "2")],
+            groups: [],
+            votes: votes
+        )
+        let readState = emptyReadState()
+        await voteStore.setVote(billId: "BILLS-119hr1", vote: .abstain)
+        store.dismiss(billID: abstained.id, readState: readState)
+        votes.singleResult = .success(.voted(.init(vote: .abstain, votedAt: Date(timeIntervalSinceNow: -60))))
 
-        XCTAssertEqual(Set(listed()), ["BILLS-119hr1", "BILLS-119hr2"])
-        XCTAssertEqual(badge(), 2)
+        pushUpdated("BILLS-119hr1", store, voteStore, readState: readState)
+        XCTAssertEqual(readState.dismissedBillIDs, [])
+        XCTAssertEqual(
+            billsTab(store, voteStore, dismissed: readState.dismissedBillIDs).listed,
+            ["BILLS-119hr1", "BILLS-119hr2"],
+            "precondition: the tap clears the Abstain too"
+        )
+
+        await voteStore.fetchVoteIfNeeded(for: "BILLS-119hr1") // the page the tap opens
+
+        let tab = billsTab(store, voteStore, dismissed: readState.dismissedBillIDs)
+        XCTAssertEqual(tab.listed, ["BILLS-119hr2"])
+        XCTAssertEqual(tab.badge, 1)
         _ = scope
     }
 
@@ -301,11 +394,12 @@ final class UpdatesDerivationTests: XCTestCase {
         bills: [Bill],
         votes: [String: VoteState] = [:],
         abstained: Set<String> = [],
+        dismissed: Set<UUID> = [],
         groups: CompanionGroupIndex
     ) -> TabBadgeCalculator.Snapshot {
         TabBadgeCalculator.Snapshot(
             activeManifestBills: bills,
-            dismissedBillIDs: [],
+            dismissedBillIDs: dismissed,
             userProfile: .placeholder(),
             unseenRecentActionCount: 0,
             unreadDigestCount: 0,

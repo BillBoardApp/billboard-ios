@@ -169,18 +169,13 @@ struct PushDeepLinkRouter: ViewModifier {
         // loaded is fetched by the detail screen (APPF-26).
         let routeTarget = guid.flatMap { $0.isEmpty ? nil : billsStore.deepLinkTarget(forGUID: $0) }
 
-        // Re-surface the bill for "updated" pushes only, and only when the vote it clears is the one
-        // that counts: for a companion group, an update to the member without the counted vote is
-        // information only (`revoteGUIDs(forUpdatedPushGUID:)`).
-        // "new", "passed", "failed", and "alert" are informational — preserve prior vote state.
-        var revoteGuids: [String] = []
-        if notificationType == "updated", let guid, !guid.isEmpty {
-            revoteGuids = billsStore.revoteGUIDs(forUpdatedPushGUID: guid)
-            if !revoteGuids.isEmpty {
-                billsStore.companionMemberBillIDs(forGUID: guid).forEach(readState.undismissBill)
-                revoteGuids.forEach(voteStore.clearVote(for:))
-            }
-        }
+        let revoteGuids = Self.clearVotesForUpdatedPush(
+            guids: [guid].compactMap { $0 },
+            notificationType: notificationType,
+            billsStore: billsStore,
+            readState: readState,
+            voteStore: voteStore
+        )
 
         if wasUserInteraction, let routeTarget {
             if canNavigateForDeepLink {
@@ -343,12 +338,28 @@ struct PushDeepLinkRouter: ViewModifier {
     /// Re-surfaces bills for "updated" pushes only, and for a companion group (APPF-23) only when the pushed bill
     /// holds the counted vote (`revoteGUIDs(forUpdatedPushGUID:)`): their votes are cleared, and the guids to ask
     /// again for are returned. "new", "passed", "failed", and "alert" are informational — prior vote state is kept.
-    private func clearVotesForUpdatedPush(guids: [String], notificationType: String?) -> [String] {
+    ///
+    /// A group whose vote this device does not know (a new phone) has nothing to clear, and the push may name the member
+    /// that holds the vote. The pushed bill is then only marked as asked again (`BillVoteStore.markAskedAgain(for:)`),
+    /// so the Bills list's own read does not take off, with the old vote, the card the push has just brought in, before
+    /// it is opened.
+    static func clearVotesForUpdatedPush(
+        guids: [String],
+        notificationType: String?,
+        billsStore: BillsStore,
+        readState: AppReadState,
+        voteStore: BillVoteStore
+    ) -> [String] {
         guard notificationType?.lowercased() == "updated" else { return [] }
         var revoteGuids: [String] = []
         for guid in guids {
             let cleared = billsStore.revoteGUIDs(forUpdatedPushGUID: guid)
-            guard !cleared.isEmpty else { continue }
+            guard !cleared.isEmpty else {
+                if billsStore.heldVote(forBillGUID: guid) == nil {
+                    voteStore.markAskedAgain(for: guid)
+                }
+                continue
+            }
             revoteGuids.append(contentsOf: cleared)
             billsStore.companionMemberBillIDs(forGUID: guid).forEach(readState.undismissBill)
             cleared.forEach(voteStore.clearVote(for:))
@@ -369,7 +380,13 @@ struct PushDeepLinkRouter: ViewModifier {
         case .digest(let billIds, let notificationType):
             let trimmedIds = billIds.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
             guard !trimmedIds.isEmpty else { return }
-            let revoteGuids = clearVotesForUpdatedPush(guids: trimmedIds, notificationType: notificationType)
+            let revoteGuids = Self.clearVotesForUpdatedPush(
+                guids: trimmedIds,
+                notificationType: notificationType,
+                billsStore: billsStore,
+                readState: readState,
+                voteStore: voteStore
+            )
 
             // One bill (or the members of one companion group, APPF-23) opens on Bills. Several open Updates or Bills
             // by the push's type (UX-35).
