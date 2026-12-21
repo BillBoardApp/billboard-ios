@@ -4,7 +4,7 @@ import XCTest
 /// Which bills a vote hides from the Home queue and the Bills badge. APPF-24 (R1): the vote identity is the
 /// bill's `BillsStore.BillIdentityKey` (congress, type, number), so a vote on H.R. 4500 no longer hides
 /// S. 4500, and there is no title fallback. With companion groups (APPF-23) a vote on one member hides
-/// every member.
+/// every member. An Abstain hides a bill by the same rules, and counts nowhere as a Yea or Nay.
 ///
 /// The Updates badge counts Recent actions' unseen rows and the Sunday brief (UX-35): `UpdatesBadgeTests`.
 @MainActor
@@ -139,9 +139,19 @@ final class UpdatesDerivationTests: XCTestCase {
 
     // MARK: - Closed members (the card is an open member)
 
-    private func queue(_ bills: [Bill], votes: [String: VoteState] = [:], groups: CompanionGroupIndex? = nil) -> [String?] {
+    private func queue(
+        _ bills: [Bill],
+        votes: [String: VoteState] = [:],
+        abstained: Set<String> = [],
+        groups: CompanionGroupIndex? = nil
+    ) -> [String?] {
         let lookup: (String) -> VoteState = { votes[$0] ?? .unknown }
-        let index = UpdatesDerivation.voteIdentityIndex(for: bills, voteLookup: lookup, companions: groups ?? companions)
+        let index = UpdatesDerivation.voteIdentityIndex(
+            for: bills,
+            voteLookup: lookup,
+            companions: groups ?? companions,
+            abstainedGuids: abstained
+        )
         return BillboardQueueDerivation.snapshot(
             bills: bills,
             dismissedBillIDs: [],
@@ -179,11 +189,118 @@ final class UpdatesDerivationTests: XCTestCase {
         XCTAssertEqual(queue([houseClosedRecent, senateOpenOld], groups: .empty), [])
     }
 
+    // MARK: - Abstains (off the list by the same rules as a Yea or Nay)
+
+    func testAnAbstainHidesItsBillByGuidAndByIdentityOnly() {
+        let house = bill("BILLS-119hr4500", type: "hr", number: "4500")
+        let senate = bill("BILLS-119s4500", type: "s", number: "4500")
+        let withoutGuid = bill(nil, type: "hr", number: "4500")
+        let bills = [house, senate, withoutGuid]
+        // The vote store publishes a held Abstain as not voted, so the votes alone keep the bill on the list.
+        let published = ["BILLS-119hr4500": VoteState.notVoted]
+        XCTAssertEqual(queue(bills, votes: published, groups: .empty).count, 3, "precondition: by the votes alone all three are listed")
+
+        for groups in [CompanionGroupIndex.empty, companions] {
+            XCTAssertEqual(
+                queue(bills, votes: published, abstained: ["BILLS-119hr4500"], groups: groups),
+                ["BILLS-119s4500"],
+                "the same bill without a guid goes too; S. 4500 is another bill"
+            )
+            XCTAssertEqual(
+                queue(bills, abstained: ["BILLS-119hr4500ih"], groups: groups),
+                ["BILLS-119s4500"],
+                "a row under a legacy text-version guid is the same bill"
+            )
+            XCTAssertEqual(queue(bills, abstained: ["BILLS-119hr1"], groups: groups).count, 3, "an Abstain on another bill hides none")
+        }
+    }
+
+    func testAnAbstainOnOneMemberHidesTheWholeGroup() {
+        let house = bill("BILLS-119hr900", type: "hr", number: "900")
+        let senate = bill("BILLS-119s456", type: "s", number: "456")
+        let other = bill("BILLS-119hr1", type: "hr", number: "1")
+
+        for guid in ["BILLS-119hr900", "BILLS-119s456", "BILLS-119s456is"] {
+            XCTAssertEqual(queue([house, senate, other], abstained: [guid]), ["BILLS-119hr1"], guid)
+        }
+        XCTAssertEqual(queue([house, other], abstained: ["BILLS-119s456"]), ["BILLS-119hr1"], "the Senate bill is not in the list")
+        XCTAssertEqual(
+            queue([house, senate, other], abstained: ["BILLS-119s456"], groups: .empty),
+            ["BILLS-119hr900", "BILLS-119hr1"],
+            "without groups: per bill"
+        )
+    }
+
+    /// The voted lists (`votedRecent`, Search's Voted) read the same index: an Abstain never puts a bill there.
+    func testAnAbstainIsNoVoteInTheIndex() {
+        let house = bill("BILLS-119hr900", type: "hr", number: "900")
+        let index = UpdatesDerivation.voteIdentityIndex(
+            for: [house],
+            voteLookup: noVotes,
+            companions: companions,
+            abstainedGuids: ["BILLS-119hr900"]
+        )
+
+        XCTAssertTrue(UpdatesDerivation.isUserAbstained(house, voteIndex: index))
+        XCTAssertFalse(UpdatesDerivation.isUserVoted(house, voteIndex: index, voteLookup: noVotes))
+        XCTAssertEqual(index.votedGuids, [])
+        XCTAssertEqual(index.votedIdentityKeys, [])
+    }
+
+    /// A reinstall or a second phone: bill detail reads the person's Abstain from the server, and nothing was
+    /// dismissed on this device. The card leaves the list and the badge, is no skip and no vote; an "updated" push
+    /// (`PushDeepLinkRouter`: it clears the row) brings it back.
+    func testAnAbstainReadFromTheServerTakesTheBillOffTheListAndAnUpdatedPushBringsItBack() async {
+        let abstained = bill("BILLS-119hr1", type: "hr", number: "1")
+        let open = bill("BILLS-119hr2", type: "hr", number: "2")
+        let votes = FakeBillVotesService()
+        votes.singleResult = .success(.voted(.init(vote: .abstain, votedAt: Date(timeIntervalSinceNow: -3600))))
+        let (store, voteStore, scope) = await makeCompanionStore(bills: [abstained, open], groups: [], votes: votes)
+        func input(dismissed: Set<UUID> = []) -> BillBoardDerivedCollections.Input {
+            BillBoardDerivedCollections.Input(
+                bills: store.bills,
+                dismissedBillIDs: dismissed,
+                userProfile: .placeholder(),
+                historyWindow: .oneWeek,
+                voteStatesByBillID: voteStore.statesByBillId,
+                abstainedGuids: voteStore.abstainedGuids
+            )
+        }
+        func listed() -> [String?] {
+            BillBoardDerivedCollections.derive(from: input()).liveBoardItems.map(\.bill.guid)
+        }
+        func badge() -> Int {
+            TabBadgeCalculator.counts(for: badgeSnapshot(
+                bills: store.bills,
+                votes: voteStore.statesByBillId,
+                abstained: voteStore.abstainedGuids,
+                groups: .empty
+            )).home
+        }
+        XCTAssertEqual(Set(listed()), ["BILLS-119hr1", "BILLS-119hr2"], "precondition: this phone does not know the row yet")
+        XCTAssertEqual(badge(), 2)
+
+        await voteStore.fetchVoteIfNeeded(for: "BILLS-119hr1") // opening the bill
+
+        XCTAssertEqual(voteStore.vote(for: "BILLS-119hr1"), .notVoted, "still no Yea or Nay")
+        XCTAssertEqual(listed(), ["BILLS-119hr2"])
+        XCTAssertEqual(badge(), 1)
+        XCTAssertTrue(BillBoardDerivedCollections.derive(from: input()).votedRecent.isEmpty)
+        XCTAssertTrue(BillBoardDerivedCollections.skippedItems(from: input(dismissed: [abstained.id])).isEmpty, "a vote, not a skip")
+
+        store.revoteGUIDs(forUpdatedPushGUID: "BILLS-119hr1").forEach(voteStore.clearVote(for:))
+
+        XCTAssertEqual(Set(listed()), ["BILLS-119hr1", "BILLS-119hr2"])
+        XCTAssertEqual(badge(), 2)
+        _ = scope
+    }
+
     // MARK: - Tab badges (TabBadgeCalculator)
 
     private func badgeSnapshot(
         bills: [Bill],
         votes: [String: VoteState] = [:],
+        abstained: Set<String> = [],
         groups: CompanionGroupIndex
     ) -> TabBadgeCalculator.Snapshot {
         TabBadgeCalculator.Snapshot(
@@ -194,7 +311,8 @@ final class UpdatesDerivationTests: XCTestCase {
             unreadDigestCount: 0,
             historyWindow: .oneWeek,
             voteStatesByBillID: votes,
-            companions: groups
+            companions: groups,
+            abstainedGuids: abstained
         )
     }
 
@@ -211,6 +329,11 @@ final class UpdatesDerivationTests: XCTestCase {
         let voted = ["BILLS-119hr900": VoteState.voted(.yea)]
         XCTAssertEqual(TabBadgeCalculator.counts(for: badgeSnapshot(bills: bills, votes: voted, groups: companions)).home, 1)
         XCTAssertEqual(TabBadgeCalculator.counts(for: badgeSnapshot(bills: bills, votes: voted, groups: .empty)).home, 2)
+
+        // An Abstain takes its card off the badge by the same rules.
+        let abstained: Set<String> = ["BILLS-119hr900"]
+        XCTAssertEqual(TabBadgeCalculator.counts(for: badgeSnapshot(bills: bills, abstained: abstained, groups: companions)).home, 1)
+        XCTAssertEqual(TabBadgeCalculator.counts(for: badgeSnapshot(bills: bills, abstained: abstained, groups: .empty)).home, 2)
 
         // The Senate bill passed this week and the open House bill is its out-of-window partner: Home
         // shows the group's card, so the badge counts it.

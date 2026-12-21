@@ -196,6 +196,10 @@ final class VoteRefusalRollbackTests: XCTestCase {
     func testARefusedAbstainPutsTheBillBackOnTheBillsList() async {
         let votes = FakeBillVotesService()
         votes.setFeedbackError = backendError("VOTE_DAILY_LIMIT")
+        let gate = Gate()
+        votes.holdSetFeedback = gate
+        let started = expectation(description: "the Abstain is being sent")
+        votes.onSetFeedback = { _ in started.fulfill() }
         let bill = openBill()
         let (store, voteStore, scope) = await makeCompanionStore(bills: [bill], groups: [], votes: votes)
         let readState = AppReadState(scope: .user("vote-refusal-tests"), store: InMemoryReadStateStore())
@@ -206,6 +210,9 @@ final class VoteRefusalRollbackTests: XCTestCase {
         let dismissed = store.dismiss(billID: bill.id, readState: readState)
         let token = ledger.begin(dismissing: dismissed)
         XCTAssertEqual(dismissed, [bill.id])
+        await fulfillment(of: [started], timeout: 5)
+        XCTAssertEqual(voteStore.abstainedGuids, [Self.guid], "off the list by the Abstain itself too, while it is sent")
+        gate.open()
         let result = await write?.value
         let outcome = ledger.finish(token, result: result ?? .notSaved)
 
@@ -213,13 +220,15 @@ final class VoteRefusalRollbackTests: XCTestCase {
         if case .rollBack(let undismiss) = outcome { readState.undismissBills(undismiss) }
         XCTAssertFalse(readState.dismissedBillIDs.contains(bill.id))
         XCTAssertNil(voteStore.heldVote(for: Self.guid), "no Abstain row")
+        XCTAssertEqual(voteStore.abstainedGuids, [], "nothing keeps the bill off the list")
         let listed = BillBoardDerivedCollections.derive(from: BillBoardDerivedCollections.Input(
             bills: store.bills,
             dismissedBillIDs: readState.dismissedBillIDs,
             userProfile: .placeholder(),
             historyWindow: .oneWeek,
             voteStatesByBillID: voteStore.statesByBillId,
-            starterFeedEnabled: false
+            starterFeedEnabled: false,
+            abstainedGuids: voteStore.abstainedGuids
         )).liveBoardItems.map(\.bill.guid)
         XCTAssertEqual(listed, [Self.guid])
         await settleBillsCache(scope: scope)

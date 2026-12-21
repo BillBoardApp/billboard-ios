@@ -727,6 +727,14 @@ final class BillVoteStore: ObservableObject {
         return nil
     }
 
+    /// The guids whose row is an Abstain, made on this device or read from the server. `statesByBillId` reports them
+    /// as not voted, because an Abstain counts nowhere as a Yea or Nay; the Bills list, its badge and the Skipped list
+    /// read them here and leave those bills out. Every change to them also publishes `statesByBillId`, which those
+    /// lists follow. It reads only the cached rows (at most 500), so the lists can ask on every refresh.
+    var abstainedGuids: Set<String> {
+        cache.abstainedBillIds()
+    }
+
     /// When the row `heldVote(for:)` finds was cast: the server's `votedAt`, or the time of a vote
     /// made on this device. Nil when no row is cached. Bill detail uses it to tell an Abstain made
     /// after a bill's update from one made before it.

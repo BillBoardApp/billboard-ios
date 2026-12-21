@@ -137,6 +137,14 @@ final class BillVoteCache {
         return nil
     }
 
+    /// The bills whose cached row is an Abstain.
+    func abstainedBillIds(now: Date = Date()) -> Set<String> {
+        Set(entries.compactMap { billId, entry -> String? in
+            guard case .voted(let row) = entry, row.vote == .abstain, !isExpired(entry, now: now) else { return nil }
+            return billId
+        })
+    }
+
     func setVoted(billId: String, vote: VoteType, votedAt: Date, now: Date = Date()) {
         entries[billId] = .voted(BillVote(vote: vote, votedAt: votedAt, cachedAt: now))
         prune(now: now)
