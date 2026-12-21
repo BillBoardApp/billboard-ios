@@ -25,24 +25,30 @@ import SwiftUI
 /// measure goes through (`AfterVoteSummary.chambers(of:)`: a simple resolution only its own), House first. Each
 /// chamber shows the first of these that holds (`entries`):
 /// 1. its roll call on this bill: the tally and the member list;
-/// 2. a passage on this bill without one, read from the passage action alone: "The Senate passed it by unanimous
-///    consent, so there are no member votes." ("by voice vote", or "without a recorded vote" when the action does not
-///    say, the form a project decision of 2026-12-11 approved for this section; "agreed to it" for a simple or
-///    concurrent resolution);
-/// 3. a failure on this bill without one: "The House voted it down by voice vote, so there are no member votes.";
-/// 4. an action on this bill that mentions a recorded vote no roll call here holds yet: "The Senate held a recorded
-///    vote on it. The member votes aren't in yet.";
-/// 5. the same from a companion group's other member, an identical bill (this bill's own record always wins): its roll
-///    call and member list under the docket line "Vote on S. 1874", or a line that names it ("The Senate passed S. 1874
-///    by unanimous consent, so there are no member votes.");
-/// 6. not known: a companion that goes through the chamber and is not loaded, or a bill that stores a full page of
-///    actions (`storedActionsPage`), whose older ones may hold the chamber's vote: "The Senate's vote on this bill isn't
-///    in yet." (or "…on S. 1874…");
+/// 2. its passage on this bill, read from the passage action alone (`AfterVoteSummary.evidence`): when those words
+///    name a recorded vote no roll call here holds yet, "The Senate held a recorded vote on it. The member votes aren't
+///    in yet."; else "The Senate passed it by unanimous consent, so there are no member votes." ("by voice vote", or
+///    "without a recorded vote" when the action does not say, the form a project decision of 2026-12-11 approved for
+///    this section; "agreed to it" for a simple or concurrent resolution); and when only the President or a veto shows
+///    the passage, its action not stored, not known (item 6);
+/// 3. its failure on this bill, the same way: a recorded vote not in yet, or "The House voted it down by voice vote, so
+///    there are no member votes.";
+/// 4. any other action on this bill that mentions the chamber's recorded vote no roll call here holds yet: the
+///    recorded vote not in yet;
+/// 5. the same from a companion group's other member, an identical bill (this bill's own record always wins): a
+///    companion's roll call first, its tally and member list under the docket line "Vote on S. 1874"; else a line that
+///    names the first companion with a record ("The Senate passed S. 1874 by unanimous consent, so there are no member
+///    votes.");
+/// 6. not known: this bill's passage known only from the President or a veto; a companion that goes through the
+///    chamber and is not loaded, or is loaded and stores a full page of actions (`storedActionsPage`); or this bill
+///    storing a full page, whose older actions may hold the chamber's vote: "The Senate's vote on this bill isn't in
+///    yet." (or "…on S. 1874…");
 /// 7. not voted yet: the chamber's name and line in ink 3 with an empty tally bar, "The House hasn't voted on it yet.",
-///    or, once the bill's Congress has ended, "The House didn't vote on it in the 119th Congress."
+///    or, once the bill's Congress has ended (noon Eastern on January 3, as the page's ENDED stamp reads it), "The
+///    House didn't vote on it in the 119th Congress."
 /// Every line but the last is ink 2 under the chamber's name in ink; none has a member list. Each is one VoiceOver
 /// element, read as the line, which names the chamber, so grey is never the only cue. The words are
-/// `AfterVoteCopy`'s, which What happens next shares.
+/// `AfterVoteCopy`'s, and What happens next reads each chamber from `entries` too.
 struct BillOfficialVotesSection: View {
     let bill: Bill
     let userStateCode: String
@@ -114,7 +120,7 @@ struct BillOfficialVotesSection: View {
 
     /// A chamber without a roll call to show: why, in `AfterVoteCopy`'s words.
     struct ChamberLine: Equatable {
-        enum Kind: String, CaseIterable {
+        enum Kind: String {
             case passedWithoutRecordedVote
             case failedWithoutRecordedVote
             case recordedVotePending
@@ -155,9 +161,8 @@ struct BillOfficialVotesSection: View {
             if storesFullPage(bill) {
                 return .line(ChamberLine(chamber: chamber, kind: .notKnown, text: AfterVoteCopy.voteNotKnown(in: chamber)))
             }
-            let billCongress = congress(of: bill)
-            let text = YourMembersOnRollCalls.isFromEndedCongress(billCongress: billCongress, now: now)
-                ? AfterVoteCopy.didNotVote(in: chamber, congress: billCongress)
+            let text = hasEnded(bill, at: now)
+                ? AfterVoteCopy.didNotVote(in: chamber, congress: congress(of: bill))
                 : AfterVoteCopy.notVotedYet(in: chamber)
             return .line(ChamberLine(chamber: chamber, kind: .notVotedYet, text: text))
         }
@@ -182,6 +187,9 @@ struct BillOfficialVotesSection: View {
                 .passedWithoutRecordedVote,
                 AfterVoteCopy.passedWithoutRecordedVote(in: chamber, measure: measure, method: method, companion: companion)
             )
+        case .passageNotStored:
+            // Passed, but how is not known: the passage action is not stored, or not yet.
+            return line(.notKnown, AfterVoteCopy.voteNotKnown(in: chamber, companion: companion))
         case .failedWithoutRecordedVote(let method):
             return line(.failedWithoutRecordedVote, AfterVoteCopy.failedWithoutRecordedVote(in: chamber, method: method, companion: companion))
         case .none:
@@ -192,6 +200,13 @@ struct BillOfficialVotesSection: View {
     /// The bill stores a full page of actions: its older ones, a chamber's vote among them, may not be stored.
     private static func storesFullPage(_ bill: Bill) -> Bool {
         bill.actions.count >= storedActionsPage
+    }
+
+    /// The bill's Congress has ended at `now`: from noon Eastern on January 3 (`CongressCalendar.hasEnded`), when the
+    /// page's ENDED stamp and note may show. A bill whose Congress is not known counts as ended, as for the tags
+    /// (`YourMembersOnRollCalls`).
+    private static func hasEnded(_ bill: Bill, at now: Date) -> Bool {
+        congress(of: bill).map { CongressCalendar.hasEnded($0, at: now) } ?? true
     }
 
     /// A line's id in each chamber: "bill.congress.senate.passedWithoutRecordedVote", "bill.congress.house.notVotedYet".
@@ -666,11 +681,12 @@ struct CongressChamberTallyView: View {
         }
     }
 
-    /// "VOTE ON S. 1874" under a companion's roll call, in the docket face and ink 3, as the tally's other docket line.
+    /// "VOTE ON S. 1874" under a companion's roll call, in the docket face and ink 3, as the tally's other docket line;
+    /// the number kept on one line.
     @ViewBuilder
     private var companionLine: some View {
         if let onBill = tally.onBill {
-            Text(AfterVoteCopy.companionVote(onBill))
+            Text(BillSlipContent.printedBillNumbers(in: AfterVoteCopy.companionVote(onBill)))
                 .textRole(.docket)
                 .foregroundStyle(BillboardColors.dimText)
                 .multilineTextAlignment(.leading)
@@ -681,10 +697,10 @@ struct CongressChamberTallyView: View {
 }
 
 /// A chamber without a roll call to show (a project decision of 2026-12-21): the chamber's name as the tally sets it,
-/// body in ink, then the line that says why, body in ink 2, wrapping and never truncated. A chamber that has not voted
-/// on the measure is greyed whole: its name and line in ink 3 with an empty tally bar between them (`TallyBlankBar`,
-/// outlined in rule 2: no split bar, no vote colour, no zeros). One VoiceOver element, read as the line, which names
-/// the chamber: "The House hasn't voted on it yet."
+/// body in ink, then the line that says why, body in ink 2, wrapping and never truncated, a companion's number kept on
+/// one line. A chamber that has not voted on the measure is greyed whole: its name and line in ink 3 with an empty
+/// tally bar between them (`TallyBlankBar`, outlined in rule 2: no split bar, no vote colour, no zeros). One VoiceOver
+/// element, read as the line, which names the chamber: "The House hasn't voted on it yet."
 struct CongressChamberLineView: View {
     let line: BillOfficialVotesSection.ChamberLine
 
@@ -699,7 +715,7 @@ struct CongressChamberLineView: View {
             if isGrey {
                 TallyBlankBar()
             }
-            Text(line.text)
+            Text(BillSlipContent.printedBillNumbers(in: line.text))
                 .textRole(.body)
                 .foregroundStyle(isGrey ? BillboardColors.dimText : BillboardColors.secondaryText)
                 .multilineTextAlignment(.leading)

@@ -1735,7 +1735,7 @@ extension BillDetailContent {
             bill: bill,
             vote: vote,
             representatives: afterVoteRepresentatives,
-            companions: afterVoteCompanions,
+            companions: companionMembers,
             block: voterNotificationBlock,
             isWatching: currentWatchValue,
             isVoteSaved: !showsUnsavedVote
@@ -1754,7 +1754,8 @@ extension BillDetailContent {
     }
 
     /// A companion group's other members, each with its loaded bill with details or nil while it is not (In Congress
-    /// loads them): a chamber's roll call may sit on one. How Congress voted names them ("S. 1874").
+    /// loads them): a chamber's roll call may sit on one. How Congress voted names them ("S. 1874"), and What happens
+    /// next reads each chamber as it does.
     fileprivate var companionMembers: [BillOfficialVotesSection.Companion] {
         guard let companionGroup else { return [] }
         let shown = billsStore.companionGroupIndex.memberGuid(for: bill)
@@ -1764,11 +1765,6 @@ extension BillDetailContent {
                 bill: billsStore.loadedBills(ofMember: member).first { billsStore.hasBillDetails($0) }
             )
         }
-    }
-
-    /// The companion group's other members' bills, as What happens next reads them (`companionMembers`).
-    fileprivate var afterVoteCompanions: [Bill?] {
-        companionMembers.map(\.bill)
     }
 
     /// Why a vote's notifications can't reach this device, for What happens next's promise: the Watch row's rule for a

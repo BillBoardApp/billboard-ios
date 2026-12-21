@@ -2,8 +2,9 @@ import XCTest
 @testable import Billboard
 
 /// What happens next (UX-41 concept 1, `AfterVoteSummary`): the latest action, the person's members on this bill's roll
-/// calls under their own vote, the chamber lines and the promise. It never says a chamber has no recorded vote unless
-/// it knows (a companion's roll call, a member not loaded, an action that mentions a roll call), never prints "Not
+/// calls under their own vote, the chamber lines and the promise. It reads each chamber as How Congress voted shows it,
+/// never says a chamber has no recorded vote unless it knows (a companion's roll call, a member not loaded, an action
+/// that mentions a roll call, a passage known only from the President, a full page of actions), never prints "Not
 /// voting" for a member missing from a roll call, picks the same members as How Congress voted, and is the same after
 /// Yea, Nay and Abstain but for the "You" row.
 @MainActor
@@ -129,7 +130,7 @@ final class BillAfterVoteTests: XCTestCase {
         district: String = "7",
         manifest: [CongressMemberManifestItem]? = nil,
         representatives: AfterVoteSummary.Representatives? = nil,
-        companions: [Bill?] = [],
+        companions: [BillOfficialVotesSection.Companion] = [],
         block: BillWatchNotificationBlock? = nil,
         isWatching: Bool = false,
         isVoteSaved: Bool = true,
@@ -219,6 +220,11 @@ final class BillAfterVoteTests: XCTestCase {
             "The Senate voted it down without a recorded vote, so there are no member votes.",
             "a measure is never voted down by unanimous consent"
         )
+        XCTAssertEqual(
+            AfterVoteCopy.failedWithoutRecordedVote(in: .house, method: .voiceVote, companion: "H.R. 900"),
+            "The House voted down H.R. 900 by voice vote, so there are no member votes.",
+            "a companion's number after the verb"
+        )
         XCTAssertEqual(AfterVoteCopy.recordedVotePending(in: .senate), "The Senate held a recorded vote on it. The member votes aren't in yet.")
         XCTAssertEqual(
             AfterVoteCopy.recordedVotePending(in: .senate, companion: "S. 1874"),
@@ -241,7 +247,9 @@ final class BillAfterVoteTests: XCTestCase {
             [
                 AfterVoteCopy.notVotedYet(in: chamber), AfterVoteCopy.didNotVote(in: chamber, congress: 119),
                 AfterVoteCopy.voteNotKnown(in: chamber), AfterVoteCopy.recordedVotePending(in: chamber),
-                AfterVoteCopy.failedWithoutRecordedVote(in: chamber, method: .voiceVote)
+                AfterVoteCopy.failedWithoutRecordedVote(in: chamber, method: .voiceVote),
+                AfterVoteCopy.failedWithoutRecordedVote(in: chamber, companion: "S. 1874"),
+                AfterVoteCopy.passedWithoutRecordedVote(in: chamber, method: .unanimousConsent, companion: "S. 1874")
             ]
         }
         for line in lines {
@@ -368,19 +376,86 @@ final class BillAfterVoteTests: XCTestCase {
         XCTAssertEqual(AfterVoteSummary.recordedVoteChambers(of: agreeingToTheSenateAmendment), [.house])
         XCTAssertEqual(AfterVoteSummary.recordedVoteChambers(of: cloture), [.senate])
         XCTAssertEqual(AfterVoteSummary.recordedVoteChambers(of: Self.action("2026-10-25", "Motion to reconsider laid on the table Agreed to without objection.")), [])
+    }
+
+    /// Other words for a recorded vote (the yeas and nays, a recorded vote) count for the chamber whose action it is,
+    /// never for a chamber it only names: H.R. 5334's House floor action on "the Senate amendments" is the House's (a
+    /// House code), a Senate action (no code) the Senate's, a Library of Congress passage or failure its chamber's, and
+    /// any other Library of Congress action each chamber it names. A committee's own vote is no chamber's.
+    func testAnotherWordForARecordedVoteCountsForTheChamberWhoseActionItIs() {
+        XCTAssertEqual(AfterVoteSummary.recordedVoteChambers(of: Self.postponedOnTheSenateAmendments), [.house])
         XCTAssertEqual(
             AfterVoteSummary.recordedVoteChambers(of: Self.action("2026-10-25", "House and Senate conferees agreed by recorded vote.")),
+            [.senate],
+            "a Senate action, whatever chambers it names"
+        )
+        XCTAssertEqual(
+            AfterVoteSummary.recordedVoteChambers(of: Self.action("2026-10-25", "House and Senate conferees agreed by recorded vote.", code: "20800")),
             [.house, .senate],
-            "a recorded vote that names both chambers counts for both"
+            "a Library of Congress action that names both"
+        )
+        XCTAssertEqual(
+            AfterVoteSummary.recordedVoteChambers(of: Self.action("2026-12-16", "Failed of passage/not agreed to in House: On agreeing to the resolution Failed by recorded vote.", code: EndedCongress.houseFailureCode)),
+            [.house]
+        )
+        XCTAssertEqual(
+            AfterVoteSummary.recordedVoteChambers(of: Self.action("2026-03-25", "Ordered to be Reported in the Nature of a Substitute by the Yeas and Nays: 43 - 0.", code: "H19000", type: "Committee")),
+            [],
+            "H.R. 5334's committee vote"
         )
     }
 
-    /// A bill that reached the President passed both chambers, as `EndedCongress.actionsShowPassage` reads it.
-    func testABillThatReachedThePresidentPassedBothChambers() throws {
-        let presented = Self.action("2026-11-02", "Presented to President.", type: "President")
-        XCTAssertEqual(try summary(Self.bill(house: Self.houseRows, actions: [presented] + Self.introduced)).chamberLines, [
-            "The Senate passed it without a recorded vote, so there are no member votes."
+    /// H.R. 5334's House floor action of 2026-09-16, word for word (dated here as H.R. 2306's day on the Senate
+    /// amendment): the House put the Senate amendments to a voice vote, and a member demanded the yeas and nays.
+    private static let postponedOnTheSenateAmendments = action(
+        "2026-12-16",
+        "POSTPONED PROCEEDINGS - At the conclusion of debate on H.R. 5334, the Chair put the question on agreeing to the Senate amendments and by voice vote, announced the ayes had prevailed. Mr. Meeks demanded the yeas and nays and the Chair postponed further proceedings until a time to be announced.",
+        code: "H8D000"
+    )
+
+    /// A chamber's passage reads how it passed from its passage action, whatever another action says of a recorded
+    /// vote: H.R. 2306's actions (the Senate passed it with an amendment by unanimous consent, the House passed it and
+    /// then took up the Senate amendment by voice vote) with H.R. 5334's demand for the yeas and nays on the Senate
+    /// amendments added. The Senate is still "by unanimous consent", never a recorded vote not in yet.
+    func testARecordedVoteOnTheSenateAmendmentDoesNotHideHowTheSenatePassedIt() throws {
+        let hr2306 = [
+            Self.postponedOnTheSenateAmendments,
+            Self.action("2026-12-16", "On motion that the House suspend the rules and agree to the Senate amendment Agreed to by voice vote. (text: CR H7302-7303)", code: "H41610", type: "ResolvingDifferences"),
+            Self.action("2026-12-10", "Message on Senate action sent to the House."),
+            Self.action("2026-12-10", "Passed Senate with an amendment by Unanimous Consent. (consideration: CR S6117; text: CR S6117)"),
+            Self.action("2026-12-10", "Passed/agreed to in Senate: Passed Senate with an amendment by Unanimous Consent.", code: EndedCongress.senatePassageCode),
+            Self.action("2025-12-10", "Received in the Senate.", type: "IntroReferral"),
+            Self.action("2025-12-09", "Motion to reconsider laid on the table Agreed to without objection.", code: "H38310"),
+            Self.action("2025-12-09", "On motion to suspend the rules and pass the bill, as amended Agreed to by voice vote. (text: CR H5083-5084)", code: "H37300"),
+            Self.action("2025-12-09", "Passed/agreed to in House: On motion to suspend the rules and pass the bill, as amended Agreed to by voice vote. (text: CR H5083-5084)", code: EndedCongress.housePassageCode),
+            Self.action("2025-09-17", "Ordered to be Reported (Amended) by Unanimous Consent.", code: "H19000", type: "Committee"),
+            Self.action("2025-03-24", "Introduced in House", code: "1000", type: "IntroReferral")
+        ]
+        let bill = Self.bill("BILLS-119hr2306", actions: hr2306)
+        XCTAssertEqual(AfterVoteSummary.evidence(of: .senate, on: bill), .passedWithoutRecordedVote(.unanimousConsent))
+        XCTAssertEqual(AfterVoteSummary.evidence(of: .house, on: bill), .passedWithoutRecordedVote(.voiceVote))
+        XCTAssertEqual(try summary(bill).chamberLines, [
+            "The House passed it by voice vote, so there are no member votes.",
+            "The Senate passed it by unanimous consent, so there are no member votes."
         ])
+    }
+
+    /// A bill that reached the President, or was vetoed, passed both chambers (`EndedCongress.actionsShowPassage`), but
+    /// only a chamber's passage action says how: without it the chamber gets no line, never "without a recorded vote".
+    /// H.R. 2280 stores only its introduction, its referrals and "Presented to President.".
+    func testABillThatReachedThePresidentWithoutItsPassageActionsGetsNoLine() throws {
+        let presented = Self.action("2026-12-18", "Presented to President.", code: "28000", type: "President")
+        XCTAssertEqual(try summary(Self.bill(house: Self.houseRows, actions: [presented] + Self.introduced)).chamberLines, [])
+        XCTAssertEqual(try summary(Self.bill(actions: [presented] + Self.introduced)).chamberLines, [])
+        let vetoed = Self.action("2026-12-18", "Vetoed by President.", type: "Veto")
+        XCTAssertEqual(try summary(Self.bill(house: Self.houseRows, actions: [vetoed] + Self.introduced)).chamberLines, [])
+
+        let senateByVoice = Self.action("2026-12-11", "Passed/agreed to in Senate: Passed Senate with an amendment by Voice Vote.", code: EndedCongress.senatePassageCode)
+        XCTAssertEqual(
+            try summary(Self.bill(house: Self.houseRows, actions: [presented, senateByVoice] + Self.introduced)).chamberLines,
+            ["The Senate passed it by voice vote, so there are no member votes."],
+            "the passage action is stored"
+        )
     }
 
     /// A simple resolution goes through its own chamber only, also when only its type says so ("house-resolution", the
@@ -441,8 +516,8 @@ final class BillAfterVoteTests: XCTestCase {
             Self.action("2026-03-03", "Considered under suspension of the rules. (consideration: CR H2352-2353)", code: "H30000"),
             Self.action("2026-02-11", "Ordered to be Reported in the Nature of a Substitute (Amended) by Unanimous Consent.", code: "H19000", type: "Committee")
         ]
-        XCTAssertEqual(AfterVoteSummary.passageMethod(in: .house, hr5419), .voiceVote)
-        XCTAssertNil(AfterVoteSummary.passageMethod(in: .senate, hr5419), "referred, not passed")
+        XCTAssertEqual(AfterVoteSummary.evidence(of: .house, on: Self.bill(actions: hr5419)), .passedWithoutRecordedVote(.voiceVote))
+        XCTAssertEqual(AfterVoteSummary.evidence(of: .senate, on: Self.bill(actions: hr5419)), .none, "referred, not passed")
         XCTAssertEqual(AfterVoteSummary.outcomeTexts(code: EndedCongress.housePassageCode, in: .house, hr5419), [
             "Passed/agreed to in House: On motion to suspend the rules and pass the bill, as amended Agreed to by voice vote. (text: CR H2352)",
             "On motion to suspend the rules and pass the bill, as amended Agreed to by voice vote. (text: CR H2352)"
@@ -458,8 +533,8 @@ final class BillAfterVoteTests: XCTestCase {
             Self.action("2026-12-16", "Mr. Smith (NE) asked unanimous consent to discharge from committee and consider.", code: "H30200"),
             Self.action("2026-12-16", "Considered by unanimous consent. (consideration: CR H7515)", code: "H30000")
         ]
-        XCTAssertEqual(AfterVoteSummary.passageMethod(in: .house, hjres223), .unanimousConsent)
-        XCTAssertEqual(AfterVoteSummary.passageMethod(in: .senate, hjres223), .unanimousConsent)
+        XCTAssertEqual(AfterVoteSummary.evidence(of: .house, on: Self.bill(actions: hjres223)), .passedWithoutRecordedVote(.unanimousConsent))
+        XCTAssertEqual(AfterVoteSummary.evidence(of: .senate, on: Self.bill(actions: hjres223)), .passedWithoutRecordedVote(.unanimousConsent))
 
         // H.R. 9237: the Senate by voice vote the day the measure was laid before it by unanimous consent.
         let hr9237 = [
@@ -470,18 +545,24 @@ final class BillAfterVoteTests: XCTestCase {
             Self.action("2026-11-11", "On passage Passed by voice vote.", code: "H37100"),
             Self.action("2026-11-11", "Passed/agreed to in House: On passage Passed by voice vote.", code: "8000")
         ]
-        XCTAssertEqual(AfterVoteSummary.passageMethod(in: .senate, hr9237), .voiceVote)
-        XCTAssertEqual(AfterVoteSummary.passageMethod(in: .house, hr9237), .voiceVote)
+        XCTAssertEqual(AfterVoteSummary.evidence(of: .senate, on: Self.bill(actions: hr9237)), .passedWithoutRecordedVote(.voiceVote))
+        XCTAssertEqual(AfterVoteSummary.evidence(of: .house, on: Self.bill(actions: hr9237)), .passedWithoutRecordedVote(.voiceVote))
 
         // "without objection" is the House's word for unanimous consent only.
         let senateWithoutObjection = [Self.action("2026-12-11", "Passed/agreed to in Senate: Passed Senate without objection.", code: "17000")]
-        XCTAssertEqual(AfterVoteSummary.passageMethod(in: .senate, senateWithoutObjection), .unstated)
+        XCTAssertEqual(AfterVoteSummary.evidence(of: .senate, on: Self.bill(actions: senateWithoutObjection)), .passedWithoutRecordedVote(.unstated))
 
-        // A passage known only from the President says nothing of how.
+        // A passage known only from the President or a veto says nothing of how: its action is not stored.
         let presented = [Self.action("2026-12-18", "Presented to President.", code: "28000", type: "President")]
-        XCTAssertEqual(AfterVoteSummary.passageMethod(in: .house, presented), .unstated)
-        XCTAssertEqual(AfterVoteSummary.passageMethod(in: .senate, presented), .unstated)
-        XCTAssertNil(AfterVoteSummary.passageMethod(in: .house, Self.introduced))
+        XCTAssertEqual(AfterVoteSummary.evidence(of: .house, on: Self.bill(actions: presented)), .passageNotStored)
+        XCTAssertEqual(AfterVoteSummary.evidence(of: .senate, on: Self.bill(actions: presented)), .passageNotStored)
+        let cloture = Self.action("2026-12-10", "Cloture motion on the motion to proceed invoked by Yea-Nay Vote. 60 - 38. Record Vote Number: 99.")
+        XCTAssertEqual(AfterVoteSummary.evidence(of: .senate, on: Self.bill(actions: presented + [cloture])), .recordedVotePending, "a Senate record vote")
+        XCTAssertEqual(AfterVoteSummary.evidence(of: .house, on: Self.bill(actions: Self.introduced)), .none)
+
+        // A passage whose own words name a recorded vote: not in yet, never "without a recorded vote".
+        let byRollCall = [Self.action("2026-12-16", "Passed/agreed to in House: On passage Passed by recorded vote: 220 - 207.", code: EndedCongress.housePassageCode)]
+        XCTAssertEqual(AfterVoteSummary.evidence(of: .house, on: Self.bill(actions: byRollCall)), .recordedVotePending)
 
         // Non-passage actions alone are never a passage, whatever they say.
         let traps = [
@@ -489,16 +570,14 @@ final class BillAfterVoteTests: XCTestCase {
             Self.action("2026-12-16", "Considered by unanimous consent. (consideration: CR H7515)", code: "H30000"),
             Self.action("2026-12-11", "Measure laid before Senate by unanimous consent. (consideration: CR S6394-6398)")
         ]
-        XCTAssertNil(AfterVoteSummary.passageMethod(in: .house, traps))
-        XCTAssertNil(AfterVoteSummary.passageMethod(in: .senate, traps))
         XCTAssertEqual(AfterVoteSummary.evidence(of: .house, on: Self.bill(actions: traps)), .none)
+        XCTAssertEqual(AfterVoteSummary.evidence(of: .senate, on: Self.bill(actions: traps)), .none)
 
         // A failure: by voice vote, or in words that do not say; with a roll call named, a recorded vote.
         let failedByVoice = [
             Self.action("2026-12-16", "On motion to suspend the rules and pass the bill Failed by voice vote.", code: "H37300"),
             Self.action("2026-12-16", "Failed of passage/not agreed to in House On motion to suspend the rules and pass the bill Failed by voice vote.", code: "9000")
         ]
-        XCTAssertEqual(AfterVoteSummary.failureMethod(in: .house, failedByVoice), .voiceVote)
         XCTAssertEqual(AfterVoteSummary.outcomeTexts(code: EndedCongress.houseFailureCode, in: .house, failedByVoice).count, 2)
         XCTAssertEqual(AfterVoteSummary.evidence(of: .house, on: Self.bill(actions: failedByVoice)), .failedWithoutRecordedVote(.voiceVote))
         let senateFailed = [Self.action("2026-12-16", "Failed of passage in Senate.", code: "18000")]
@@ -609,24 +688,95 @@ final class BillAfterVoteTests: XCTestCase {
 
     // MARK: - Companion groups
 
+    private static func s456(_ bill: Bill?) -> [BillOfficialVotesSection.Companion] {
+        [BillOfficialVotesSection.Companion(guid: "BILLS-119s456", bill: bill)]
+    }
+
     /// A companion group whose Senate roll call is on the S. bill: the senators' votes come from it and no Senate line
     /// shows. While the S. bill is not loaded the Senate gets no line and no rows.
     func testACompanionGroupsSenateRollCallOnTheSBill() throws {
         let house = Self.bill(house: Self.houseRows)
         let senateBill = Self.bill("BILLS-119s456", senate: Self.senateRows)
-        let loaded = try summary(house, companions: [senateBill])
+        let loaded = try summary(house, companions: Self.s456(senateBill))
         XCTAssertEqual(loaded.chamberLines, [])
         XCTAssertEqual(names(loaded), ["Riley Hart", "Avery Stone", "Jordan Ellis"])
 
-        let notLoaded = try summary(house, companions: [nil])
+        let notLoaded = try summary(house, companions: Self.s456(nil))
         XCTAssertEqual(notLoaded.chamberLines, [], "never a false Senate line")
         XCTAssertEqual(names(notLoaded), ["Jordan Ellis"])
 
-        let noSenateVote = try summary(house, companions: [Self.bill("BILLS-119s456")])
+        let noSenateVote = try summary(house, companions: Self.s456(Self.bill("BILLS-119s456")))
         XCTAssertEqual(noSenateVote.chamberLines, ["The Senate hasn't held a recorded vote on this bill."], "both members read")
 
-        let neither = try summary(Self.bill(), companions: [nil])
+        let neither = try summary(Self.bill(), companions: Self.s456(nil))
         XCTAssertEqual(neither.chamberLines, [], "no line for either chamber while a member is not loaded")
+    }
+
+    /// A passage known only from a companion is the companion's, named as How Congress voted names it: H.R. 9360 (the
+    /// House by voice vote; the Senate only received it) and S. 2765, its identical bill, which the Senate passed by
+    /// unanimous consent, as Congress.gov stores them. Never "The Senate passed it".
+    func testACompanionsPassageNamesTheCompanion() throws {
+        let hr9360 = Self.bill("BILLS-119hr9360", actions: [
+            Self.action("2026-09-15", "Received in the Senate and Read twice and referred to the Committee on Homeland Security and Governmental Affairs.", type: "IntroReferral"),
+            Self.action("2026-09-14", "Motion to reconsider laid on the table Agreed to without objection.", code: "H38310"),
+            Self.action("2026-09-14", "On motion to suspend the rules and pass the bill, as amended Agreed to by voice vote. (text: CR H5545)", code: "H37300"),
+            Self.action("2026-09-14", "Passed/agreed to in House: On motion to suspend the rules and pass the bill, as amended Agreed to by voice vote.", code: "8000"),
+            Self.action("2026-09-14", "DEBATE - The House proceeded with forty minutes of debate on H.R. 9360.", code: "H8D000"),
+            Self.action("2026-06-24", "Ordered to be Reported (Amended) by Voice Vote.", code: "H19000", type: "Committee"),
+            Self.action("2026-06-18", "Introduced in House", code: "1000", type: "IntroReferral")
+        ])
+        let s2765 = Self.bill("BILLS-119s2765", actions: [
+            Self.action("2026-12-15", "Held at the desk.", code: "H15000"),
+            Self.action("2026-12-15", "Received in the House.", code: "H14000"),
+            Self.action("2026-12-15", "Message on Senate action sent to the House."),
+            Self.action("2026-12-15", "Passed Senate without amendment by Unanimous Consent. (consideration: CR S6519-6520; text: CR S6520)"),
+            Self.action("2026-12-15", "Passed/agreed to in Senate: Passed Senate without amendment by Unanimous Consent.", code: "17000"),
+            Self.action("2026-12-15", "Senate Committee on Homeland Security and Governmental Affairs discharged by Unanimous Consent.", type: "Discharge"),
+            Self.action("2025-09-10", "Introduced in Senate", code: "10000", type: "IntroReferral")
+        ])
+        let companions = [BillOfficialVotesSection.Companion(guid: "BILLS-119s2765", bill: s2765)]
+        let lines = [
+            "The House passed it by voice vote, so there are no member votes.",
+            "The Senate passed S. 2765 by unanimous consent, so there are no member votes."
+        ]
+        XCTAssertEqual(try summary(hr9360, companions: companions).chamberLines, lines)
+        let section = BillOfficialVotesSection.entries(for: hr9360, companions: companions, now: Self.before120th).compactMap { entry in
+            if case .line(let line) = entry { return line.text }
+            return nil
+        }
+        XCTAssertEqual(section, lines, "How Congress voted's words")
+    }
+
+    /// This bill's own record wins, as in How Congress voted: a Senate that passed this bill by voice vote says so even
+    /// when the companion holds a Senate roll call, and lists no senators from that roll call.
+    func testThisBillsOwnPassageWinsOverACompanionsRollCall() throws {
+        let byVoice = Self.action("2026-10-22", "Passed/agreed to in Senate: Passed Senate with an amendment by Voice Vote.", code: EndedCongress.senatePassageCode)
+        let bill = Self.bill(house: Self.houseRows, actions: [byVoice] + Self.introduced)
+        let result = try summary(bill, companions: Self.s456(Self.bill("BILLS-119s456", senate: Self.senateRows)))
+        XCTAssertEqual(result.chamberLines, ["The Senate passed it by voice vote, so there are no member votes."])
+        XCTAssertEqual(names(result), ["Jordan Ellis"], "no member votes from the companion's roll call")
+    }
+
+    /// A bill that stores a full page of actions (250) with nothing of the Senate's: How Congress voted says the
+    /// Senate's vote is not in yet, so this block says nothing of it, never "hasn't held a recorded vote".
+    func testAFullPageOfActionsGetsNoLine() throws {
+        let filler = (0..<BillOfficialVotesSection.storedActionsPage).map { index in
+            Self.action("2026-10-11", "Committee consideration \(index).", type: "Committee")
+        }
+        XCTAssertEqual(try summary(Self.bill(house: Self.houseRows, actions: filler)).chamberLines, [])
+        XCTAssertEqual(try summary(Self.bill(house: Self.houseRows, actions: Array(filler.dropFirst()))).chamberLines, [
+            "The Senate hasn't held a recorded vote on this bill."
+        ], "249 actions")
+    }
+
+    /// A House resolution goes through the House only, also with a Senate resolution companion: no Senate line, as How
+    /// Congress voted shows no Senate block.
+    func testAHouseResolutionWithASenateCompanionHasNoSenateLine() throws {
+        let consent = Self.action("2026-12-11", "Passed/agreed to in Senate: Resolution agreed to in Senate without amendment by Unanimous Consent.", code: EndedCongress.senatePassageCode)
+        let companions = [BillOfficialVotesSection.Companion(guid: "BILLS-119sres34", bill: Self.bill("BILLS-119sres34", actions: [consent]))]
+        XCTAssertEqual(try summary(Self.bill("BILLS-119hres50"), companions: companions).chamberLines, [
+            "The House hasn't held a recorded vote on this bill."
+        ])
     }
 
     // MARK: - Ended Congress
