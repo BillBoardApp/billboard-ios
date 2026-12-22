@@ -164,13 +164,18 @@ enum BillsSearch {
     }
 }
 
-/// The bills Search looks through and their folded `searchableText`, built once per version of the store's
-/// bills and manifest, so typing searches the full manifest without folding every bill again on each keystroke.
+/// The bills Search looks through and their folded `searchableText`, built once per version of the store's bills and
+/// manifest, so typing searches the full manifest without folding every bill again on each keystroke; and the Passed
+/// list among them.
 @MainActor
 final class BillsSearchIndex {
     private var version: BillsStore.SearchVersion?
-    private var entries: [(bill: Bill, text: String)] = []
+    private var bills: [Bill] = []
+    private var texts: [UUID: String] = [:]
     private var cachedResults: (version: BillsStore.SearchVersion, query: BillsSearch.Query, congress: Int, bills: [Bill])?
+    private var cachedPassed: (version: BillsStore.SearchVersion, profile: UserProfile, companions: CompanionGroupIndex, bills: [Bill])?
+    /// The passed rows `profile` may follow, for one version of the manifest.
+    private var cachedRows: (manifest: Int, profile: UserProfile, rows: [BillsStore.PassedBill])?
 
     /// The matches for `query`, reusing the index and the last result while `version` stays the same; `bills`
     /// gives the bills to index (`BillsStore.searchableBills()`) when it changed.
@@ -186,18 +191,54 @@ final class BillsSearchIndex {
         }
         if self.version != version {
             self.version = version
-            entries = bills().map { ($0, BillsSearch.searchableText(of: $0)) }
+            self.bills = bills()
+            texts = Dictionary(self.bills.map { ($0.id, BillsSearch.searchableText(of: $0)) }, uniquingKeysWith: { first, _ in first })
         }
-        var texts: [UUID: String] = [:]
-        texts.reserveCapacity(entries.count)
-        for entry in entries where texts[entry.bill.id] == nil {
-            texts[entry.bill.id] = entry.text
-        }
-        let results = BillsSearch.results(in: entries.map(\.bill), query: query, companions: companions, currentCongress: currentCongress) { bill in
+        let results = BillsSearch.results(in: self.bills, query: query, companions: companions, currentCongress: currentCongress) { bill in
             texts[bill.id] ?? BillsSearch.searchableText(of: bill)
         }
         cachedResults = (version, query, currentCongress, results)
         return results
+    }
+
+    /// The Passed list: `BillBoardDerivedCollections.passedSubscribed` of `BillsStore.searchableBills()`, made without
+    /// going through them. Search's lists ask for it on every redraw, so on every letter typed until the results take
+    /// their place, and after every vote on a page over them. It is made again only when the bills, the profile or the
+    /// companion groups change, and then from the `loaded` bills (`loadedPassedBills(followedBy:)`) and the
+    /// rows it already found: `rows` (`passedManifestRows()`) is asked only for another manifest or other follows.
+    func passed(
+        for profile: UserProfile,
+        version: BillsStore.SearchVersion,
+        companions: CompanionGroupIndex,
+        rows: () -> [BillsStore.PassedBill],
+        loaded: () -> BillsStore.LoadedPassedBills
+    ) -> [Bill] {
+        if let cachedPassed, cachedPassed.version == version, cachedPassed.profile == profile, cachedPassed.companions == companions {
+            return cachedPassed.bills
+        }
+        let loaded = loaded()
+        var listed = followedRows(of: profile, manifest: version.manifest, rows: rows)
+        listed.removeAll { row in
+            // A priority runs out with time, so it is asked again.
+            loaded.loadedPositions.contains(row.position)
+                || (row.bill.isPriority && !row.bill.matchesPriorityAwareSubscription(profile))
+        }
+        listed += loaded.bills
+        let passed = BillBoardDerivedCollections.passedList(of: listed, companions: companions)
+        cachedPassed = (version, profile, companions, passed)
+        return passed
+    }
+
+    /// The passed rows `profile` may follow (`BillsStore.mayBeFollowed`), in the list's order. The bills it watches don't
+    /// decide that, so they don't count as a change of the profile: Watch changes them with the store's bills.
+    private func followedRows(of profile: UserProfile, manifest: Int, rows: () -> [BillsStore.PassedBill]) -> [BillsStore.PassedBill] {
+        let profile = profile.updating(watchedBillGUIDs: [])
+        if let cachedRows, cachedRows.manifest == manifest, cachedRows.profile == profile {
+            return cachedRows.rows
+        }
+        let followed = rows().filter { BillsStore.mayBeFollowed($0.bill, by: profile) }.sorted(by: BillsStore.PassedBill.isListedBefore)
+        cachedRows = (manifest, profile, followed)
+        return followed
     }
 }
 
