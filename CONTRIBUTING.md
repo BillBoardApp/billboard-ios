@@ -168,6 +168,10 @@ fields:
 
 `BILLBOARD_CONTRACTS_ROOT=/path/to/contracts` points it at another checkout. Do not edit the copy by hand.
 
+CI compares the copy with the default branch of `billboard-backend`, or, on a release branch and in a pull request to
+one, with the commit that branch names in `.github/backend-commit` (README.md, "Contracts"). Leave that file out of a
+pull request to `main`.
+
 ## Swift packages and their licences
 
 The app shows the licences of the packages it links on its Open-source licenses screen (About Billboard), from

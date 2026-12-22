@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Local gate: the checks the repository's CI runs on a pull request
 #
-#   ./scripts/test.sh              # contract check, open-source licenses check, UI rules (and their self-test), unit
-#                                  # tests, no build warnings
+#   ./scripts/test.sh              # contract check, open-source licenses check, UI rules (and their self-test), the
+#                                  # backend-commit self-test, unit tests, no build warnings
 #   ./scripts/test.sh --release    # ...and a Release build for the simulator (catches build-setting mistakes)
-#   ./scripts/test.sh --no-tests   # contract, licenses and UI rules checks (and the rules' self-test) only (no xcodebuild)
+#   ./scripts/test.sh --no-tests   # contract, licenses and UI rules checks, and the self-tests, only (no xcodebuild)
 #
 # Environment:
 #   DESTINATION        xcodebuild destination (default: platform=iOS Simulator,name=iPhone 17)
@@ -79,6 +79,7 @@ step "Open-source licenses match THIRD_PARTY_NOTICES.md and Package.resolved" \
   "${ROOT}/scripts/generate-open-source-licenses.sh" --check
 step "UI rules" "${ROOT}/scripts/check-ui-rules.sh"
 step "UI rules self-test" "${ROOT}/scripts/check-ui-rules-selftest.sh"
+step "Release branch's backend commit self-test" "${ROOT}/scripts/ci/backend-commit-selftest.sh"
 
 if [[ ${run_tests} -eq 1 ]]; then
   step "Unit tests (${DESTINATION})" xcode -configuration Debug -destination "${DESTINATION}" \
