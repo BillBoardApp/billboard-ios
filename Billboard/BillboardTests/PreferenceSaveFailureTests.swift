@@ -4,8 +4,8 @@ import XCTest
 
 /// Watch, Follow and the bill types change at once and then save. When the save fails the store puts the old value
 /// back, and the control that started it shows and says so (UX-48): VoiceOver had already said the change worked. The
-/// failure no longer goes to `UserStore.errorMessage`, which no screen showed and Updates read as "the profile didn't
-/// load".
+/// failure no longer goes to `UserStore.errorMessage`, which no screen showed. That a failed save is not a failed load
+/// is `ProfileLoadedTests`'.
 @MainActor
 final class PreferenceSaveFailureTests: XCTestCase {
     private static let guid = "BILLS-119hr901"
@@ -39,7 +39,7 @@ final class PreferenceSaveFailureTests: XCTestCase {
         XCTAssertFalse(saved)
         XCTAssertEqual(preferences.putCalls.count, 1, "the follow was sent")
         XCTAssertEqual(user.profile.subscribedMemberIDs, [], "and put back")
-        XCTAssertNil(user.errorMessage, "Updates reads the shared message as a profile that didn't load")
+        XCTAssertNil(user.errorMessage)
     }
 
     func testAFailedUnfollowIsPutBackAndLeavesTheSharedMessageAlone() async {
@@ -126,7 +126,7 @@ final class PreferenceSaveFailureTests: XCTestCase {
         XCTAssertEqual(Set(user.profile.subscribedMemberIDs), followed, "followed again")
         XCTAssertEqual(user.profile.memberPreferenceValues[warner], [legacy])
         XCTAssertEqual(user.profile.memberPreferenceValues[kaine], [Self.memberID])
-        XCTAssertNil(user.errorMessage, "Updates reads the shared message as a profile that didn't load")
+        XCTAssertNil(user.errorMessage)
 
         preferences.deleteError = nil
         let retried = await user.removeMembers([kaine, warner]).value
