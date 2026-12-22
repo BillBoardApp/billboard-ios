@@ -65,7 +65,7 @@ final class DecidedBillVotingTests: XCTestCase {
         let card = BillBoardDerivedCollections.boardItems(cards: [bill], bills: [bill], companions: .empty)[0]
         let brief = briefItem(for: bill, state: Self.briefState(for: bill.billStatus))
         return [
-            // Search results and its Watching, Voted and Passed lists (BillCollectionQuickScreen).
+            // Search results and its Watching, Voted and Passed lists (BillCollectionList).
             ("Search and its Passed list", BillsSearchView.billPage(bill.id)),
             // Updates' Recent actions rows open the companion group's page (UX-35).
             ("Updates rows", NotificationsView.billPage(store.deepLinkTarget(forGUID: guid))),

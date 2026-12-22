@@ -3,9 +3,9 @@ import SwiftUI
 /// Search bills: find a bill by number, title or topic, or browse your lists (Watching, Voted,
 /// Passed, Skipped, Topics, Life areas). Members moved to the Congress tab in R2.
 ///
-/// Search looks through every bill (UX-39): opening it loads the full manifest, as topic pages do, with a
-/// loading line until it is in and the COULDN'T LOAD notice with Try again when it fails. What matches is
-/// `BillsSearch`'s.
+/// Search looks through every bill, and so does its Passed list: opening it loads the full manifest, as
+/// topic pages do, with a loading line until it is in and the COULDN'T LOAD notice with Try again when it fails. What
+/// matches is `BillsSearch`'s.
 ///
 /// Set as a list screen (Civic Record spec 4.24, frames 11 and 20): the search field in the system glass
 /// bar, then "Your lists" as one roll sheet of ruled rows with mono counts (the six coloured tiles are
@@ -27,14 +27,14 @@ struct BillsSearchView: View {
     @State private var visibleResultLimit = BillsSearchView.resultPageSize
     /// Whether every bill is loaded to search, set by `loadEveryBill()`.
     @State private var coverage: BillsSearch.Coverage = .loading
-    /// The folded text of every bill, built once per version of the bills.
+    /// The folded text of every bill and the Passed list, built once per version of the bills.
     @State private var searchIndex = BillsSearchIndex()
 
     /// How long the search text must stay still before the results follow it.
     private static let searchDebounceNanoseconds: UInt64 = 250_000_000
     /// Matches shown at first and added by each "Show more", so a broad search such as "h" does not
-    /// lay out a card for every bill.
-    private static let resultPageSize = 50
+    /// lay out a card for every bill. The Passed list's page too.
+    static let resultPageSize = 50
 
     private var query: BillsSearch.Query? {
         BillsSearch.Query(queryText)
@@ -97,10 +97,11 @@ struct BillsSearchView: View {
         )
     }
 
-    /// Bills that passed or became law on topics, life areas or members the user follows, one entry per
-    /// companion group (`BillBoardDerivedCollections.passedSubscribed`).
-    private var passedSubscribed: [Bill] {
-        BillBoardDerivedCollections.passedSubscribed(bills: billsStore.bills, profile: userStore.profile, companions: companions)
+    /// How many bills the Passed list has, or nil until every bill is loaded: the bills on the phone alone give too
+    /// low a count.
+    private var passedCount: Int? {
+        guard currentCoverage == .everyBill else { return nil }
+        return Self.passedBills(index: searchIndex, billsStore: billsStore, profile: userStore.profile).count
     }
 
     /// Matching bills among every bill of the manifest, one entry per companion group (`BillsSearch.results`).
@@ -151,17 +152,8 @@ struct BillsSearchView: View {
         }
     }
 
-    /// Loads every bill to search (the full manifest) when the store doesn't have them: on opening, and again
-    /// if the store loses them while Search is open. Try again calls it again.
     private func loadEveryBill() async {
-        if billsStore.hasFullManifestCoverage {
-            coverage = .everyBill
-            return
-        }
-        coverage = .loading
-        let result = await billsStore.loadEveryBillForSearch(historyWindow: appState.sessionBillboardHistoryWindow)
-        guard !Task.isCancelled else { return }
-        coverage = result
+        await Self.loadEveryBill(billsStore, historyWindow: appState.sessionBillboardHistoryWindow, coverage: $coverage)
     }
 
     /// The search field's prompt (spec 4.24); the bar's title says what the screen is.
@@ -184,26 +176,23 @@ struct BillsSearchView: View {
     private var yourLists: some View {
         let watching = watchList
         let voted = votedRecent
-        let passed = passedSubscribed
         let window = historyWindow
+        var counts: [BillsSearchList: Int] = [
+            .watching: watching.count,
+            .voted: voted.count,
+            .skipped: skippedItems.count
+        ]
+        counts[.passed] = passedCount
         return VStack(alignment: .leading, spacing: BillsSearchLayout.headToContent) {
             SectionHeader("Your lists")
-            BillsSearchListsSheet(
-                counts: [
-                    .watching: watching.count,
-                    .voted: voted.count,
-                    .passed: passed.count,
-                    .skipped: skippedItems.count
-                ],
-                window: window
-            ) { list in
+            BillsSearchListsSheet(counts: counts, window: window) { list in
                 switch list {
                 case .watching:
                     BillCollectionQuickScreen(list: .watching, bills: watching)
                 case .voted:
                     BillCollectionQuickScreen(list: .voted, bills: voted)
                 case .passed:
-                    BillCollectionQuickScreen(list: .passed, bills: passed)
+                    PassedBillsScreen(index: searchIndex)
                 case .skipped:
                     SkippedBillsScreen()
                 case .topics:
@@ -250,7 +239,10 @@ struct BillsSearchView: View {
                 }
 
                 if shownResults.count < results.count {
-                    showMoreResultsButton(count: Self.moreResultsCount(total: results.count, shown: shownResults.count))
+                    BillsSearchShowMoreButton(total: results.count, shown: shownResults.count) {
+                        visibleResultLimit += Self.resultPageSize
+                    }
+                    .accessibilityIdentifier("search.results.showMore")
                 }
             }
             .environment(\.billCardCompanions, BillCompanionDisplay.lookup(for: shownResults, in: billsStore))
@@ -271,26 +263,58 @@ struct BillsSearchView: View {
     /// The counter in the results' section head (spec 4.24): "2 of 2", "50 of 1,002" (the `docket` role
     /// sets it in capitals).
     static func resultCounterText(total: Int, shown: Int) -> String {
-        let formatter = NumberFormatter()
-        formatter.locale = Locale(identifier: "en_US")
-        formatter.numberStyle = .decimal
-        let format: (Int) -> String = { formatter.string(from: NSNumber(value: $0)) ?? String($0) }
-        return "\(format(shown)) of \(format(total))"
+        "\(figure(shown)) of \(figure(total))"
+    }
+
+    /// A count as the counters and the lists' rows print it: "7", "1,002".
+    static func figure(_ count: Int) -> String {
+        count.formatted(.number.locale(Locale(identifier: "en_US")))
     }
 
     /// How many results "Show more" adds: a page, or what is left when that is less.
     static func moreResultsCount(total: Int, shown: Int) -> Int {
         max(0, min(resultPageSize, total - shown))
     }
+}
 
-    /// "Show 50 more" (spec 4.24): a secondary capsule under the slips.
-    private func showMoreResultsButton(count: Int) -> some View {
-        Button("Show \(count) more") {
-            visibleResultLimit += Self.resultPageSize
+extension BillsSearchView {
+    /// Loads every bill (the full manifest) when the store doesn't have them, and keeps `coverage`: on opening Search
+    /// or its Passed list, and again if the store loses them while either is open. Try again calls it again.
+    static func loadEveryBill(_ billsStore: BillsStore, historyWindow: BillboardHistoryWindow?, coverage: Binding<BillsSearch.Coverage>) async {
+        if billsStore.hasFullManifestCoverage {
+            coverage.wrappedValue = .everyBill
+            return
         }
-        .buttonStyle(BillboardButtonStyle(kind: .secondary, fullWidth: true))
-        .padding(.top, BillboardStyle.Space.xs)
-        .accessibilityIdentifier("search.results.showMore")
+        coverage.wrappedValue = .loading
+        let result = await billsStore.loadEveryBillForSearch(historyWindow: historyWindow)
+        guard !Task.isCancelled else { return }
+        coverage.wrappedValue = result
+    }
+
+    /// Bills that passed or became law on topics, life areas or members the user follows, among every bill Search
+    /// looks through (`BillsStore.searchableBills()`), one entry per companion group, newest first
+    /// (`BillBoardDerivedCollections.passedSubscribed`).
+    static func passedBills(index: BillsSearchIndex, billsStore: BillsStore, profile: UserProfile) -> [Bill] {
+        index.passed(
+            for: profile,
+            version: billsStore.searchVersion,
+            companions: billsStore.companionGroupIndex,
+            rows: { billsStore.passedManifestRows() },
+            loaded: { billsStore.loadedPassedBills(followedBy: profile) }
+        )
+    }
+}
+
+/// "Show 50 more" (spec 4.24): a secondary capsule under the slips, of the results or of the Passed list.
+struct BillsSearchShowMoreButton: View {
+    let total: Int
+    let shown: Int
+    let action: () -> Void
+
+    var body: some View {
+        Button("Show \(BillsSearchView.moreResultsCount(total: total, shown: shown)) more", action: action)
+            .buttonStyle(BillboardButtonStyle(kind: .secondary, fullWidth: true))
+            .padding(.top, BillboardStyle.Space.xs)
     }
 }
 
@@ -354,8 +378,8 @@ enum BillsSearchList: String, CaseIterable, Identifiable {
 
 /// Search's lists as one roll sheet (spec 4.24, frame 11): a ruled row per list with its title
 /// (`name`), its sub-line, its count in the docket face (Watching, Voted, Passed and Skipped; the
-/// counts of the user's own lists, never of anyone's votes) and the chevron. No icon tiles, no tile
-/// colours, no gradient; the same rows at every width.
+/// counts of the user's own lists, never of anyone's votes; a list without one in `counts` shows none) and the
+/// chevron. No icon tiles, no tile colours, no gradient; the same rows at every width.
 struct BillsSearchListsSheet<Destination: View>: View {
     let counts: [BillsSearchList: Int]
     var window: BillboardHistoryWindow = .oneWeek
@@ -371,7 +395,7 @@ struct BillsSearchListsSheet<Destination: View>: View {
                     RollLinkRow(
                         title: list.title,
                         subtitle: list.subtitle(window: window),
-                        figure: count.map(String.init),
+                        figure: count.map { BillsSearchView.figure($0) },
                         spokenFigure: count.map { BillsSearchList.spokenCount($0) }
                     )
                 }
@@ -415,8 +439,9 @@ struct BillsSearchNoResults: View {
     }
 }
 
-/// Above the results while Search doesn't have every bill (UX-39): the loading line while the full manifest
-/// loads, or the COULDN'T LOAD notice with the load's message and Try again. Nothing once every bill is in.
+/// Above the results, and on the Passed list, while Search doesn't have every bill: the loading line while the
+/// full manifest loads, or the COULDN'T LOAD notice with the load's message and Try again. Nothing once every bill is
+/// in.
 struct BillsSearchCoverageNotice: View {
     let coverage: BillsSearch.Coverage
     let onRetry: () -> Void
@@ -593,10 +618,10 @@ struct SkippedBillsList: View {
     }
 }
 
-/// The Watching, Voted and Passed lists (spec 4.25): the list's section head with its count, then the
+/// The Watching and Voted lists (spec 4.25): the list's section head with its count, then the
 /// same slips as everywhere (the Voted list shows no vote mark: INT-11, a project decision of 2026-10-17; its title
 /// says what is on it). Empty: a `RecordNotice` with NOTHING YET and R2's sentence. Every bill opens with
-/// the vote panel, a passed one too (a project decision of 2026-10-17).
+/// the vote panel.
 private struct BillCollectionQuickScreen: View {
     let list: BillsSearchList
     let bills: [Bill]
@@ -619,10 +644,65 @@ private struct BillCollectionQuickScreen: View {
     }
 }
 
+/// The Passed list (spec 4.25), as the Watching and Voted lists look, among every bill: the bills the store
+/// holds are the Bills tab's window alone, which left out every bill that passed before it. Search's own load of every
+/// bill ends when this screen covers it, so this one loads them too. Until they are in, the list shows the passed bills
+/// already on the phone under the loading line, or the notice with Try again, with no count and without saying that
+/// there are none. A page of bills at first, and "Show 50 more". A passed bill opens with the vote panel too (a project
+/// decision of 2026-10-17).
+struct PassedBillsScreen: View {
+    /// Search's index, so the list is made once for its count there and for this screen.
+    let index: BillsSearchIndex
+
+    @EnvironmentObject private var billsStore: BillsStore
+    @EnvironmentObject private var userStore: UserStore
+    @EnvironmentObject private var appState: AppState
+    @State private var coverage: BillsSearch.Coverage = .loading
+    @State private var limit = BillsSearchView.resultPageSize
+
+    var body: some View {
+        let bills = BillsSearchView.passedBills(index: index, billsStore: billsStore, profile: userStore.profile)
+        ScrollView {
+            BillCollectionList(
+                list: .passed,
+                bills: bills,
+                limit: limit,
+                coverage: billsStore.hasFullManifestCoverage ? .everyBill : coverage,
+                onRetry: { Task { await loadEveryBill() } },
+                onShowMore: { limit += BillsSearchView.resultPageSize }
+            )
+            .padding(.horizontal, BillsSearchLayout.gutter)
+            .padding(.top, BillboardStyle.Space.l)
+            .padding(.bottom, BillboardStyle.Space.xxl)
+            // A companion group's entry shows both numbers.
+            .environment(\.billCardCompanions, BillCompanionDisplay.lookup(for: Array(bills.prefix(limit)), in: billsStore))
+        }
+        .background(BillboardColors.background.ignoresSafeArea())
+        .navigationTitle(BillsSearchList.passed.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .glassNavigationBar()
+        .task(id: billsStore.hasFullManifestCoverage) {
+            await loadEveryBill()
+        }
+    }
+
+    private func loadEveryBill() async {
+        await BillsSearchView.loadEveryBill(billsStore, historyWindow: appState.sessionBillboardHistoryWindow, coverage: $coverage)
+    }
+}
+
 /// A Watching, Voted or Passed list's content (spec 4.25).
 struct BillCollectionList: View {
     let list: BillsSearchList
     let bills: [Bill]
+    /// How many of `bills` show, with "Show 50 more" (`onShowMore`) under them while there are more. A list the store
+    /// holds whole shows them all.
+    var limit: Int = .max
+    /// Whether `bills` is the whole list: the Passed list isn't until every bill is loaded. Until then the head has no
+    /// count and the notice says why.
+    var coverage: BillsSearch.Coverage = .everyBill
+    var onRetry: () -> Void = {}
+    var onShowMore: () -> Void = {}
 
     /// R2's sentence for an empty list.
     static func emptyTitle(for list: BillsSearchList) -> String {
@@ -635,22 +715,35 @@ struct BillCollectionList: View {
     }
 
     var body: some View {
+        let isWhole = coverage == .everyBill
         LazyVStack(alignment: .leading, spacing: BillsSearchLayout.slipSpacing) {
             SectionHeader(
                 list.title,
-                trailing: bills.isEmpty ? .none : .counter("\(bills.count)", spoken: BillsSearchList.spokenCount(bills.count))
+                trailing: bills.isEmpty || !isWhole
+                    ? .none
+                    : .counter(BillsSearchView.figure(bills.count), spoken: BillsSearchList.spokenCount(bills.count))
             )
 
+            BillsSearchCoverageNotice(coverage: coverage, onRetry: onRetry)
+
             if bills.isEmpty {
-                RecordNotice(.nothingYet, title: Self.emptyTitle(for: list))
+                if isWhole {
+                    RecordNotice(.nothingYet, title: Self.emptyTitle(for: list))
+                }
             } else {
-                ForEach(bills) { bill in
+                ForEach(bills.prefix(limit)) { bill in
                     NavigationLink {
-                        BillsSearchView.billPage(bill.id)
+                        // As for a result: a passed bill outside the Bills tab's window is not in the store.
+                        BillsSearchView.billPage(bill.id, initialBill: bill)
                     } label: {
                         BillCard(bill: bill)
                     }
                     .buttonStyle(RowButtonStyle())
+                }
+
+                if limit < bills.count {
+                    BillsSearchShowMoreButton(total: bills.count, shown: limit, action: onShowMore)
+                        .accessibilityIdentifier("search.\(list.rawValue).showMore")
                 }
             }
         }

@@ -15,7 +15,7 @@ final class FinalizedStatusTests: XCTestCase {
 
     /// A recent bill with an active priority, so it matches the placeholder profile's feed and
     /// subscriptions without topics.
-    private func bill(_ guid: String, _ status: BillStatus, hoursAgo: Double = 1, lastVotedAt: Date? = nil) -> Bill {
+    private func bill(_ guid: String, _ status: BillStatus, hoursAgo: Double = 1) -> Bill {
         Bill(
             id: UUID.deterministic(from: guid),
             title: "Bill \(guid)",
@@ -25,7 +25,6 @@ final class FinalizedStatusTests: XCTestCase {
             billStatus: status,
             guid: guid,
             userVoted: false,
-            lastVotedAt: lastVotedAt,
             isPriority: true,
             // Introduced today: a New bill carries NEW, so the Bills badge counts it (UX-29).
             manifestFacts: BillsManifestItem.Facts(introducedDate: EasternDay.key(for: CongressCalendar.now()))
@@ -166,9 +165,8 @@ final class FinalizedStatusTests: XCTestCase {
     // MARK: 4. Passed in your subscriptions (Search bills' Passed list, a row in Your lists)
 
     func testThePassedListListsALaw() {
-        let now = Date()
-        let law = bill("BILLS-119hr1", .finalized, lastVotedAt: now)
-        let passed = bill("BILLS-119hr2", .passed, lastVotedAt: now.addingTimeInterval(-60))
+        let law = bill("BILLS-119hr1", .finalized, hoursAgo: 1)
+        let passed = bill("BILLS-119hr2", .passed, hoursAgo: 2)
         let failed = bill("BILLS-119hr3", .failed)
         let bills = [passed, law, failed]
 

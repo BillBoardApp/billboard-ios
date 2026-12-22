@@ -59,20 +59,17 @@ extension BillsStore {
         billsByID: [UUID: Bill]
     ) -> [Bill] {
         manifestEntries.map { entry in
-            let item = entry.item
-            let manifestBill = entry.placeholderBill
-            let normalizedGuid = item.guid.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let existing = billsByGuid[normalizedGuid] {
-                return mergedBillPreservingExistingContext(incoming: manifestBill, existing: existing, source: .manifestRow)
+            guard let loaded = loadedBill(for: entry, billsByGuid: billsByGuid, billsByID: billsByID) else {
+                return entry.placeholderBill
             }
-
-            let itemID = UUID.deterministic(from: normalizedGuid)
-            if let existingByID = billsByID[itemID] {
-                return mergedBillPreservingExistingContext(incoming: manifestBill, existing: existingByID, source: .manifestRow)
-            }
-
-            return manifestBill
+            return mergedBillPreservingExistingContext(incoming: entry.placeholderBill, existing: loaded, source: .manifestRow)
         }
+    }
+
+    /// The loaded bill `entry` is a row of: by its guid, else by the id made from it.
+    nonisolated static func loadedBill(for entry: ManifestEntry, billsByGuid: [String: Bill], billsByID: [UUID: Bill]) -> Bill? {
+        let guid = entry.item.guid.trimmingCharacters(in: .whitespacesAndNewlines)
+        return billsByGuid[guid] ?? billsByID[UUID.deterministic(from: guid)]
     }
 
     nonisolated static func makeBillLookupByGuid(from bills: [Bill]) -> [String: Bill] {

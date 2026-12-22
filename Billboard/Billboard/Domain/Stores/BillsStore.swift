@@ -8,6 +8,7 @@ import Foundation
 /// - `BillsStore.swift`: state, loading, and scheduling the `activeManifestBills` recalculation.
 /// - `BillsStore+Manifest.swift`: manifest normalization, deduplication and placeholder bills.
 /// - `BillsStore+ActiveManifest.swift`: resolving the history window into `activeManifestBills`.
+/// - `BillsStore+PassedBills.swift`: the passed bills among every bill, for Search's Passed list.
 /// - `BillsStore+Hydration.swift`: processed-bill hydration and merging bills with local state.
 /// - `BillsStore+Cache.swift`: the per-user disk cache, and preparing it for the restore.
 /// - `BillsStore+Voting.swift`: votes, watches and revotes.
@@ -58,6 +59,8 @@ final class BillsStore: ObservableObject {
     /// Each manifest row's position in `manifestEntries` by plain guid (`manifestRowBill(ofMember:)`), for one
     /// `manifestRevision`.
     private var manifestPositionByPlainGuidCache: (revision: Int, byPlainGuid: [String: Int])?
+    /// Where each loaded bill's manifest row is (`loadedPassedBills(followedBy:)`), for one `manifestRevision`.
+    private var manifestRowPositionsCache: (revision: Int, positions: ManifestRowPositions)?
     @Published private(set) var isLoading: Bool = false
     @Published private(set) var hasLoadedOnce: Bool = false
     @Published private(set) var hasFullManifestCoverage: Bool
@@ -326,6 +329,38 @@ final class BillsStore: ObservableObject {
             all.append(bill)
         }
         return all
+    }
+
+    /// The manifest's passed rows, for Search's Passed list. They change only with `searchVersion.manifest`; the store's
+    /// own copies of some of them, which stand in their place, are in `loadedPassedBills(followedBy:)`.
+    func passedManifestRows() -> [PassedBill] {
+        Self.passedManifestRows(in: manifestEntries)
+    }
+
+    /// The passed bills of `searchableBills()` that the store holds and `profile` follows. A vote changes only these, so
+    /// this goes through `bills`, not through every row; where the rows are is found once per `manifestRevision`.
+    func loadedPassedBills(followedBy profile: UserProfile) -> LoadedPassedBills {
+        let rowPositions: ManifestRowPositions
+        if let cache = manifestRowPositionsCache, cache.revision == manifestRevision {
+            rowPositions = cache.positions
+        } else {
+            rowPositions = ManifestRowPositions(manifestEntries)
+            manifestRowPositionsCache = (manifestRevision, rowPositions)
+        }
+        var loaded = Self.loadedPassedRows(
+            in: manifestEntries,
+            followedBy: profile,
+            rowPositions: rowPositions,
+            billsByGuid: billsByGuid,
+            billsByID: billsByID
+        )
+        loaded.bills += Self.passedBillsWithoutRow(
+            in: bills,
+            followedBy: profile,
+            rowPositions: rowPositions,
+            rowCount: manifestEntries.count
+        )
+        return loaded
     }
 
     func load(
