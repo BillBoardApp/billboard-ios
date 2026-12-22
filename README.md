@@ -48,9 +48,10 @@ it the scheme also runs `BillboardUITests`, whose signed-in journeys are skipped
 
 `./scripts/test.sh` is the local gate to run before a pull request: the contract check, the UI rules and the unit
 tests (`--release` adds a Release build for the simulator; `DESTINATION=` picks the simulator). The build must have no
-warnings. The CI workflow (`.github/workflows/ci.yml`) runs the same gate on every pull request and fails on any
-compiler warning. Its commit-safety job checks the pull request's new commits: no secrets (gitleaks, with
-`.gitleaks.toml`), and only the author, committer and trailer addresses that CONTRIBUTING.md allows.
+warnings. The CI workflow (`.github/workflows/ci.yml`) runs the same gate on every pull request, on `main` and on
+release branches (`release/1.3`), and fails on any compiler warning. Its commit-safety job checks the new commits of a
+pull request or a release branch: no secrets (gitleaks, with `.gitleaks.toml`), and only the author, committer and
+trailer addresses that CONTRIBUTING.md allows.
 
 Screens are checked by render tests (`*RenderTests`, drawn with `ImageRenderer` in light and dark at the default and
 an accessibility text size) and snapshot tests (`*SnapshotTests`, drawn through UIKit, so scroll views, text fields and
@@ -75,6 +76,11 @@ schemas there. Never edit the copy by hand.
 
 Set `BILLBOARD_CONTRACTS_ROOT=/path/to/contracts` to read a checkout in another place. CI checks the copy against the
 default branch of `billboard-backend`.
+
+A release branch can name the `billboard-backend` commit it matches instead, so that a fix for a released version
+still passes after a contract change for the next one. The file `.github/backend-commit` holds that commit's full SHA
+on one line and nothing else; CI fails on anything else in it, and on the file in `main`. To run the check yourself on
+such a branch, check out that commit in `../billboard-backend` first.
 
 ## Backend configuration
 
@@ -101,6 +107,8 @@ default branch of `billboard-backend`.
 | `scripts/check-ui-rules-selftest.sh` | Runs `check-ui-rules.sh` on small fixtures and checks what its subtler rules report and its exits; part of `test.sh` | no |
 | `scripts/syncContracts.sh [--check]` | Copies or compares the Swift contract | no |
 | `scripts/ci/check-commit-identities.sh <range>` | The CI's identity check: fails unless every commit in the range has only allowed author, committer and trailer addresses (GitHub noreply addresses, the project address, GitHub itself and the AI coding agent's co-author address); run it on `origin/main..HEAD` before you open a pull request | no |
+| `scripts/ci/backend-commit.sh <branch>` | The CI's reader of `.github/backend-commit` (see "Contracts"): prints the full commit SHA in it, nothing when there is no file, and fails on anything else | no |
+| `scripts/ci/backend-commit-selftest.sh` | Runs `backend-commit.sh` on small files and checks what it prints and refuses; part of `test.sh` | no |
 | `scripts/ci/install-gitleaks.sh <dir>` | The CI's gitleaks install: the pinned release, SHA-256 checked (Linux x64) | no |
 | `scripts/run-ui-smoke-tests.sh` | For the project's maintainers: runs `BillboardUITests` with the smoke-test login from `BB_UI_TEST_EMAIL` and `BB_UI_TEST_PASSWORD` in the environment (a git-ignored `.env.ui-tests` is also read when present). It stops with a message when no login is set | **yes**: signs in to the hosted service and changes that account's votes, one followed topic (put back) and one followed senator (put back) |
 | `scripts/reset-ui-smoke-user-votes.sh` | For the project's maintainers: resets the smoke-test account's recent votes to `Abstain`; a dry run unless `DRY_RUN=0`; needs `AWS_PROFILE` and `ALLOWED_ACCOUNT_ID`, and refuses any account but `ALLOWED_ACCOUNT_ID` | **yes**: writes the hosted service's votes table |

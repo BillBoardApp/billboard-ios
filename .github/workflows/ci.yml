@@ -1,8 +1,9 @@
-# Public CI for the app, in two jobs:
+# Public CI for the app, on pull requests, on main and on release branches (release/1.3), in two jobs:
 #   - gate: the same gate a contributor runs locally (./scripts/test.sh): the contract check against the
 #     billboard-backend repository, the UI rules and the unit tests, and no build warnings;
-#   - commit-safety: on a pull request (or a manual run), the new commits carry no secret (gitleaks, with
-#     .gitleaks.toml) and only allowed author, committer and trailer addresses (scripts/ci/check-commit-identities.sh).
+#   - commit-safety: on a pull request, a release branch or a manual run, the new commits carry no secret (gitleaks,
+#     with .gitleaks.toml) and only allowed author, committer and trailer addresses
+#     (scripts/ci/check-commit-identities.sh).
 #
 # Notes for maintainers:
 #   - It runs on GitHub-hosted runners only. Never point a public repository's workflow at a runner on your own machines.
@@ -15,6 +16,10 @@
 #     changes, update the label, XCODE_VERSION, DEVELOPER_DIR, SIMULATOR_RUNTIME and the README's Requirements together.
 #   - The contract check compares the app's copy of the API contract with the default branch of billboard-backend. The
 #     repository comes from the repository variable BILLBOARD_BACKEND_REPOSITORY, else `<this owner>/billboard-backend`.
+#   - A release branch can name the billboard-backend commit it matches instead, so a fix for a released version still
+#     passes once the contract has moved on: one full commit SHA in .github/backend-commit. scripts/ci/backend-commit.sh
+#     reads the file and refuses anything else in it, and refuses the file on main. Review the commit it names: it
+#     should be on billboard-backend's main, since GitHub also serves commits that were only pushed to a fork.
 #   - If a simulator build ever asks for a signing team on the hosted runner, pass CODE_SIGNING_ALLOWED=NO to the
 #     simulator builds; no Apple account belongs on a public runner.
 name: CI
@@ -22,7 +27,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, "release/**"]
   workflow_dispatch:
 
 permissions:
@@ -52,10 +57,24 @@ jobs:
           path: billboard-ios
           persist-credentials: false
 
+      # The branch name reaches the script through the environment, and the script prints only a full commit SHA or
+      # nothing, so neither can add to the commands or to the outputs.
+      - name: The billboard-backend commit a release branch names, if any
+        id: backend
+        working-directory: billboard-ios
+        env:
+          TARGET_BRANCH: ${{ github.base_ref || github.ref_name }}
+        run: |
+          commit="$(./scripts/ci/backend-commit.sh "${TARGET_BRANCH}")"
+          echo "commit=${commit}" >> "${GITHUB_OUTPUT}"
+          echo "Contract checked against billboard-backend: ${commit:-its default branch}" >> "${GITHUB_STEP_SUMMARY}"
+
       - name: Check out billboard-backend next to it
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ vars.BILLBOARD_BACKEND_REPOSITORY || format('{0}/billboard-backend', github.repository_owner) }}
+          # Empty: the default branch.
+          ref: ${{ steps.backend.outputs.commit }}
           path: billboard-backend
           persist-credentials: false
 
@@ -96,9 +115,10 @@ jobs:
 
   # The new commits must carry no secret and only allowed addresses: they become public history the moment they are
   # pushed. CONTRIBUTING.md, "Licence of contributions", says which addresses pass. A push to main is not checked
-  # again: its commits came through a pull request.
+  # again: its commits came through a pull request. A push to a release branch is: a branch can be cut with commits
+  # of its own.
   commit-safety:
-    if: github.event_name != 'push'
+    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -117,8 +137,11 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
-          # A pull request: its own commits. A manual run: every commit on the branch.
-          if [ -n "$BASE_SHA" ]; then range="$BASE_SHA..$HEAD_SHA"; else range="$HEAD_SHA"; fi
+          # A pull request: its own commits. A push to a release branch: those main doesn't have. A manual run: every
+          # commit on the branch.
+          if [ -n "$BASE_SHA" ]; then range="$BASE_SHA..$HEAD_SHA"
+          elif [ "$GITHUB_EVENT_NAME" = push ]; then range="origin/main..$HEAD_SHA"
+          else range="$HEAD_SHA"; fi
           echo "RANGE=$range" >> "$GITHUB_ENV"
           echo "Commits checked: $(git rev-list --count "$range")" >> "$GITHUB_STEP_SUMMARY"
 
