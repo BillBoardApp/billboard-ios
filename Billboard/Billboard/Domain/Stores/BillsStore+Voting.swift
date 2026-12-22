@@ -371,8 +371,9 @@ extension BillsStore {
     }
 
     /// `bill` holding the vote row `row` instead of its own vote (a refused vote's restored row, or a later vote that
-    /// replaced a vote not saved yet), cast at `votedAt` (else the bill's own time): the local counts drop the bill's
-    /// vote and count the new one, as `recordVote` counts. An Abstain, or no row, is no counted vote.
+    /// replaced a vote not saved yet), cast at `votedAt`. Nil leaves the bill without a time: its own is the time of the
+    /// vote that is gone. The local counts drop the bill's vote and count the new one, as `recordVote` counts. An
+    /// Abstain, or no row, is no counted vote.
     private static func bill(_ bill: Bill, holding row: VoteState, votedAt: Date?) -> Bill {
         var bill = bill
         let vote: UserVote?
@@ -393,7 +394,7 @@ extension BillsStore {
         }
         bill.userVoted = vote != nil
         bill.userVote = vote
-        bill.lastVotedAt = vote == nil ? nil : (votedAt ?? bill.lastVotedAt)
+        bill.lastVotedAt = vote == nil ? nil : votedAt
         return bill
     }
 

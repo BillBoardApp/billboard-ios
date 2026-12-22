@@ -106,7 +106,7 @@ final class VoteTypeTests: XCTestCase {
 
         XCTAssertEqual(decoded.vote, bv.vote)
         // Dates lose sub-second precision in ISO-8601, so compare within 1 second.
-        XCTAssertEqual(decoded.votedAt.timeIntervalSince1970, bv.votedAt.timeIntervalSince1970, accuracy: 1.0)
+        XCTAssertEqual(try XCTUnwrap(decoded.votedAt).timeIntervalSince1970, now.timeIntervalSince1970, accuracy: 1.0)
     }
 
     // MARK: - Conversions used by the vote bar (spec D 2.1.4)

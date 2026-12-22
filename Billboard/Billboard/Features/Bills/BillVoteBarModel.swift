@@ -116,8 +116,8 @@ struct BillVoteBarModel: Equatable {
     /// the local row, and opening the bill fetches the server's row from before the update again. The
     /// bar keeps "This bill's summary changed. Vote again:" over the three buttons. An Abstain cast at
     /// or after the update (`heldVotedAt >= billUpdatedAt`, such as one made on the updated screen
-    /// itself) does answer it and shows as "You abstained". When either time is unknown the Abstain
-    /// is taken as older than the update.
+    /// itself) does answer it and shows as "You abstained". When either time is unknown (a vote the server
+    /// stored without one, too) the Abstain is taken as older than the update.
     static func shownChoice(
         pending: VoteChoice?,
         counted: VoteChoice?,
@@ -143,6 +143,15 @@ struct BillVoteBarModel: Equatable {
         }
         guard let billVote, billVote.countsAsVote else { return nil }
         return billVote
+    }
+
+    /// When the shown vote was cast, for the stamp's date: the held row's own time, else the bill's
+    /// (`Bill.lastVotedAt`). A row the server stored without a time takes the bill's only when the bill holds the
+    /// same vote, never another vote's; nil leaves the date out.
+    static func shownVoteDate(held: VoteType?, heldVotedAt: Date?, billVote: UserVote?, billVotedAt: Date?) -> Date? {
+        if let heldVotedAt { return heldVotedAt }
+        if let held, billVote?.voteType != held { return nil }
+        return billVotedAt
     }
 
     /// `recordsHeldAbstain`: the bar shows an Abstain not chosen on this screen (no `pending`
@@ -404,8 +413,8 @@ extension BillVoteBarModel {
 
 /// The ballot stamp's words and date (Civic Record spec 3.10 "BallotStamp"): "YOU VOTED YEA" (the stamp
 /// roles set the capitals), a rule and "OCT 17". The date is when the vote was cast
-/// (`BillVoteStore.heldVoteDate(for:)`, or the bill's `lastVotedAt`); without one the rule and the date are
-/// left out (the no-date form). A vote from another year carries its year.
+/// (`BillVoteBarModel.shownVoteDate`); without one, as for a vote the server stored without a time, the rule and
+/// the date are left out (the no-date form). A vote from another year carries its year.
 struct BallotStampCopy: Equatable {
     let choice: VoteChoice
     /// "Oct 17", or nil for the no-date form.

@@ -110,7 +110,7 @@ final class APIEnvelopeTests: XCTestCase {
         let votedAt = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-09-20T12:00:00Z"))
         XCTAssertEqual(states["A"], .voted(.init(vote: .nay, votedAt: votedAt)))
         XCTAssertEqual(states["B"], .notVoted)
-        XCTAssertEqual(states["C"], .notVoted, "a vote without a timestamp is not trusted")
+        XCTAssertEqual(states["C"], .voted(.init(vote: .yea, votedAt: nil)), "a vote without a timestamp is a vote, with no made-up time")
         XCTAssertEqual(states["D"], .notVoted)
     }
 

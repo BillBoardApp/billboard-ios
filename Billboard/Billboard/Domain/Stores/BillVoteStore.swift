@@ -50,7 +50,7 @@ final class BillVoteStore: ObservableObject {
     private var writeChains: [String: (token: UUID, task: Task<VoteWriteResult, Never>)] = [:]
 
     /// A bill with a vote write the server has not confirmed: the vote row as it was before the first
-    /// such write (`baseline`, what a refused vote rolls back to, with its `votedAt` when it is a vote, and
+    /// such write (`baseline`, what a refused vote rolls back to, with its `votedAt` when it is a vote with one, and
     /// `baselineUnsaved`, its mark, when that row was a vote not saved yet) and the latest vote's token.
     private struct UnconfirmedVote {
         var baseline: VoteState
@@ -433,7 +433,8 @@ final class BillVoteStore: ObservableObject {
     /// between the two votes, such a vote is taken for an earlier one (clock ahead: kept, so the one automatic resend
     /// can send this vote over it) or for a later one (clock behind: it replaces this one). Both need two devices to
     /// cast different votes on the bill close together. Another device that casts the replaced vote again after this
-    /// send is taken for the replaced vote.
+    /// send is taken for the replaced vote. A row with no time was stored before votes were timed, so before this send:
+    /// it never replaces this vote.
     private static func readOutcome(
         _ state: BillVotesService.RemoteVoteState,
         for unsaved: BillVoteCache.UnsavedVote,
@@ -441,7 +442,9 @@ final class BillVoteStore: ObservableObject {
     ) -> UnsavedVoteReadOutcome {
         if case .voted(let row) = state {
             if row.vote == unsaved.vote { return .confirms }
-            if !unsaved.replacedVotes.contains(row.vote), row.votedAt > unsaved.sentAt { return .replaces(row.vote) }
+            if !unsaved.replacedVotes.contains(row.vote), let votedAt = row.votedAt, votedAt > unsaved.sentAt {
+                return .replaces(row.vote)
+            }
         }
         return holdsItsRow ? .keeps : .drops
     }
@@ -597,8 +600,8 @@ final class BillVoteStore: ObservableObject {
         }
     }
 
-    /// The server refused the vote: put back the vote row from before it (with its own `votedAt`, and still not saved
-    /// yet when it was) and return it, unless a newer vote on the bill is still waiting, whose own result then
+    /// The server refused the vote: put back the vote row from before it (with its own `votedAt`, or none, and still not
+    /// saved yet when it was) and return it, unless a newer vote on the bill is still waiting, whose own result then
     /// decides (nil).
     private func rollBackRefusedVote(billId: String, token: UUID) -> VoteState? {
         guard let pending = unconfirmedVotes[billId], pending.latest == token else { return nil }
@@ -613,8 +616,7 @@ final class BillVoteStore: ObservableObject {
             cache.setNotVoted(billId: billId)
             statesByBillId[billId] = .notVoted
         case .voted(let previous):
-            let now = Date()
-            cache.setVoted(billId: billId, vote: previous, votedAt: pending.baselineVotedAt ?? now, now: now)
+            cache.setVoted(billId: billId, vote: previous, votedAt: pending.baselineVotedAt)
             statesByBillId[billId] = Self.normalizeState(.voted(previous))
         }
         return pending.baseline
@@ -767,8 +769,8 @@ final class BillVoteStore: ObservableObject {
     }
 
     /// When the row `heldVote(for:)` finds was cast: the server's `votedAt`, or the time of a vote
-    /// made on this device. Nil when no row is cached. Bill detail uses it to tell an Abstain made
-    /// after a bill's update from one made before it.
+    /// made on this device. Nil when no row is cached, or when the server stored the vote without a time.
+    /// Bill detail uses it to tell an Abstain made after a bill's update from one made before it.
     func heldVoteDate(for billId: String) -> Date? {
         let cleaned = billId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return nil }

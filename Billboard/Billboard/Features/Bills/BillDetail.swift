@@ -580,9 +580,14 @@ private struct BillDetailContent: View {
         isRetryingVote || isShownVoteResentByStore
     }
 
-    /// When the shown vote was cast, for the stamp's date: the held row's time, else the bill's.
+    /// When the shown vote was cast, for the stamp's date.
     private var shownVoteDate: Date? {
-        heldVoteDate ?? bill.lastVotedAt
+        BillVoteBarModel.shownVoteDate(
+            held: heldVoteType,
+            heldVotedAt: heldVoteDate,
+            billVote: bill.userVote,
+            billVotedAt: bill.lastVotedAt
+        )
     }
 
     /// Plays VoiceOver's part of a plan: moves focus, or posts a queued announcement.

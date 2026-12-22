@@ -142,7 +142,7 @@ final class BillVoteCache {
         }
     }
 
-    /// The vote row cached for `billId` (with its `votedAt`), or nil when none is cached or it expired.
+    /// The vote row cached for `billId` (with its `votedAt`, when it has one), or nil when none is cached or it expired.
     func votedRow(for billId: String, now: Date = Date()) -> BillVote? {
         guard let entry = entries[billId], !isExpired(entry, now: now) else { return nil }
         if case .voted(let row) = entry { return row }
@@ -157,7 +157,7 @@ final class BillVoteCache {
         })
     }
 
-    func setVoted(billId: String, vote: VoteType, votedAt: Date, now: Date = Date()) {
+    func setVoted(billId: String, vote: VoteType, votedAt: Date?, now: Date = Date()) {
         entries[billId] = .voted(BillVote(vote: vote, votedAt: votedAt, cachedAt: now))
         prune(now: now)
         persistIfNeeded()
