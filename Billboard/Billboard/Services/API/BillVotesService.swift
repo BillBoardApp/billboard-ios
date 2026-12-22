@@ -23,7 +23,8 @@ enum BillVotesService {
 
     struct RemoteVote: Equatable {
         let vote: VoteType
-        let votedAt: Date
+        /// When the vote was cast, or nil for one the server stored before votes were timed (it sends null).
+        let votedAt: Date?
     }
 
     enum RemoteVoteState: Equatable {
@@ -266,6 +267,12 @@ enum BillVotesService {
             if let updatedAtDate { return updatedAtDate }
             return FlexibleISO8601.parse(votedAt) ?? FlexibleISO8601.parse(updatedAt)
         }
+
+        /// The vote, or nil when the object names none. One with no time is a vote all the same: its `votedAt` is nil,
+        /// never a made-up date.
+        var remoteVote: RemoteVote? {
+            feedback.flatMap(VoteType.init(apiValue:)).map { RemoteVote(vote: $0, votedAt: parsedVotedAt()) }
+        }
     }
 
     private struct SingleVoteWrapperDTO: Decodable {
@@ -295,11 +302,8 @@ enum BillVotesService {
 
         // 1) Direct DTO
         if let dto = try? decoder.decode(VoteDTO.self, from: data) {
-            if let raw = dto.feedback, let vote = VoteType(apiValue: raw), let votedAt = dto.parsedVotedAt() {
-                return .voted(RemoteVote(vote: vote, votedAt: votedAt))
-            }
             // Some backends return an object with billId but no vote when not voted.
-            return .notVoted
+            return dto.remoteVote.map(RemoteVoteState.voted) ?? .notVoted
         }
 
         // 2) Common wrapper
@@ -308,12 +312,8 @@ enum BillVotesService {
                 return .notVoted
             }
 
-            let dto = wrapped.vote ?? wrapped.item ?? wrapped.feedback
-            if let dto {
-                if let raw = dto.feedback, let vote = VoteType(apiValue: raw), let votedAt = dto.parsedVotedAt() {
-                    return .voted(RemoteVote(vote: vote, votedAt: votedAt))
-                }
-                return .notVoted
+            if let dto = wrapped.vote ?? wrapped.item ?? wrapped.feedback {
+                return dto.remoteVote.map(RemoteVoteState.voted) ?? .notVoted
             }
         }
 
@@ -360,15 +360,10 @@ enum BillVotesService {
             guard let billId = (dto.billId?.trimmingCharacters(in: .whitespacesAndNewlines)), !billId.isEmpty else {
                 continue
             }
-            guard let voteStr = dto.feedback, let vote = VoteType(apiValue: voteStr) else {
+            guard let vote = dto.remoteVote else {
                 continue
             }
-            guard let votedAt = dto.parsedVotedAt() else {
-                // If server omits votedAt, treat as notVoted rather than manufacturing timestamps.
-                result[billId] = .notVoted
-                continue
-            }
-            result[billId] = .voted(RemoteVote(vote: vote, votedAt: votedAt))
+            result[billId] = .voted(vote)
         }
 
         return result

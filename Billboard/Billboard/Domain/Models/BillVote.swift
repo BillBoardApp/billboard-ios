@@ -131,7 +131,8 @@ extension VoteState {
 /// A cached "voted" record.
 nonisolated struct BillVote: Codable, Hashable, Sendable {
     let vote: VoteType
-    let votedAt: Date
+    /// When the vote was cast, or nil when the server stored it without a time (`BillVotesService.RemoteVote`).
+    let votedAt: Date?
     let cachedAt: Date
 }
 

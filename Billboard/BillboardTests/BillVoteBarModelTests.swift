@@ -462,6 +462,22 @@ final class BillVoteBarModelTests: XCTestCase {
         XCTAssertEqual(lastYear.accessibilityLabel, "You voted Nay on March 4, 2025")
     }
 
+    /// The stamp's date is the held row's, else the bill's. A row the server stored without a time never carries the time
+    /// of another vote.
+    func testTheStampsDateIsNeverAnotherVotes() {
+        let rowTime = Self.date(2026, 10, 17)
+        let billTime = Self.date(2026, 10, 3)
+        func shown(_ held: VoteType?, _ heldVotedAt: Date?, _ billVote: UserVote?) -> Date? {
+            BillVoteBarModel.shownVoteDate(held: held, heldVotedAt: heldVotedAt, billVote: billVote, billVotedAt: billTime)
+        }
+        XCTAssertEqual(shown(.yea, rowTime, .yea), rowTime)
+        XCTAssertEqual(shown(.nay, rowTime, .yea), rowTime)
+        XCTAssertEqual(shown(nil, nil, .yea), billTime, "only the bill holds the vote")
+        XCTAssertEqual(shown(.yea, nil, .yea), billTime, "the same vote, timed on this device")
+        XCTAssertNil(shown(.nay, nil, .yea), "the time of the Yea is not the Nay's")
+        XCTAssertNil(shown(.abstain, nil, nil))
+    }
+
     /// The first focus after a vote reads "You voted Yea on October 17."; after a change "Your vote is now Nay.".
     func testTheStampsOneTimeLabels() {
         XCTAssertEqual(stamp(.yea, votedAt: Self.date(2026, 10, 17)).committedLabel(isChange: false), "You voted Yea on October 17.")
