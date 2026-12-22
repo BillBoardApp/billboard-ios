@@ -373,7 +373,7 @@ final class RecentActionsStore: ObservableObject {
     /// For `row`: the vote the reader holds on its bill on this device, found by companion group with a vote not saved
     /// yet included (`BillsStore.heldVote(forBillGUID:)`), else the server's; and Watching from the profile's watches
     /// and the loaded bills of any member (`localWatch`), else the server's while the account's follows are not known
-    /// (`followsAreKnown`: the profile has loaded from the server without an error).
+    /// (`followsAreKnown`: `NotificationsView.followsAreKnown(userStore:)`).
     static func shown(_ row: RecentAction, billsStore: BillsStore, watchedGUIDs: [String], followsAreKnown: Bool) -> Shown {
         Shown(
             vote: row.shownVote(localVote: billsStore.heldVote(forBillGUID: row.billGuid)),

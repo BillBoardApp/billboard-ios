@@ -39,6 +39,12 @@ final class UserStore: ObservableObject {
     @Published private(set) var hasLoadedCompliance: Bool = false
     @Published private(set) var isLoading: Bool = false
     @Published private(set) var hasRefreshedOnce: Bool = false
+    /// Whether `profile` is the account's: a refresh loaded it, or it is the copy saved on the device. False before
+    /// that and after a refresh that failed, whose profile may be the account's id with no follows, until one works.
+    /// A save that fails leaves it alone, though it can set `errorMessage`, and so does a cancelled refresh (UX-48).
+    @Published private(set) var isProfileLoaded: Bool = false
+    /// What the last failed load or save says, except the saves that only their control reports (`logFailure`). Whether
+    /// the profile loaded is `isProfileLoaded`.
     @Published private(set) var errorMessage: String?
     /// True while "Where do you vote?" (`LocationSetupView`) is on screen. The profile has a location
     /// as soon as the district is saved, before the success panel's Continue, so the root keeps the
@@ -127,6 +133,7 @@ final class UserStore: ObservableObject {
             let session = try await Amplify.Auth.fetchAuthSession()
             guard session.isSignedIn else {
                 setProfile(.placeholder(), persist: false)
+                isProfileLoaded = false
                 #if DEBUG
                 print("[UserStore] not signed in; using placeholder profile")
                 #endif
@@ -141,6 +148,7 @@ final class UserStore: ObservableObject {
             let base = UserProfileMapper.baseProfile(userId: currentUser.userId, attributes: attributes)
             if profile.id.trimmedNonEmpty != base.id.trimmedNonEmpty {
                 setProfile(base, persist: false)
+                isProfileLoaded = false
             }
 
             await refreshComplianceStatus()
@@ -152,6 +160,7 @@ final class UserStore: ObservableObject {
                 // Leaving the screen mid-load is not a failure, nor a finished refresh (APPF-22).
                 isFinished = !APIErrorResponse.isCancellation(error)
                 guard isFinished else { return }
+                isProfileLoaded = false
                 setUserFacingError(
                     "Could not load your preferences right now.",
                     debug: error,
@@ -204,6 +213,7 @@ final class UserStore: ObservableObject {
         } catch {
             isFinished = !APIErrorResponse.isCancellation(error)
             guard isFinished else { return }
+            isProfileLoaded = false
             setUserFacingError(
                 "Could not load your profile right now.",
                 debug: error,
@@ -234,6 +244,7 @@ final class UserStore: ObservableObject {
         let base = UserProfileMapper.baseProfile(userId: userId, attributes: attributes)
         if profile.id.trimmedNonEmpty != base.id.trimmedNonEmpty {
             setProfile(base, persist: false)
+            isProfileLoaded = false
         }
         await refreshComplianceStatus()
 
@@ -244,6 +255,7 @@ final class UserStore: ObservableObject {
             // Leaving the screen mid-load is not a failure, nor a finished refresh (APPF-22).
             isFinished = !APIErrorResponse.isCancellation(error)
             guard isFinished else { return }
+            isProfileLoaded = false
             setUserFacingError(
                 "Could not load your preferences right now.",
                 debug: error,
@@ -289,6 +301,7 @@ final class UserStore: ObservableObject {
         errorMessage = nil
         isLoading = false
         hasRefreshedOnce = false
+        isProfileLoaded = false
         hasLoadedPreferences = false
         isCompletingOnboarding = false
     }
@@ -308,6 +321,7 @@ final class UserStore: ObservableObject {
         setProfile(cached, persist: false)
         errorMessage = nil
         hasRefreshedOnce = true
+        isProfileLoaded = true
 
         if let cachedAdultStatus = cachedAdultStatus(for: normalizedUserId) {
             compliance = ComplianceSnapshot(
@@ -1070,7 +1084,7 @@ final class UserStore: ObservableObject {
     }
 
     /// A failed save in the debug log only. Watch, Follow and the bill types leave `errorMessage` alone: the control
-    /// that started the save says it failed, and Updates reads `errorMessage` as "the profile didn't load" (UX-48).
+    /// that started the save says it failed (UX-48).
     private func logFailure(_ error: Error, context: String) {
         #if DEBUG
         print("[UserStore] \(context): \(PreferencesService.debugString(for: error))")
@@ -1103,9 +1117,11 @@ extension UserStore {
         return true
     }
 
-    /// A refresh set the follows from the server (`hasLoadedPreferences`); the archive takes those the cached list names.
+    /// A refresh set the follows from the server (`hasLoadedPreferences`), so the profile is the account's
+    /// (`isProfileLoaded`); the archive takes those the cached list names.
     private func didLoadPreferences() {
         hasLoadedPreferences = true
+        isProfileLoaded = true
         archiveFollowedMembersFromCachedManifest()
     }
 

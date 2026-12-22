@@ -283,10 +283,11 @@ extension NotificationsView {
         publisher.receive(on: DispatchQueue.main)
     }
 
-    /// Whether the account's watches are known on this device: the profile has loaded from the server without an
-    /// error (the rule `followsSomething` uses). Until then a row's Watching may come from the server.
+    /// Whether the account's watches and follows are known on this device (`UserStore.isProfileLoaded`): the profile
+    /// loaded, or is the copy saved on the device, and no load has failed since. Until then a row's Watching may come
+    /// from the server. A save that failed, such as a district's or the topics', changes nothing here (UX-48).
     static func followsAreKnown(userStore: UserStore) -> Bool {
-        userStore.hasRefreshedOnce && userStore.errorMessage == nil
+        userStore.isProfileLoaded
     }
 
     /// Clear all shows only over rows.
@@ -340,14 +341,10 @@ extension NotificationsView {
     static let weeklyBriefHowToGetOne = "Follow topics or members to get a Weekly Brief."
 
     /// Whether the account follows something a brief is built from (`WeeklyDigestStore.followsSomething`). The
-    /// profile's follows count once they are the account's: a finished profile load without an error, or the copy
-    /// saved on the device (the rule `UserStore.lacksLocationAfterRefresh` uses). A first launch whose preferences
+    /// profile's follows count once they are the account's (`followsAreKnown`). A first launch whose preferences
     /// request failed has the account's id and no follows, and that person may follow topics.
     static func followsSomething(userStore: UserStore) -> Bool {
-        WeeklyDigestStore.followsSomething(
-            userStore.profile,
-            followsAreKnown: userStore.hasRefreshedOnce && userStore.errorMessage == nil
-        )
+        WeeklyDigestStore.followsSomething(userStore.profile, followsAreKnown: followsAreKnown(userStore: userStore))
     }
 
     /// Whether the person has voted, from the Civic Score's Bills voted (`totalVotes`, server read or this user's
@@ -362,7 +359,7 @@ extension NotificationsView {
     static func isBriefExpected(userStore: UserStore, civicScoreStore: CivicScoreStore) -> Bool {
         WeeklyDigestStore.isBriefExpected(
             for: userStore.profile,
-            followsAreKnown: userStore.hasRefreshedOnce && userStore.errorMessage == nil,
+            followsAreKnown: followsAreKnown(userStore: userStore),
             hasVoted: hasVoted(civicScoreStore: civicScoreStore)
         )
     }
