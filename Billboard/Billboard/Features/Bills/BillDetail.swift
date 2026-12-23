@@ -1447,7 +1447,7 @@ private struct BillDetailContent: View {
                 // Actions (deduped timeline)
                 BillActionsSection(bill: bill)
 
-                // Source: the bill on GovInfo
+                // Source: the bill on Congress.gov, or on GovInfo.gov when it carries no address
                 BillLinkSection(bill: bill)
             }
             .padding(.bottom, BillboardStyle.Space.s)

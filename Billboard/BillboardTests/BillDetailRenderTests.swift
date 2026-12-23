@@ -1567,7 +1567,8 @@ final class BillDetailRenderTests: XCTestCase {
                 why: "Lawmakers say the program has grown fast and it is hard to see which projects deliver."
             ),
             storedAt: storedAt,
-            link: "https://www.govinfo.gov/app/details/BILLS-119hr1234ih",
+            // The bill's page on Congress.gov, as the server sends it.
+            link: "https://www.congress.gov/bill/119th-congress/house-bill/1234/text",
             // As Congress.gov stores them: newest first, within a day too.
             actions: [
                 Bill.BillAction(actionCode: nil, actionDate: "2026-10-14", text: "Subcommittee hearings held.", type: "Committee", sourceSystem: nil, committees: nil),
@@ -2101,7 +2102,45 @@ final class BillDetailRenderTests: XCTestCase {
         XCTAssertFalse(actionsText.contains("1. "), "no numbering: \(actionsText)")
 
         let source = AccessibilityTreeText.text(of: onDocument(BillLinkSection(bill: bill)))
-        XCTAssertEqual(source, "Source | View on GovInfo.gov")
+        XCTAssertEqual(source, "Source | View on Congress.gov")
+    }
+
+    /// Source's link says where it goes, on the page and to VoiceOver: Congress.gov for the address the server sends,
+    /// GovInfo.gov for a bill without one. Another site, a look-alike too, is named by its own address, never as one of
+    /// the two, and an address without a site shows no link.
+    func testTheSourceLinkSaysWhereItGoes() throws {
+        for (address, title) in [
+            ("https://www.congress.gov/bill/119th-congress/house-bill/1234/text", "View on Congress.gov"),
+            ("https://congress.gov/bill/119th-congress/house-bill/1234", "View on Congress.gov"),
+            ("HTTPS://WWW.CONGRESS.GOV/bill/119th-congress/house-bill/1234", "View on Congress.gov"),
+            ("https://www.govinfo.gov/app/details/BILLS-119hr1234ih", "View on GovInfo.gov"),
+            ("https://www.senate.gov/legislative/", "www.senate.gov"),
+            ("https://notcongress.gov/bill/1", "notcongress.gov"),
+            ("https://www.congress.gov.example.com/bill/1", "www.congress.gov.example.com"),
+            ("https://www.congress.gov@example.com/bill/1", "example.com"),
+            ("https://example.com/www.congress.gov", "example.com")
+        ] {
+            XCTAssertEqual(BillLinkSection.linkTitle(for: try XCTUnwrap(URL(string: address))), title, address)
+            XCTAssertEqual(sourceText(link: address), "Source | \(title)", address)
+        }
+        for address in [nil, "", "  "] as [String?] {
+            XCTAssertEqual(sourceText(link: address), "Source | View on GovInfo.gov", "from the guid")
+        }
+        XCTAssertEqual(sourceText(link: "/bill/119th-congress/house-bill/1234"), "", "no site to name")
+    }
+
+    /// What Source reads for a bill with this address.
+    private func sourceText(link: String?) -> String {
+        let bill = Bill(
+            title: "Clean Energy Reporting Act",
+            category: "Energy",
+            soWhat: "",
+            link: link,
+            billStatus: .new,
+            guid: "BILLS-119hr1234ih",
+            userVoted: false
+        )
+        return AccessibilityTreeText.text(of: onDocument(BillLinkSection(bill: bill)))
     }
 
     // MARK: How Congress voted
@@ -3680,7 +3719,7 @@ final class BillDetailRenderTests: XCTestCase {
                 BillYourVoteSection.title, BillYourVoteSection.notVotedText, BillYourVoteSection.privacyText, BillWatchCopy.rowTitle,
                 Self.sealedNotVoted, BillVoteReasonsSection.title, VoteResultsFormatting.reasonsSealedText,
                 BillOfficialVotesSection.title, "House: 231 Yea, 196 Nay",
-                BillCommitteesSection.title, BillActionsSection.title, BillLinkSection.title, BillLinkSection.linkTitle
+                BillCommitteesSection.title, BillActionsSection.title, BillLinkSection.title, "View on Congress.gov"
             ], in: before, "before the vote")
             for gone in [AfterVoteCopy.title, BillDetail.doneTitle, "Vote saved", "Watch for changes", "Not voted yet"] {
                 XCTAssertNil(position(of: gone, in: before), "\(gone) before the vote: \(before)")
@@ -4049,7 +4088,7 @@ final class BillDetailRenderTests: XCTestCase {
                 let scroll = try XCTUnwrap(pageScrollView(in: host.window))
                 scroll.setContentOffset(CGPoint(x: 0, y: scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom), animated: false)
                 host.run(0.4)
-                let link = try XCTUnwrap(host.frame(of: BillLinkSection.linkTitle))
+                let link = try XCTUnwrap(host.frame(of: "View on Congress.gov"))
                 let panelAtEnd = try XCTUnwrap(host.frame(ofIdentifier: BillVoteBarModel.identifier(for: .yea))).minY - BillVoteBar.panelPadding
                 XCTAssertLessThanOrEqual(link.maxY, panelAtEnd, "\(size): the last line ends above the panel")
                 XCTAssertGreaterThan(link.maxY, panelAtEnd - 40, "\(size): and not far above it (no spacer)")

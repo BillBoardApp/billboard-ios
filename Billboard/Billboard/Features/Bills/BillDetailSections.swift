@@ -643,13 +643,25 @@ struct BillSummarySection: View {
 
 // MARK: - Source, Committees, Actions
 
-/// Source (spec 4.34): the text link "View on GovInfo.gov", in ink and underlined, at the end of the page.
+/// Source (spec 4.34): a text link that says where it goes, "View on Congress.gov" or "View on GovInfo.gov", in ink and
+/// underlined, at the end of the page.
 struct BillLinkSection: View {
     let bill: Bill
     var showsRule = true
 
     static let title = "Source"
-    static let linkTitle = "View on GovInfo.gov"
+
+    /// The link's words, from the address it opens: the server sends the bill's page on Congress.gov, and a bill
+    /// without an address opens GovInfo.gov (`billLinkURL`). An address on any other site shows that site's own name
+    /// ("www.senate.gov"), which is true and needs no words of ours. Nil for an address with no site to name.
+    static func linkTitle(for url: URL) -> String? {
+        guard let host = url.host()?.lowercased().trimmedNonEmpty else { return nil }
+        for (site, title) in [("congress.gov", "View on Congress.gov"), ("govinfo.gov", "View on GovInfo.gov")]
+        where host == site || host.hasSuffix(".\(site)") {
+            return title
+        }
+        return host
+    }
 
     private var billLinkURL: URL? {
         if let link = bill.link?.trimmingCharacters(in: .whitespacesAndNewlines), !link.isEmpty {
@@ -662,17 +674,17 @@ struct BillLinkSection: View {
     }
 
     var body: some View {
-        if let billLinkURL {
+        if let billLinkURL, let linkTitle = Self.linkTitle(for: billLinkURL) {
             RecordSection(Self.title, showsRule: showsRule) {
                 Link(destination: billLinkURL) {
                     HStack(alignment: .firstTextBaseline, spacing: BillboardStyle.Space.xs) {
-                        Text(Self.linkTitle)
+                        Text(linkTitle)
                         Image(systemName: "arrow.up.right")
                             .accessibilityHidden(true)
                     }
                 }
                 .buttonStyle(BillboardButtonStyle(kind: .textLink))
-                .accessibilityLabel(Self.linkTitle)
+                .accessibilityLabel(linkTitle)
             }
         }
     }
