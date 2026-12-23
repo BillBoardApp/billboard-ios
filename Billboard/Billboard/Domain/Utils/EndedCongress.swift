@@ -93,8 +93,11 @@ nonisolated enum EndedCongress {
     }
 
     /// "Passed the House only." or "Passed the Senate only.": how far a bill with the note got, from its actions (a
-    /// passage in one chamber, codes 8000 and 17000, and nothing sent to the President). Only from February 1 of the
-    /// end year, when the note shows for a passed bill; nil otherwise.
+    /// passage in the chamber it started in and none in the other, codes 8000 and 17000, and nothing sent to the
+    /// President). Only from February 1 of the end year, when the note shows for a passed bill; nil otherwise.
+    ///
+    /// The second chamber's passage alone gives no line. The server keeps the newest 250 actions of a bill, so on a
+    /// long record the first chamber's can be missing, and "Passed the Senate only." on a House bill would be false.
     static func oneChamberLine(for record: Record, at now: Date) -> String? {
         guard let congress = record.congress, now >= passedHoldTime(ofCongress: congress),
               note(for: record, at: now) != nil else { return nil }
@@ -104,10 +107,15 @@ nonisolated enum EndedCongress {
         }
         guard !reachedThePresident else { return nil }
         let codes = Set(record.actions.map { trimmed($0.actionCode) })
-        switch (codes.contains(housePassageCode), codes.contains(senatePassageCode)) {
-        case (true, false): return "Passed the House only."
-        case (false, true): return "Passed the Senate only."
-        default: return nil
+        let onlyChamber = PassedChamber.only(
+            typeCode: record.typeCode,
+            passedHouse: codes.contains(housePassageCode),
+            passedSenate: codes.contains(senatePassageCode)
+        )
+        switch onlyChamber {
+        case .house: return "Passed the House only."
+        case .senate: return "Passed the Senate only."
+        case nil: return nil
         }
     }
 
