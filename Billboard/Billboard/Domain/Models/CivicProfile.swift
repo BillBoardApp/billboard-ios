@@ -49,12 +49,12 @@ enum CivicProfileAxis: String, CaseIterable, Codable, Hashable {
         areSidesSwapped ? wireLowLabel : wireHighLabel
     }
 
-    /// Both words in the order they are shown, under the title in a table: "Community / Individual".
+    /// Both words in the order they are shown, under the title in a table: "Shared / Individual".
     var endWords: String {
         "\(leftLabel) / \(rightLabel)"
     }
 
-    /// The theme's line in the chart explanation: "Responsibility: Community (1) to Individual (10)".
+    /// The theme's line in the chart explanation: "Responsibility: Shared (1) to Individual (10)".
     var explanation: String {
         "\(title): \(leftLabel) (1) to \(rightLabel) (10)"
     }
@@ -73,30 +73,34 @@ enum CivicProfileAxis: String, CaseIterable, Codable, Hashable {
         }
     }
 
-    /// The word at the wire's low end (a value of 0). Private: what is shown is `leftLabel` and `rightLabel`.
+    /// The words at the wire's low end (a value of 0). Private: what is shown is `leftLabel` and `rightLabel`.
+    ///
+    /// Five themes' words were made plainer by a project decision of 2026-12-22, so that both ends read as fair. Each
+    /// says what the server scores at that end; the sides, the scores and the wire keys did not change.
     private var wireLowLabel: String {
         switch self {
         case .individualVsCommunity: return "Individual"
-        case .localVsFederal: return "Local"
-        case .freeMarketVsRegulated: return "Free Market"
+        case .localVsFederal: return "State or local"
+        case .freeMarketVsRegulated: return "Fewer rules"
         // UX-40 L4a: the rubric's own meaning (keeps or restores existing institutions and practices), not a
         // partisan-coded word. The wire key `traditionalVsProgressive` stays.
         case .traditionalVsProgressive: return "Keep as is"
-        case .interventionistVsRestrained: return "Restrained"
-        case .privacyVsSecurity: return "Privacy"
+        case .interventionistVsRestrained: return "Less involved"
+        case .privacyVsSecurity: return "Keep it private"
         }
     }
 
-    /// The word at the wire's high end (a value of 1).
+    /// The words at the wire's high end (a value of 1).
     private var wireHighLabel: String {
         switch self {
-        case .individualVsCommunity: return "Community"
+        case .individualVsCommunity: return "Shared"
         case .localVsFederal: return "Federal"
-        case .freeMarketVsRegulated: return "Regulated"
+        case .freeMarketVsRegulated: return "More rules"
         // UX-40 L4a: the rubric's own meaning (changes or modernizes them).
         case .traditionalVsProgressive: return "Change"
-        case .interventionistVsRestrained: return "Intervene"
-        case .privacyVsSecurity: return "Security"
+        case .interventionistVsRestrained: return "More involved"
+        // Not "Security", which could be read as keeping data safe, the opposite of what this end measures.
+        case .privacyVsSecurity: return "Share it for safety"
         }
     }
 }

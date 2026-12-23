@@ -132,6 +132,6 @@ the rule is. [docs/README.md](docs/README.md) explains the prefixes.
 ## Congress member civic profile
 
 Member profiles (House and Senate) show the civic profile as six theme bars from `GET /congress-member-civic-profile?bioguideId={id}`.
-Each bar has a title and a word at each end. The app shows four of the six themes the other way round from the values the
+Each bar has a title and words at each end. The app shows four of the six themes the other way round from the values the
 server sends; `CivicProfileAxis` is the one place that decides a theme's title and sides, here and on Profile.
 When the profile cannot be loaded, the card says official vote data is not available.
