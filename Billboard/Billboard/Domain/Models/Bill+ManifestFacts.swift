@@ -47,17 +47,13 @@ nonisolated extension Bill {
 nonisolated enum PassedChamber: String, Sendable {
     case house
     case senate
-}
 
-nonisolated extension BillsManifestItem.Facts {
-    /// The chamber that passed a bill of type `typeCode` ("hr", "sjres") when only one has (UX-38), from `facts`'
-    /// passage days. The House takes up a House bill, joint or concurrent resolution first and the Senate a Senate one,
-    /// so the second chamber's day means both passed it: a House bill with `passedHouseOn` alone is `.house`, and with
-    /// `passedSenateOn` it passed both, so nil, whatever else it holds; a Senate bill likewise. Nil for a simple
-    /// resolution (H.Res., S.Res.: one chamber's own), an unknown type and no passage day.
-    static func oneChamberPassage(typeCode: String?, facts: BillsManifestItem.Facts?) -> PassedChamber? {
-        let passedHouse = hasDay(facts?.passedHouseOn)
-        let passedSenate = hasDay(facts?.passedSenateOn)
+    /// The chamber that passed a measure of type `typeCode` ("hr", "sjres") when only one has, from the passages known.
+    /// The House takes up a House bill, joint or concurrent resolution first and the Senate a Senate one, so the second
+    /// chamber's passage means both passed it, also when the first's is not known: a House bill known to have passed the
+    /// House alone is `.house`, and one the Senate passed is nil; a Senate bill likewise. Nil for a simple resolution
+    /// (H.Res., S.Res.: one chamber's own), an unknown type and no passage.
+    static func only(typeCode: String?, passedHouse: Bool, passedSenate: Bool) -> PassedChamber? {
         switch typeCode {
         case "hr", "hjres", "hconres":
             return passedHouse && !passedSenate ? .house : nil
@@ -66,6 +62,14 @@ nonisolated extension BillsManifestItem.Facts {
         default:
             return nil
         }
+    }
+}
+
+nonisolated extension BillsManifestItem.Facts {
+    /// The chamber that passed a bill of type `typeCode` when only one has (UX-38), from `facts`' passage days
+    /// (`PassedChamber.only`).
+    static func oneChamberPassage(typeCode: String?, facts: BillsManifestItem.Facts?) -> PassedChamber? {
+        PassedChamber.only(typeCode: typeCode, passedHouse: hasDay(facts?.passedHouseOn), passedSenate: hasDay(facts?.passedSenateOn))
     }
 
     /// A passage day is set: any text but blanks (the server writes YYYY-MM-DD, or leaves the day out).

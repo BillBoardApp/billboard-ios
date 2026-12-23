@@ -400,6 +400,43 @@ final class EndedCongressTests: XCTestCase {
         XCTAssertEqual(host.label(ofIdentifier: BillFrontMatter.endedNoteIdentifier), "Passed the House only. \(Self.billNote)", "one element")
     }
 
+    /// The Senate votes on a House bill only once the House has passed it, so a House bill with only the Senate's passage
+    /// stored passed both: the House's is among the older actions the server dropped. The page says nothing of how far it
+    /// got, never "Passed the Senate only.", and a Senate bill with only the House's passage likewise.
+    func testTheSecondChambersPassageAloneIsNotOneChamber() {
+        let secondChamberAlone: [(type: String, note: String, passage: Bill.BillAction)] = [
+            ("hr", Self.billNote, senatePassage),
+            ("hjres", Self.jointResolutionNote, senatePassage),
+            ("s", Self.billNote, housePassage),
+            ("sjres", Self.jointResolutionNote, housePassage)
+        ]
+        for (type, note, passage) in secondChamberAlone {
+            for status in [BillStatus.passed, .failed, .updated] {
+                let measure = bill(type, status, actions: [passage])
+                XCTAssertNil(measure.oneChamberLine(at: Self.februaryFirst), "\(type) \(status)")
+                XCTAssertEqual(BillFrontMatter.Content(bill: measure, now: Self.februaryFirst).endedLines, [note], "\(type) \(status)")
+            }
+        }
+
+        // The chamber it started in, alone, still says so.
+        XCTAssertEqual(bill("hjres", .passed, actions: [housePassage]).oneChamberLine(at: Self.februaryFirst), "Passed the House only.")
+        XCTAssertEqual(bill("sjres", .passed, actions: [senatePassage]).oneChamberLine(at: Self.februaryFirst), "Passed the Senate only.")
+    }
+
+    /// The same for a companion group's lead, whose line the group's page shows.
+    func testAGroupsLeadWithTheSecondChambersPassageAloneHasNoLine() {
+        let house = "BILLS-119hr12"
+        let senate = "BILLS-119s12"
+        let group = BillCompanionGroup(primaryGuid: house, memberGuids: [house, senate], relationship: "identical")
+        let page = bill("hr", .new)
+        let lead = CompanionGroupIndex(groups: [group]).statusLead(
+            for: group, memberBills: [page, bill("s", .passed, actions: [housePassage])], now: Self.februaryFirst
+        )
+        let content = BillFrontMatter.Content(bill: page, companion: BillCompanionDisplay(group: group, statusLead: lead), now: Self.februaryFirst)
+        XCTAssertEqual(content.companionLead, "S. 12", "precondition: the Senate bill leads")
+        XCTAssertEqual(content.endedLines, [Self.billNote])
+    }
+
     /// The note and the long stamp at AX5: they wrap, never truncate, and the page grows.
     func testTheEndedFrontMatterGrowsAtAccessibilitySizes() throws {
         let ended = BillFrontMatter(BillFrontMatter.Content(bill: bill("hr", .updated, title: "Clean Energy Reporting Act"), now: Self.noon))
