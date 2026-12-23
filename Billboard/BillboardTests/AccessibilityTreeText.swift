@@ -199,6 +199,25 @@ enum AccessibilityTreeText {
             return activated
         }
 
+        /// Swipes up or down on the first adjustable element labelled exactly `label`, as VoiceOver does, then runs the
+        /// view for `settle`. False when there is no such element or it is not adjustable.
+        @discardableResult
+        func adjust(_ label: String, up: Bool, settle: TimeInterval = 0.05) -> Bool {
+            var seen = Set<ObjectIdentifier>()
+            guard let element = AccessibilityTreeText.element(labelled: label, in: controller.view, seen: &seen, depth: 0),
+                  element.accessibilityTraits.contains(.adjustable) else { return false }
+            if up { element.accessibilityIncrement() } else { element.accessibilityDecrement() }
+            run(settle)
+            return true
+        }
+
+        /// The accessibility value of the first element labelled exactly `label`, or nil when there is none or it has no
+        /// value.
+        func value(of label: String) -> String? {
+            var seen = Set<ObjectIdentifier>()
+            return AccessibilityTreeText.element(labelled: label, in: controller.view, seen: &seen, depth: 0)?.accessibilityValue
+        }
+
         /// The accessibility traits of the first element labelled exactly `label`, or nil when there is none
         /// (for the header and selected traits).
         func traits(of label: String) -> UIAccessibilityTraits? {

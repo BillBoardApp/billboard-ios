@@ -22,7 +22,8 @@ struct BillStatsHeatMapSection: View {
 
     @State private var level: VoterMapLevel = .national
     @State private var geometry: VoterMapGeometry?
-    @State private var selectedRegionID: String?
+    /// The region tapped, or where VoiceOver is on the map (`VoterMapStops`).
+    @State private var stop: VoterMapStops.Stop?
     @State private var isLoadingGeometry = false
     @State private var mapError: String?
 
@@ -110,11 +111,23 @@ struct BillStatsHeatMapSection: View {
     }
 
     private var selection: VoterMapSelection? {
-        guard let selectedRegionID,
+        guard case .region(let selectedRegionID)? = stop,
               let stat = statsByRegion[selectedRegionID] else {
             return nil
         }
         return VoterMapSelection(stat: stat, minDecisionVotes: minDecisionVotes)
+    }
+
+    private var stops: VoterMapStops {
+        VoterMapStops(stats: statsByRegion.values, minDecisionVotes: minDecisionVotes)
+    }
+
+    /// What VoiceOver reads as the map's value: the selected region's result, or how many regions have none to show.
+    private var spokenValue: String {
+        if stop == .notShown {
+            return VoteResultsFormatting.mapNotShownText(count: stops.notShownCount)
+        }
+        return selection?.spokenText ?? "No region selected"
     }
 
     var body: some View {
@@ -179,7 +192,7 @@ struct BillStatsHeatMapSection: View {
             await loadGeometryIfNeeded()
         }
         .onChange(of: level) { _, _ in
-            selectedRegionID = nil
+            stop = nil
         }
     }
 
@@ -187,6 +200,9 @@ struct BillStatsHeatMapSection: View {
 
     /// The map on its plate (spec 3.9): `plate` fill, the slip radius and 10 pt inside, bleeding 10 pt past
     /// the document's gutter on each side so the map keeps its width.
+    ///
+    /// For VoiceOver it is one adjustable element: a swipe up or down goes to the next region with a result or the one
+    /// before (`VoterMapStops`), and selects it as a tap does.
     private func plate(_ geometry: VoterMapGeometry) -> some View {
         VoterChoroplethView(
             geometry: geometry,
@@ -194,11 +210,19 @@ struct BillStatsHeatMapSection: View {
             selectedRegionID: selection?.regionId,
             highlightedRegionIDs: highlightedRegionIDs,
             minDecisionVotes: minDecisionVotes,
-            onSelectRegion: { selectedRegionID = $0 }
+            onSelectRegion: { stop = $0.map(VoterMapStops.Stop.region) }
         )
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(level == .national ? "Map of verified voters by state" : "Map of verified voters by district")
-        .accessibilityValue(selection?.spokenText ?? "No region selected")
+        .accessibilityValue(spokenValue)
+        .accessibilityHint(level == .national ? VoteResultsFormatting.mapStatesHint : VoteResultsFormatting.mapDistrictsHint)
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: stop = stops.next(after: stop)
+            case .decrement: stop = stops.previous(before: stop)
+            @unknown default: break
+            }
+        }
         .frame(maxWidth: .infinity)
         .padding(Self.platePadding)
         .background(
