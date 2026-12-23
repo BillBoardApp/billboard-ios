@@ -117,7 +117,10 @@ struct RootView: View {
 
                     // 2. Fetch user attributes + preferences via fast-path
                     //    (skips redundant fetchAuthSession/getCurrentUser calls).
-                    let attributes = (try? await Amplify.Auth.fetchUserAttributes()) ?? []
+                    //    Attributes that could not be read are nil, not none: the location is among them.
+                    let attributes = await LaunchAttributes.read(isLocationKnown: userStore.isLocationKnown) {
+                        try await Amplify.Auth.fetchUserAttributes()
+                    }
                     await userStore.refresh(userId: userId, attributes: attributes)
 
                     // 3. A sign-up age answer the server has not recorded yet: resubmit it
@@ -345,6 +348,32 @@ struct SignedInGate: Equatable {
             return .locationSetup
         }
         return .tabs
+    }
+}
+
+/// The account's attributes at launch, which hold its state and district. For `ProfileLoadedTests`.
+enum LaunchAttributes {
+    /// Wait before each try, in seconds, as for the user ID (`RootView.resolveSignedInUserId`): a read can fail right
+    /// after sign-in.
+    static let delays: [TimeInterval] = [0, 0.3, 1]
+
+    /// Nil when they could not be read, or the task was cancelled. With the copy saved on the device
+    /// (`isLocationKnown`) one try is enough, as the copy keeps its location. Without it a new account would miss "Where
+    /// do you vote?" and the tour until the next launch, so the read is tried again.
+    static func read(
+        isLocationKnown: Bool,
+        sleep: (TimeInterval) async throws -> Void = AdultAnswerRetry.taskSleep,
+        fetch: () async throws -> [AuthUserAttribute]
+    ) async -> [AuthUserAttribute]? {
+        for delay in isLocationKnown ? Array(delays.prefix(1)) : delays {
+            do {
+                try await sleep(delay)
+            } catch {
+                return nil
+            }
+            if let attributes = try? await fetch() { return attributes }
+        }
+        return nil
     }
 }
 

@@ -43,6 +43,11 @@ final class UserStore: ObservableObject {
     /// that and after a refresh that failed, whose profile may be the account's id with no follows, until one works.
     /// A save that fails leaves it alone, though it can set `errorMessage`, and so does a cancelled refresh (UX-48).
     @Published private(set) var isProfileLoaded: Bool = false
+    /// Whether `profile` can tell that the account has no state or district: its attributes were read, or it is the copy
+    /// saved on the device. False while they could not be read, so an account with a location is not asked "Where do you
+    /// vote?", nor is a copy without its location saved for the next launch. Apart from `isProfileLoaded`, because the
+    /// follows come from another request, which may have worked.
+    @Published private(set) var isLocationKnown: Bool = false
     /// What the last failed load or save says, except the saves that only their control reports (`logFailure`). Whether
     /// the profile loaded is `isProfileLoaded`.
     @Published private(set) var errorMessage: String?
@@ -117,8 +122,7 @@ final class UserStore: ObservableObject {
     func refresh() async {
         isLoading = true
         errorMessage = nil
-        // A cancelled refresh did not finish: `shouldShowOnboarding` reads a finished one without an
-        // error as a loaded profile (APPF-22).
+        // A cancelled refresh did not finish: the launch screen waits for one that does (APPF-22).
         var isFinished = true
         defer {
             isLoading = false
@@ -134,6 +138,7 @@ final class UserStore: ObservableObject {
             guard session.isSignedIn else {
                 setProfile(.placeholder(), persist: false)
                 isProfileLoaded = false
+                isLocationKnown = false
                 #if DEBUG
                 print("[UserStore] not signed in; using placeholder profile")
                 #endif
@@ -149,6 +154,7 @@ final class UserStore: ObservableObject {
             if profile.id.trimmedNonEmpty != base.id.trimmedNonEmpty {
                 setProfile(base, persist: false)
                 isProfileLoaded = false
+                isLocationKnown = true
             }
 
             await refreshComplianceStatus()
@@ -198,6 +204,7 @@ final class UserStore: ObservableObject {
             }
             #endif
 
+            isLocationKnown = true
             setProfile(base.applying(summary))
             didLoadPreferences()
 
@@ -226,11 +233,13 @@ final class UserStore: ObservableObject {
     /// Fast-path refresh: accepts pre-fetched Cognito data so we skip the
     /// redundant fetchAuthSession / getCurrentUser / fetchUserAttributes calls
     /// that the full `refresh()` performs. Only the backend preferences call remains.
-    func refresh(userId: String, attributes: [AuthUserAttribute]) async {
+    ///
+    /// `attributes` is nil when they could not be read. The state and district are among them: the copy saved on the
+    /// device then keeps its own, and without a copy the location is not known (`isLocationKnown`).
+    func refresh(userId: String, attributes: [AuthUserAttribute]?) async {
         isLoading = true
         errorMessage = nil
-        // A cancelled refresh did not finish: `shouldShowOnboarding` reads a finished one without an
-        // error as a loaded profile (APPF-22).
+        // A cancelled refresh did not finish: the launch screen waits for one that does (APPF-22).
         var isFinished = true
         defer {
             isLoading = false
@@ -241,10 +250,12 @@ final class UserStore: ObservableObject {
         print("[UserStore] refresh(userId:attributes:) fast-path starting")
         #endif
 
-        let base = UserProfileMapper.baseProfile(userId: userId, attributes: attributes)
+        let isSavedCopy = attributes == nil && profile.id.trimmedNonEmpty == userId.trimmedNonEmpty
+        let base = isSavedCopy ? profile : UserProfileMapper.baseProfile(userId: userId, attributes: attributes ?? [])
         if profile.id.trimmedNonEmpty != base.id.trimmedNonEmpty {
             setProfile(base, persist: false)
             isProfileLoaded = false
+            isLocationKnown = attributes != nil
         }
         await refreshComplianceStatus()
 
@@ -280,6 +291,7 @@ final class UserStore: ObservableObject {
         }
         #endif
 
+        if attributes != nil { isLocationKnown = true }
         setProfile(base.applying(summary))
         didLoadPreferences()
 
@@ -302,6 +314,7 @@ final class UserStore: ObservableObject {
         isLoading = false
         hasRefreshedOnce = false
         isProfileLoaded = false
+        isLocationKnown = false
         hasLoadedPreferences = false
         isCompletingOnboarding = false
     }
@@ -322,6 +335,7 @@ final class UserStore: ObservableObject {
         errorMessage = nil
         hasRefreshedOnce = true
         isProfileLoaded = true
+        isLocationKnown = true
 
         if let cachedAdultStatus = cachedAdultStatus(for: normalizedUserId) {
             compliance = ComplianceSnapshot(
@@ -491,7 +505,8 @@ final class UserStore: ObservableObject {
     }
 
     private func persistCachedProfileIfPossible(_ profile: UserProfile) {
-        guard let userId = profile.id.trimmedNonEmpty else { return }
+        // The next launch takes the copy's location as the account's (`isLocationKnown`).
+        guard isLocationKnown, let userId = profile.id.trimmedNonEmpty else { return }
         let encoder = JSONEncoder()
         guard let data = try? encoder.encode(profile) else { return }
 
@@ -512,18 +527,19 @@ final class UserStore: ObservableObject {
         OnboardingGate.needsLocationSetup(profile)
     }
 
-    /// Only show onboarding once we have a successful refresh snapshot.
-    /// If refresh failed (for example, offline cold start), avoid forcing
+    /// Only show onboarding once the profile has loaded (`isProfileLoaded`) and its location was read
+    /// (`isLocationKnown`). If refresh failed (for example, offline cold start), avoid forcing
     /// users into account setup based on placeholder data.
     var shouldShowOnboarding: Bool {
         lacksLocationAfterRefresh && canPerformUserWrites
     }
 
-    /// A finished refresh without an error shows no state or district: `shouldShowOnboarding` without
+    /// The account's profile loaded and is known to have no state or district: `shouldShowOnboarding` without
     /// its write check. The root uses it for an account whose sign-up age answer has not reached the
-    /// server yet (`SignedInGate`): the server accepts that account's writes.
+    /// server yet (`SignedInGate`): the server accepts that account's writes. It does not read `errorMessage`, which a
+    /// save that failed sets too.
     var lacksLocationAfterRefresh: Bool {
-        hasRefreshedOnce && !isLoading && errorMessage == nil && needsOnboarding
+        hasRefreshedOnce && !isLoading && isProfileLoaded && isLocationKnown && needsOnboarding
     }
 
     /// Updates the Cognito-backed profile location fields.

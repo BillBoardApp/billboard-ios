@@ -1,3 +1,4 @@
+import Amplify
 import XCTest
 @testable import Billboard
 
@@ -43,11 +44,12 @@ final class ProfileLoadedTests: XCTestCase {
         return (UserStore(preferencesService: preferences, congressService: FakeCongressService()), userId)
     }
 
-    /// The account's refresh at launch; the account may write (an attested adult).
-    private func refresh(_ store: UserStore, _ userId: String) async {
+    /// The account's refresh at launch; the account may write (an attested adult). `attributes` hold its location, nil
+    /// when they could not be read.
+    private func refresh(_ store: UserStore, _ userId: String, attributes: [AuthUserAttribute]? = []) async {
         let me = Data(#"{"userId":"\#(userId)","adultStatus":"attested_adult","deletionStatus":"not_requested","canWrite":true}"#.utf8)
         await APIClient.$current.withValue(APIClient(transport: { _ in me })) {
-            await store.refresh(userId: userId, attributes: [])
+            await store.refresh(userId: userId, attributes: attributes)
         }
     }
 
@@ -145,6 +147,134 @@ final class ProfileLoadedTests: XCTestCase {
         preferences.loadError = Self.offline
         await refresh(user, userId)
         XCTAssertFalse(followsAreKnown(user))
+    }
+
+    // MARK: - "Where do you vote?"
+
+    /// Whether the account has no location is read from the loaded profile, not from the shared message: a save that
+    /// failed (the topics here) leaves an account with no location still lacking one.
+    func testAFailedSaveDoesNotHideAMissingLocation() async {
+        let preferences = LoadingPreferencesService()
+        let (user, userId) = makeUser(preferences)
+        await refresh(user, userId)
+        XCTAssertTrue(user.shouldShowOnboarding, "precondition: loaded, with no state or district")
+
+        preferences.saveError = Self.offline
+        do {
+            try await user.updateFollowedTopics(topics: ["Energy"], lifeAreas: [])
+            XCTFail("the save failed")
+        } catch {}
+        XCTAssertNotNil(user.errorMessage, "precondition")
+        XCTAssertTrue(user.lacksLocationAfterRefresh)
+        XCTAssertTrue(user.shouldShowOnboarding)
+    }
+
+    /// A first load that failed knows no location, and the next try clears the message as it starts. Cancelled (the
+    /// launch screen's Try again), it leaves no message and no profile, which must not look like an account to ask.
+    func testAFailedLoadNeverLooksLikeAMissingLocation() async {
+        let preferences = LoadingPreferencesService()
+        preferences.loadError = Self.offline
+        let (user, userId) = makeUser(preferences)
+        await refresh(user, userId)
+        XCTAssertFalse(user.lacksLocationAfterRefresh)
+
+        preferences.loadError = nil
+        preferences.hold = CancellableGate()
+        let retry = Task { await refresh(user, userId) }
+        for _ in 0..<10_000 where preferences.loads < 2 { await Task.yield() }
+        XCTAssertEqual(preferences.loads, 2, "precondition: the next try is out")
+        retry.cancel()
+        await retry.value
+        XCTAssertNil(user.errorMessage, "precondition: a cancelled load is not reported")
+        XCTAssertFalse(user.lacksLocationAfterRefresh, "nothing loaded, so nothing is known to be missing")
+        XCTAssertFalse(user.shouldShowOnboarding)
+
+        preferences.hold = nil
+        await refresh(user, userId)
+        XCTAssertTrue(user.shouldShowOnboarding, "the profile loaded, with no location")
+    }
+
+    /// The state and district are in the account's attributes. When those can't be read at launch, the copy saved on the
+    /// device keeps its location; without a copy the location is not known, so the account is not asked for one, and no
+    /// copy without it is saved for the next launch, not even by a later watch. The follows loaded all the same: Updates
+    /// knows them.
+    func testAttributesThatDidNotLoadAreNotAMissingLocation() async {
+        let preferences = LoadingPreferencesService()
+        let (earlier, userId) = makeUser(preferences)
+        await refresh(earlier, userId, attributes: [
+            AuthUserAttribute(.custom("state"), value: "VA"),
+            AuthUserAttribute(.custom("district"), value: "11")
+        ])
+        let user = UserStore(preferencesService: preferences, congressService: FakeCongressService())
+        user.prepareForRefreshBootstrap()
+        user.hydrateCachedProfileIfAvailable(userId: userId)
+        preferences.items = PreferencesMutations.watchItems(for: [Self.watched])
+        await refresh(user, userId, attributes: nil)
+        XCTAssertEqual([user.profile.state, user.profile.district], ["VA", "11"])
+        XCTAssertEqual(user.profile.watchedBillGUIDs, [Self.watched], "the follows are the server's")
+        XCTAssertTrue(followsAreKnown(user))
+        XCTAssertFalse(user.shouldShowOnboarding)
+
+        let (newPhone, otherId) = makeUser(preferences)
+        await refresh(newPhone, otherId, attributes: nil)
+        XCTAssertTrue(newPhone.hasRefreshedOnce, "precondition: the refresh finished")
+        XCTAssertEqual(newPhone.profile.watchedBillGUIDs, [Self.watched])
+        XCTAssertTrue(followsAreKnown(newPhone))
+        XCTAssertFalse(newPhone.lacksLocationAfterRefresh)
+        XCTAssertFalse(newPhone.shouldShowOnboarding)
+
+        let unwatched = await newPhone.removeWatch(guid: Self.watched)?.value
+        XCTAssertEqual(unwatched, true, "precondition: saved")
+        let (billsStore, _, scope) = await makeCompanionStore(bills: [], groups: [])
+        let shown = RecentActionsStore.shown(
+            RecentActionsStoreTests.row("r1", guid: Self.watched, watched: true),
+            billsStore: billsStore,
+            watchedGUIDs: newPhone.profile.watchedBillGUIDs,
+            followsAreKnown: followsAreKnown(newPhone)
+        )
+        XCTAssertFalse(shown.isWatched, "this device knows it is not watched")
+        XCTAssertFalse(NotificationsView.followsSomething(userStore: newPhone), "told how to get a Weekly Brief")
+        await settleBillsCache(scope: scope)
+
+        let nextLaunch = UserStore(preferencesService: preferences, congressService: FakeCongressService())
+        nextLaunch.hydrateCachedProfileIfAvailable(userId: otherId)
+        XCTAssertFalse(nextLaunch.hasRefreshedOnce, "no saved copy")
+
+        await refresh(newPhone, otherId)
+        XCTAssertTrue(newPhone.shouldShowOnboarding, "read now, and there is none")
+    }
+
+    /// A read that fails once at launch does not cost a new account "Where do you vote?": it is tried again, as the user
+    /// ID is. With a saved copy one try is enough. A cancelled launch stops trying.
+    func testTheLaunchReadsTheAttributesAgainUnlessACopyHasTheLocation() async {
+        func read(failures: Int, isLocationKnown: Bool = false, cancelledAt: TimeInterval? = nil) async -> (values: [String]?, waits: [TimeInterval], tries: Int) {
+            var waits: [TimeInterval] = []
+            var tries = 0
+            let attributes = await LaunchAttributes.read(isLocationKnown: isLocationKnown, sleep: { delay in
+                if delay == cancelledAt { throw CancellationError() }
+                waits.append(delay)
+            }, fetch: {
+                tries += 1
+                if tries <= failures { throw Self.offline }
+                return [AuthUserAttribute(.custom("state"), value: "VA")]
+            })
+            return (attributes?.map(\.value), waits, tries)
+        }
+        let first = await read(failures: 0)
+        XCTAssertEqual(first.values, ["VA"])
+        XCTAssertEqual(first.waits, [0], "no wait when it works")
+        let third = await read(failures: 2)
+        XCTAssertEqual(third.values, ["VA"])
+        XCTAssertEqual(third.waits, [0, 0.3, 1])
+        let never = await read(failures: 9)
+        XCTAssertNil(never.values, "not read is nil, not none")
+        XCTAssertEqual(never.tries, 3)
+        let copy = await read(failures: 9, isLocationKnown: true)
+        XCTAssertNil(copy.values)
+        XCTAssertEqual(copy.tries, 1)
+        let cancelled = await read(failures: 9, cancelledAt: 0.3)
+        XCTAssertNil(cancelled.values)
+        XCTAssertEqual(cancelled.tries, 1)
     }
 
     func testSignOutForgetsTheProfile() async {
