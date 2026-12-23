@@ -63,7 +63,7 @@ extension BillsStore {
         bill.isPriority || bill.matchesSubscribedInterests(profile)
     }
 
-    /// The loaded bills that have a row, which are the only rows read.
+    /// The loaded bills that have a row, which are the only rows read (`loadedCopies`).
     nonisolated static func loadedPassedRows(
         in manifestEntries: [ManifestEntry],
         followedBy profile: UserProfile,
@@ -71,16 +71,10 @@ extension BillsStore {
         billsByGuid: [String: Bill],
         billsByID: [UUID: Bill]
     ) -> LoadedPassedBills {
-        var candidates = Set(rowPositions.unindexed)
-        candidates.formUnion(billsByID.keys.compactMap { rowPositions.byBillID[$0] })
-        candidates.formUnion(billsByGuid.keys.compactMap { rowPositions.byBillID[UUID.deterministic(from: $0)] })
-
+        let copies = loadedCopies(in: manifestEntries, rowPositions: rowPositions, billsByGuid: billsByGuid, billsByID: billsByID)
         var passed: [PassedBill] = []
-        var loadedPositions = Set<Int>()
-        for position in candidates {
+        for (position, loaded) in copies {
             let entry = manifestEntries[position]
-            guard let loaded = loadedBill(for: entry, billsByGuid: billsByGuid, billsByID: billsByID) else { continue }
-            loadedPositions.insert(position)
             // The merge is most of the work and few bills need it: it takes its status, its topic, its life areas and
             // its members from the row and the copy, so a bill is on the list only when one of them could be.
             guard entry.placeholderBill.billStatus.isPassedOutcome || loaded.billStatus.isPassedOutcome,
@@ -89,7 +83,7 @@ extension BillsStore {
             guard bill.billStatus.isPassedOutcome, bill.matchesPriorityAwareSubscription(profile) else { continue }
             passed.append(PassedBill(position: position, date: bill.boardSortDate, bill: bill))
         }
-        return LoadedPassedBills(bills: passed, loadedPositions: loadedPositions)
+        return LoadedPassedBills(bills: passed, loadedPositions: Set(copies.keys))
     }
 
     /// The loaded bills the manifest lacks. They come after its `rowCount` rows, as in `searchableBills()`.

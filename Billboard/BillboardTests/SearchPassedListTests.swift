@@ -529,7 +529,7 @@ final class SearchPassedListTests: XCTestCase {
         let query = try XCTUnwrap(BillsSearch.Query("energy bill"))
         var found = 0
         let search = clock.measure {
-            found = index.results(for: query, version: store.searchVersion, companions: store.companionGroupIndex) { store.searchableBills() }.count
+            found = index.results(for: query, version: store.searchVersion, companions: store.companionGroupIndex) { store.searchableBillsByPosition() }.count
         }
         XCTAssertEqual(found, 5000)
         keepTimes("first draw \(first), 1,000 more \(letters), first search \(search)", name: "search-passed-20000-bills")
@@ -587,7 +587,7 @@ final class SearchPassedListTests: XCTestCase {
         }
     }
 
-    /// The results read every bill once per version of them. The Passed list doesn't read them: it reads the loaded bills
+    /// The results ask for the bills once per version of them. The Passed list doesn't read them: it reads the loaded bills
     /// once per version, and the manifest's passed rows once per manifest and what the person follows, so not after a
     /// vote or a watch.
     func testTheIndexReadsTheBillsOncePerVersion() throws {
@@ -600,7 +600,10 @@ final class SearchPassedListTests: XCTestCase {
         var (everyBillReads, rowReads, loadedReads) = (0, 0, 0)
         func results(_ text: String, _ version: BillsStore.SearchVersion) throws -> [String] {
             let query = try XCTUnwrap(BillsSearch.Query(text))
-            return index.results(for: query, version: version, companions: .empty) { everyBillReads += 1; return everyBill }.compactMap(\.guid)
+            return index.results(for: query, version: version, companions: .empty) {
+                everyBillReads += 1
+                return BillsStore.SearchableBills(rows: [], copies: [:], withoutRow: everyBill)
+            }.compactMap(\.guid)
         }
         func passed(_ version: BillsStore.SearchVersion, _ profile: UserProfile) -> [String] {
             index.passed(
