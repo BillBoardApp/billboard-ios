@@ -112,8 +112,7 @@ final class BillsTabFreshValuesTests: XCTestCase {
                     .environmentObject(billsStore)
                     .environmentObject(appState)
                     .environmentObject(userStore)
-                    .environmentObject(voteStore)
-                    .environmentObject(BillAlertsStore(alerts: [])),
+                    .environmentObject(voteStore),
                 size: scene.screen.bounds.size,
                 settle: 1.0,
                 scene: scene
@@ -276,8 +275,7 @@ final class BillsTabFreshValuesTests: XCTestCase {
                 .environmentObject(billsStore)
                 .environmentObject(appState)
                 .environmentObject(userStore)
-                .environmentObject(voteStore)
-                .environmentObject(BillAlertsStore(alerts: [])),
+                .environmentObject(voteStore),
             size: scene.screen.bounds.size,
             settle: 1.0,
             scene: scene

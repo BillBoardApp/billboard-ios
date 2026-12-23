@@ -32,6 +32,8 @@ struct BillBoardApp: App {
         let manifestCache = BillsManifestCache()
         BillsStore.earlierManifestCacheFoundAtLaunch = manifestCache.holdsEarlierCache()
         manifestCache.discardEarlierCachesInBackground()
+        // The hidden list of Congress action pushes that 1.3 and earlier kept.
+        StoredBillAlerts.removeAllInBackground()
         // Download my votes keeps its last export for a share sheet that reads it late; none can be reading one now.
         VoteExportFolder.standard.removeAll()
 

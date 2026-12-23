@@ -36,13 +36,11 @@ struct TabsBar: View {
         _recentActionsStore = StateObject(wrappedValue: RecentActionsStore(scope: userScope))
         _billsStore = StateObject(wrappedValue: BillsStore(cacheScope: userScope))
         _billVoteStore = StateObject(wrappedValue: BillVoteStore(scope: userScope))
-        _billAlertsStore = StateObject(wrappedValue: BillAlertsStore(scope: userScope))
         _civicScoreStore = StateObject(wrappedValue: CivicScoreStore(scope: userScope))
     }
 
     @StateObject private var billsStore: BillsStore
     @StateObject private var billVoteStore: BillVoteStore
-    @StateObject private var billAlertsStore: BillAlertsStore
     @StateObject private var civicScoreStore: CivicScoreStore
     @StateObject private var civicProfileStore = CivicProfileStore()
     @StateObject private var congressManifestStore = CongressMembersManifestStore()
@@ -564,7 +562,6 @@ struct TabsBar: View {
             .environmentObject(readState)
             .environmentObject(billsStore)
             .environmentObject(billVoteStore)
-            .environmentObject(billAlertsStore)
             .environmentObject(weeklyDigestStore)
             .environmentObject(recentActionsStore)
             .environmentObject(appState)
@@ -725,7 +722,6 @@ struct TabsBar: View {
         .modifier(
             PushDeepLinkRouter(
                 billsStore: billsStore,
-                billAlertsStore: billAlertsStore,
                 readState: readState,
                 appState: appState,
                 voteStore: billVoteStore,

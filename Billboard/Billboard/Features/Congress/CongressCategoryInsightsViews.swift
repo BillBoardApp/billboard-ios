@@ -5,7 +5,6 @@ import SwiftUI
 /// coloured borders.
 struct CongressCategoryInsightsListView: View {
     @EnvironmentObject private var billsStore: BillsStore
-    @EnvironmentObject private var billAlertsStore: BillAlertsStore
 
     private let categories = SubscriptionsConfig.allCategories
 
@@ -44,7 +43,6 @@ struct CongressCategoryInsightsListView: View {
 struct CongressCategoryDetailView: View {
     @EnvironmentObject private var readState: AppReadState
     @EnvironmentObject private var billsStore: BillsStore
-    @EnvironmentObject private var billAlertsStore: BillAlertsStore
 
     let category: String
 
@@ -84,7 +82,7 @@ struct CongressCategoryDetailView: View {
 struct CongressBillListContent<BillPage: View>: View {
     let title: String
     let bills: [Bill]
-    /// A life area's topic groups with the most bills and updates, most first; none for a topic group.
+    /// A life area's topic groups with the most bills, most first; none for a topic group.
     var topCategories: [String] = []
     let emptyText: String
     let canLoadMore: Bool
@@ -127,8 +125,6 @@ struct CongressBillListContent<BillPage: View>: View {
             if canLoadMore {
                 CongressLoadOlderBillsButton(isLoading: isLoadingMore, action: onLoadMore)
             }
-
-            // Alerts are still received (push + stored), but are not shown as a standalone UI.
         }
         .padding(.horizontal, BillboardStyle.Space.l)
         .padding(.top, BillboardStyle.Space.l)

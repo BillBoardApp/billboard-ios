@@ -267,13 +267,12 @@ extension BillDetail.Mode {
     /// A Bills or Skipped card, or the tour's "Open this bill" (the first Bills card): an updated bill
     /// asks for a new vote, and every other card opens with Yea, Nay and Abstain. That includes a
     /// decided bill (`.passed`: Passed, Failed or Became law; the Bills list shows one only when it has
-    /// passed one chamber, UX-38, and a vote on any is allowed) and a Congress action (`.alert`), which opens its
-    /// bill's page.
+    /// passed one chamber, UX-38, and a vote on any is allowed).
     init(opening type: BillBoardItem.ItemType) {
         switch type {
         case .updated:
             self = .updatedOnly
-        case .bill, .passed, .alert:
+        case .bill, .passed:
             self = .full
         }
     }

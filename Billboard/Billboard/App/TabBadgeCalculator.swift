@@ -88,7 +88,7 @@ nonisolated enum TabBadgeCalculator {
 
     /// The Updates badge (UX-35, approved 2026-11-23): Recent actions' rows not seen since Updates was last opened and
     /// not cleared, plus 1 for an unread Weekly Brief on Sunday from 10 AM and on Monday, New York time. Nothing else
-    /// counts: not the bills that passed or failed on the topics followed, and not the alerts kept from pushes.
+    /// counts: not the bills that passed or failed on the topics followed, and not the pushes that arrived.
     private static func computeUpdatesBadgeCount(for snapshot: Snapshot) -> Int {
         max(0, snapshot.unseenRecentActionCount) + max(0, snapshot.unreadDigestCount)
     }

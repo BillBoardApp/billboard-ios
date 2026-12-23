@@ -549,7 +549,6 @@ final class ProductTutorialTests: XCTestCase {
                     .environmentObject(appState)
                     .environmentObject(userStore)
                     .environmentObject(voteStore)
-                    .environmentObject(BillAlertsStore(alerts: []))
                     .coordinateSpace(name: ProductTutorialStorage.coordinateSpaceName)
                     .environment(\.tutorialFrameCaptureEnabled, true)
                     .onPreferenceChange(TutorialAnchorFramePreferenceKey.self) { frames in box.frames = frames }
@@ -637,9 +636,5 @@ final class ProductTutorialTests: XCTestCase {
         for window in [BillboardHistoryWindow.twoWeeks, .threeWeeks, .fourWeeks, .maxExpanded] {
             XCTAssertNil(window.subtitle, window.title)
         }
-    }
-
-    func testActionInCongressFallbackTitle() {
-        XCTAssertEqual(PushDeepLinkRouter.actionInCongressTitle, "Action in Congress")
     }
 }

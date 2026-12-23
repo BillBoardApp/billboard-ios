@@ -4,7 +4,6 @@ import SwiftUI
 /// with its bill count in the docket face and a chevron, in the 16 pt list gutter.
 struct CongressLifeAreaInsightsListView: View {
     @EnvironmentObject private var billsStore: BillsStore
-    @EnvironmentObject private var billAlertsStore: BillAlertsStore
 
     private let lifeAreas = SubscriptionsConfig.allLifeAreas
 
@@ -43,7 +42,6 @@ struct CongressLifeAreaInsightsListView: View {
 struct CongressLifeAreaDetailView: View {
     @EnvironmentObject private var readState: AppReadState
     @EnvironmentObject private var billsStore: BillsStore
-    @EnvironmentObject private var billAlertsStore: BillAlertsStore
 
     let lifeArea: String
 
@@ -51,18 +49,9 @@ struct CongressLifeAreaDetailView: View {
         billsStore.bills.filter { $0.lifeAreas.contains(lifeArea) }
     }
 
-    private var relatedUpdates: [BillAlert] {
-        billAlertsStore.alerts
-            .filter { $0.lifeAreas.contains(lifeArea) }
-            .sorted { $0.date > $1.date }
-    }
-
-    /// The topic groups with the most bills and updates in this life area, most first (ties by name).
+    /// The topic groups with the most bills in this life area, most first (ties by name).
     private var topCategories: [String] {
         var counts: [String: Int] = [:]
-        for update in relatedUpdates {
-            counts[update.category, default: 0] += 1
-        }
         for bill in relatedBills {
             counts[bill.category, default: 0] += 1
         }
