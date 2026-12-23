@@ -25,6 +25,9 @@ nonisolated enum FirstRunStorage {
     /// Prefix of the per-user date until which the starter-feed banner stays hidden.
     static let starterBannerHiddenUntilKeyPrefix = "BillBoard.starterBanner.hiddenUntil.v1."
 
+    /// Prefix of the per-user `LocationSkip`, kept once "Skip for now" is tapped on "Where do you vote?".
+    static let locationSkipPrefix = "BillBoard.locationSkip.v1."
+
     /// How long the starter-feed banner's close button hides it.
     static let starterBannerHideDuration: TimeInterval = 7 * 24 * 60 * 60
 
@@ -77,6 +80,19 @@ nonisolated enum FirstRunStorage {
         defaults.set(true, forKey: topicPromptShownKey(userID: userID))
     }
 
+    // MARK: Skip for now on "Where do you vote?"
+
+    /// Nil for an account that never skipped on this device, and for no account.
+    static func locationSkip(userID: String, defaults: UserDefaults = .standard) -> LocationSkip? {
+        guard let userID = userID.trimmedNonEmpty else { return nil }
+        return defaults.string(forKey: locationSkipPrefix + userID).flatMap(LocationSkip.init(rawValue:))
+    }
+
+    static func setLocationSkip(_ skip: LocationSkip, userID: String, defaults: UserDefaults = .standard) {
+        guard let userID = userID.trimmedNonEmpty else { return }
+        defaults.set(skip.rawValue, forKey: locationSkipPrefix + userID)
+    }
+
     // MARK: Starter-feed banner
 
     static func starterBannerHiddenUntil(userID: String, defaults: UserDefaults = .standard) -> Date? {
@@ -93,4 +109,16 @@ nonisolated enum FirstRunStorage {
     static func hideStarterBanner(userID: String, now: Date = Date(), defaults: UserDefaults = .standard) {
         defaults.set(now.addingTimeInterval(starterBannerHideDuration), forKey: starterBannerHiddenUntilKey(userID: userID))
     }
+}
+
+/// Where an account that tapped "Skip for now" on "Where do you vote?" stands (UX-40), on this device only: the server
+/// is not told, and a new phone asks once more.
+nonisolated enum LocationSkip: String {
+    /// Skipped. The one reminder waits for a vote, and for the topic prompt that vote may bring to close
+    /// (`LocationReminderPolicy`).
+    case skipped
+    /// The reminder is on Bills (`LocationReminderCard`).
+    case reminding
+    /// Not now ended the reminder, for good.
+    case reminded
 }

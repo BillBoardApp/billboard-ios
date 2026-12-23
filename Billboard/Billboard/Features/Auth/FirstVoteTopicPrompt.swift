@@ -30,7 +30,7 @@ enum TopicPromptPolicy {
 /// the page, once Done is tapped or the page is left, whichever comes second (a vote whose write ends after
 /// the page was left asks then). Once per page. On a timer it would cover the reasons the person is about to
 /// tap and the Results that just opened. `BillDetail` posts what `fire` returns as
-/// `.billboardFirstVoteTopicPromptTrigger`; `TabsBar` decides with `TopicPromptPolicy.presents`.
+/// `.billboardFirstVoteTopicPromptTrigger`; `TabsBar` decides with `UserStore.asksForTopics(afterVote:)`.
 struct FirstVoteTopicPromptTrigger: Equatable {
     /// What the bill page passes up: the account that voted and the guid the vote went to (the prompt's seed).
     struct Request: Equatable {
@@ -85,6 +85,33 @@ struct FirstVoteTopicPromptTrigger: Equatable {
     }
 }
 
+extension UserStore {
+    /// What a bill page that ended after a saved vote asks for next. True when the topic prompt shows now
+    /// (`TopicPromptPolicy.presents`), and this account is then marked as asked. Someone who skipped their location gets
+    /// the reminder on Bills from the same vote (UX-40): at once, or when the prompt closes (`FirstVoteTopicPrompt`), so
+    /// the two are never up together.
+    func asksForTopics(
+        afterVote request: FirstVoteTopicPromptTrigger.Request,
+        isInteractive: Bool,
+        isShowingTour: Bool,
+        isSheetUp: Bool
+    ) -> Bool {
+        // A vote whose write ended after another account signed in asks this one nothing.
+        guard request.userID == profile.id else { return false }
+        let asks = TopicPromptPolicy.presents(
+            profile: profile,
+            promptShown: FirstRunStorage.topicPromptShown(userID: profile.id),
+            votedByUserID: request.userID,
+            isInteractive: isInteractive,
+            isShowingTour: isShowingTour,
+            isSheetUp: isSheetUp
+        )
+        if asks { FirstRunStorage.markTopicPromptShown(userID: profile.id) }
+        updateLocationReminder(isTopicPromptUp: asks)
+        return asks
+    }
+}
+
 extension Notification.Name {
     /// Posted by a bill page when the first-vote topic prompt may show (`FirstVoteTopicPromptTrigger`);
     /// `userInfo` is `FirstVoteTopicPromptTrigger.Request.userInfo`.
@@ -93,10 +120,14 @@ extension Notification.Name {
 
 /// The first-vote topic prompt (spec D 2.5.6): the topic picker seeded from the bill just voted on.
 /// `TabsBar` presents it as a sheet once per account (`FirstRunStorage.markTopicPromptShown`); Save
-/// and Not now both end it. The starter-feed banner offers the same picker later.
+/// and Not now both end it. The starter-feed banner offers the same picker later. However it closes, a swipe down
+/// included, the reminder for a skipped location follows it on Bills (UX-40).
 struct FirstVoteTopicPrompt: View {
     let seedBill: Bill?
     let onDone: () -> Void
+
+    @EnvironmentObject private var userStore: UserStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         NavigationStack {
@@ -106,5 +137,10 @@ struct FirstVoteTopicPrompt: View {
         // Paper behind the picker (spec 4.7); this context has no bar.
         .presentationBackground(BillboardColors.background)
         .accessibilityIdentifier("firstVoteTopicPrompt")
+        .onDisappear {
+            withAnimation(billboardQueueSettleAnimation(reduceMotion: reduceMotion)) {
+                userStore.updateLocationReminder(isTopicPromptUp: false)
+            }
+        }
     }
 }

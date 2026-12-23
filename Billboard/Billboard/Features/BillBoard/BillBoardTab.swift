@@ -17,8 +17,8 @@ private struct ConditionalRefreshModifier: ViewModifier {
 }
 
 /// The Bills tab: a search entry, the list of bills to act on (swipe left to skip, with Undo; spec D
-/// 2.1), the starter feed's banner for a profile that follows no topics (2.5.4), and the controls that
-/// widen the window.
+/// 2.1), the starter feed's banner for a profile that follows no topics (2.5.4) or the reminder for one that
+/// skipped its location (UX-40), and the controls that widen the window.
 struct BillBoardTab: View {
     @EnvironmentObject private var readState: AppReadState
     @EnvironmentObject private var billsStore: BillsStore
@@ -288,6 +288,8 @@ struct BillBoardTab: View {
 
     private var showsStarterBanner: Bool {
         guard isStarterFeed, let userID = signedInUserID else { return false }
+        // The reminder for a skipped location has this place, also while the launch's refresh keeps it waiting.
+        guard userStore.locationSkip != .reminding || !userStore.needsOnboarding else { return false }
         guard starterBannerClosedForUserID != userID else { return false }
         return !FirstRunStorage.isStarterBannerHidden(userID: userID)
     }
@@ -297,6 +299,12 @@ struct BillBoardTab: View {
         FirstRunStorage.hideStarterBanner(userID: userID)
         withAnimation(billboardQueueSettleAnimation(reduceMotion: reduceMotion)) {
             starterBannerClosedForUserID = userID
+        }
+    }
+
+    private func endLocationReminder() {
+        withAnimation(billboardQueueSettleAnimation(reduceMotion: reduceMotion)) {
+            userStore.endLocationReminder()
         }
     }
 
@@ -395,7 +403,16 @@ struct BillBoardTab: View {
                             // Search entry (your representatives moved to the Congress tab in R2).
                             BillsSearchEntryCard()
 
-                            if showsStarterBanner {
+                            // One request at a time over the list.
+                            if userStore.showsLocationReminder {
+                                LocationReminderCard(
+                                    onAdd: {
+                                        NotificationCenter.default.post(name: .billboardRequestLocationEditor, object: nil)
+                                    },
+                                    onNotNow: endLocationReminder
+                                )
+                                .transition(.opacity)
+                            } else if showsStarterBanner {
                                 StarterFeedBanner(
                                     onChooseTopics: {
                                         NotificationCenter.default.post(name: .billboardRequestTopicPicker, object: nil)

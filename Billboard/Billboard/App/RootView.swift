@@ -20,14 +20,9 @@ struct RootView: View {
 
     private var signedInGate: SignedInGate {
         SignedInGate(
-            hasRefreshedOnce: userStore.hasRefreshedOnce,
-            requiresAdultAnswer: userStore.requiresAdultAttestation,
+            userStore: userStore,
             hasStoredAdultAnswer: AdultAnswerStore().hasPendingAnswer(email: signedInEmail),
-            adultAnswerRetry: adultAnswerRetry,
-            isUnderageBlocked: userStore.isUnderageBlocked,
-            shouldShowLocationSetup: userStore.shouldShowOnboarding,
-            isCompletingLocationSetup: userStore.isCompletingOnboarding,
-            lacksLocation: userStore.lacksLocationAfterRefresh
+            adultAnswerRetry: adultAnswerRetry
         )
     }
 
@@ -117,7 +112,10 @@ struct RootView: View {
 
                     // 2. Fetch user attributes + preferences via fast-path
                     //    (skips redundant fetchAuthSession/getCurrentUser calls).
-                    let attributes = (try? await Amplify.Auth.fetchUserAttributes()) ?? []
+                    //    Attributes that could not be read are nil, not none: the location is among them.
+                    let attributes = await LaunchAttributes.read(isLocationKnown: userStore.isLocationKnown) {
+                        try await Amplify.Auth.fetchUserAttributes()
+                    }
                     await userStore.refresh(userId: userId, attributes: attributes)
 
                     // 3. A sign-up age answer the server has not recorded yet: resubmit it
@@ -312,10 +310,13 @@ struct SignedInGate: Equatable {
     var isUnderageBlocked: Bool
     /// `UserStore.shouldShowOnboarding`: no state or district.
     var shouldShowLocationSetup: Bool
-    /// `UserStore.isCompletingOnboarding`: the setup screen holds itself until its Continue.
+    /// `UserStore.isCompletingOnboarding`: the setup screen holds itself until its Continue or Skip for now.
     var isCompletingLocationSetup: Bool
     /// `UserStore.lacksLocationAfterRefresh`: no state or district, whether or not writes are allowed.
     var lacksLocation: Bool = false
+    /// `UserStore.hasSkippedLocationSetup`: this account chose Skip for now on this device, so it is not asked again
+    /// here (UX-40).
+    var hasSkippedLocation: Bool
 
     var screen: Screen {
         guard hasRefreshedOnce else { return .loading }
@@ -334,17 +335,60 @@ struct SignedInGate: Equatable {
         if isUnderageBlocked {
             return .ineligible
         }
-        if shouldShowLocationSetup || isCompletingLocationSetup {
+        if (shouldShowLocationSetup && !hasSkippedLocation) || isCompletingLocationSetup {
             return .locationSetup
         }
         // The stored sign-up answer could not be resent this launch, so writes look disallowed
         // (`shouldShowLocationSetup` is false). The server still accepts this account's writes (it
         // refuses only under-18 and deleted accounts), so a new account still gets "Where do you
-        // vote?" and then the tour, instead of tabs with no district.
-        if requiresAdultAnswer && hasStoredAdultAnswer && lacksLocation {
+        // vote?" and then the tour, instead of tabs with no district (unless it skipped that).
+        if requiresAdultAnswer && hasStoredAdultAnswer && lacksLocation && !hasSkippedLocation {
             return .locationSetup
         }
         return .tabs
+    }
+}
+
+extension SignedInGate {
+    /// The gate for the account in `userStore`. The tests read the same one (`SkipLocationTests.screen(for:)`).
+    init(userStore: UserStore, hasStoredAdultAnswer: Bool, adultAnswerRetry: AdultAnswerRetryState) {
+        self.init(
+            hasRefreshedOnce: userStore.hasRefreshedOnce,
+            requiresAdultAnswer: userStore.requiresAdultAttestation,
+            hasStoredAdultAnswer: hasStoredAdultAnswer,
+            adultAnswerRetry: adultAnswerRetry,
+            isUnderageBlocked: userStore.isUnderageBlocked,
+            shouldShowLocationSetup: userStore.shouldShowOnboarding,
+            isCompletingLocationSetup: userStore.isCompletingOnboarding,
+            lacksLocation: userStore.lacksLocationAfterRefresh,
+            hasSkippedLocation: userStore.hasSkippedLocationSetup
+        )
+    }
+}
+
+/// The account's attributes at launch, which hold its state and district. For `ProfileLoadedTests`.
+enum LaunchAttributes {
+    /// Wait before each try, in seconds, as for the user ID (`RootView.resolveSignedInUserId`): a read can fail right
+    /// after sign-in.
+    static let delays: [TimeInterval] = [0, 0.3, 1]
+
+    /// Nil when they could not be read, or the task was cancelled. With the copy saved on the device
+    /// (`isLocationKnown`) one try is enough, as the copy keeps its location. Without it a new account would miss "Where
+    /// do you vote?" and the tour until the next launch, so the read is tried again.
+    static func read(
+        isLocationKnown: Bool,
+        sleep: (TimeInterval) async throws -> Void = AdultAnswerRetry.taskSleep,
+        fetch: () async throws -> [AuthUserAttribute]
+    ) async -> [AuthUserAttribute]? {
+        for delay in isLocationKnown ? Array(delays.prefix(1)) : delays {
+            do {
+                try await sleep(delay)
+            } catch {
+                return nil
+            }
+            if let attributes = try? await fetch() { return attributes }
+        }
+        return nil
     }
 }
 

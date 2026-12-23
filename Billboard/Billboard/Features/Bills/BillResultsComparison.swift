@@ -265,6 +265,24 @@ struct BillResultsSection: View {
     }
 }
 
+/// A line that says an address is missing and is itself the way to add one (UX-40): a text link that opens the location
+/// editor, as Results' "Add your address" does. For the map's own-state side and What happens next.
+struct AddAddressLink: View {
+    let text: String
+    let identifier: String
+
+    var body: some View {
+        Button {
+            NotificationCenter.default.post(name: .billboardRequestLocationEditor, object: nil)
+        } label: {
+            Text(text)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .buttonStyle(BillboardButtonStyle(kind: .textLink))
+        .accessibilityIdentifier(identifier)
+    }
+}
+
 // MARK: - The tally (Everyone and Verified voters)
 
 /// The tally sheet's measures (spec 3.7): figure columns of 60, 60 and 66 pt that scale with the figures,

@@ -6,7 +6,9 @@ import SwiftUI
 ///
 /// The screen holds itself (`UserStore.isCompletingOnboarding`) from the moment it appears until
 /// Continue, because the profile has a district as soon as it is saved and the success panel still
-/// has to show. Saving the district also asks for the tour, which starts once the tabs are usable.
+/// has to show. Saving the district also asks for the tour, which starts once the tabs are usable. "Skip for now"
+/// (UX-40) saves no district: it asks for the tour too and stops the hold, and this account is not asked again on this
+/// device (`UserStore.skipLocationSetup()`).
 struct LocationSetupView: View {
     @EnvironmentObject private var auth: AuthManager
     @EnvironmentObject private var userStore: UserStore
@@ -15,6 +17,10 @@ struct LocationSetupView: View {
     var body: some View {
         LocationEditorView(
             context: .setup,
+            onSkip: {
+                shouldAutoShowTutorial = true
+                userStore.skipLocationSetup()
+            },
             // A plain text button at the end of the content (Civic Record spec 4.16), not a slab in a
             // safe-area inset.
             onSignOut: {

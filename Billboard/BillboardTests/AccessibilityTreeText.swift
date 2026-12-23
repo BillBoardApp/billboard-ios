@@ -174,11 +174,12 @@ enum AccessibilityTreeText {
         }
 
         /// Performs the default action of the first element labelled exactly `label` (`accessibilityActivate`),
-        /// then runs the view for `settle`. False when no such element is found or it did not activate.
+        /// then runs the view for `settle`. False when no such element is found or it did not activate. `object` looks in
+        /// another part of the window, such as a sheet over the hosted view.
         @discardableResult
-        func activate(_ label: String, settle: TimeInterval = 0.2) -> Bool {
+        func activate(_ label: String, under object: NSObject? = nil, settle: TimeInterval = 0.2) -> Bool {
             var seen = Set<ObjectIdentifier>()
-            guard let element = AccessibilityTreeText.element(labelled: label, in: controller.view, seen: &seen, depth: 0) else {
+            guard let element = AccessibilityTreeText.element(labelled: label, in: object ?? controller.view, seen: &seen, depth: 0) else {
                 return false
             }
             let activated = element.accessibilityActivate()

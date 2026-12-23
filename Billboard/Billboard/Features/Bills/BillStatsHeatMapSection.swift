@@ -133,11 +133,8 @@ struct BillStatsHeatMapSection: View {
             .padding(.top, BillboardStyle.Space.s + 2)
 
             if level == .state && normalizedUserState == nil {
-                Text(VoteResultsFormatting.addressForStateText)
-                    .textRole(.caption)
-                    .foregroundStyle(BillboardColors.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, BillboardStyle.Space.m)
+                AddAddressLink(text: VoteResultsFormatting.addressForStateText, identifier: "bill.results.mapAddAddress")
+                    .padding(.top, BillboardStyle.Space.s)
             } else if level == .state && !hasDistrictOverTheFloor {
                 Text(VoteResultsFormatting.districtsUnderFloorText(minDecisionVotes))
                     .textRole(.caption)
