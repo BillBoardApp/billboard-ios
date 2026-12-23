@@ -489,7 +489,8 @@ final class WeeklyBriefYourBillsTests: XCTestCase {
         let changed = WeeklyBriefPage(digest: digest, companions: store.companionGroupIndex, heldVote: store.heldVote(forBillGUID:))
         XCTAssertEqual(changed.sections.first?.items.first?.reason, "You voted Nay")
 
-        // Only Your bills is worded from the vote: a section's reason stays the server's.
+        // Only Your bills is worded from any vote: a section's reason stays the server's unless the vote was cast since
+        // the brief came out (`WeeklyBriefVotesSinceTests`), and here nothing says when it was.
         let sectioned = brief(
             sections: [WeeklyDigestSection(kind: .needsAttention, title: "Needs Your Attention", subtitle: nil, items: [
                 item("BILLS-119hr77ih", title: "Rural Broadband Access Act of 2026", reason: "You voted on this before")

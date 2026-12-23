@@ -369,6 +369,9 @@ struct WeeklyDigestDetailView: View {
     @EnvironmentObject private var weeklyDigestStore: WeeklyDigestStore
     @EnvironmentObject private var congressManifestStore: CongressMembersManifestStore
     @EnvironmentObject private var billsStore: BillsStore
+    // Read through `billsStore.heldVote(forBillGUID:)` and `heldVoteDate(forBillGUID:)`; observed so an item's reason
+    // line follows a vote cast, changed or refused while the brief is open under the bill's page.
+    @EnvironmentObject private var voteStore: BillVoteStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -379,6 +382,7 @@ struct WeeklyDigestDetailView: View {
                     members: WeeklyBriefDocument.members(for: digest, in: congressManifestStore.items),
                     companions: billsStore.companionGroupIndex,
                     heldVote: { [billsStore] guid in billsStore.heldVote(forBillGUID: guid) },
+                    heldVoteDate: { [billsStore] guid in billsStore.heldVoteDate(forBillGUID: guid) },
                     introducedDate: { [billsStore] guid in billsStore.introducedDate(forGUID: guid) },
                     oneChamberPassage: { [billsStore] guid in billsStore.oneChamberPassage(forGUID: guid) },
                     scrollToSection: { section in
@@ -413,16 +417,20 @@ struct WeeklyDigestDetailView: View {
 /// brief has: "That's this week's Weekly Brief. The next one comes out Sunday, November 29." No icons, no
 /// section colours, no line limits.
 ///
-/// Item text is the server's copy, except a Your bills item's reason line, which says the reader's own vote
-/// ("You voted Yea"); nothing here adds a vote count or another user's vote (INT-11).
+/// Item text is the server's copy, except the reason line of a Your bills item, and of any bill voted on since the
+/// brief came out, which says the reader's own vote ("You voted Yea"); nothing here adds a vote count or another user's
+/// vote (INT-11).
 struct WeeklyBriefDocument: View {
     let digest: WeeklyDigest
     /// The members of the brief's member items, by bioguide id, for their party disc and affiliation.
     var members: [String: CongressMemberManifestItem] = [:]
     /// The companion groups (`BillsStore.companionGroupIndex`): a section leaves out a Your bills bill by its group.
     var companions: CompanionGroupIndex = .empty
-    /// The vote the reader holds on a bill guid (`BillsStore.heldVote(forBillGUID:)`), for Your bills' reason lines.
+    /// The vote the reader holds on a bill guid (`BillsStore.heldVote(forBillGUID:)`), for the reason lines.
     var heldVote: (String) -> VoteType? = { _ in nil }
+    /// When that vote was cast (`BillsStore.heldVoteDate(forBillGUID:)`): a section outside Your bills says only a vote
+    /// cast since the brief came out.
+    var heldVoteDate: (String) -> Date? = { _ in nil }
     /// The day a bill guid was introduced (`BillsStore.introducedDate(forGUID:)`): a New bill's item shows NEW only
     /// when it was introduced inside the history-window setting, as its slip does (UX-29). None known by default.
     var introducedDate: (String) -> String? = { _ in nil }
@@ -438,7 +446,7 @@ struct WeeklyBriefDocument: View {
 
     /// What the page shows: Your bills, then the server's sections, each bill once.
     var page: WeeklyBriefPage {
-        WeeklyBriefPage(digest: digest, companions: companions, heldVote: heldVote)
+        WeeklyBriefPage(digest: digest, companions: companions, heldVote: heldVote, heldVoteDate: heldVoteDate)
     }
 
     /// The sections that have items, in page order.
