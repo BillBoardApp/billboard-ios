@@ -5,9 +5,9 @@ import XCTest
 @testable import Billboard
 
 /// Skip on Bills (spec D 2.1.1-2.1.2): a skip never writes a vote or a preference, and never ends a watch, a
-/// Passed or Failed bill's included (UX-47); Undo puts back exactly what it changed (dismissals, read flags,
-/// removed alerts); the window closes on the timer, a newer action, or the app going to the background. Clear on
-/// Updates is the Recent actions list's own (UX-35): `RecentActionsStoreTests`.
+/// Passed or Failed bill's included (UX-47); Undo puts back exactly the bills it dismissed; the window closes on the
+/// timer, a newer action, or the app going to the background. Clear on Updates is the Recent actions list's own
+/// (UX-35): `RecentActionsStoreTests`.
 @MainActor
 final class SkipUndoTests: XCTestCase {
     private static let house = "BILLS-119hr900"
@@ -40,16 +40,14 @@ final class SkipUndoTests: XCTestCase {
         }
     }
 
-    /// A bills store on fake services, its vote store, a read state that is never persisted, an alerts
-    /// store with its own cache scope, and an undo center on a manual timer.
+    /// A bills store on fake services, its vote store, a read state that is never persisted, and an undo center on a
+    /// manual timer.
     @MainActor
     private final class Harness {
         let votes: FakeBillVotesService
         let preferences: FakePreferencesService
         let readStateStore: InMemoryReadStateStore
         let readState: AppReadState
-        let alerts: BillAlertsStore
-        let alertsScope: String
         let billsScope: String
         let scheduler: ManualScheduler
         let notificationCenter: NotificationCenter
@@ -57,21 +55,15 @@ final class SkipUndoTests: XCTestCase {
         private(set) var store: BillsStore!
         private(set) var voteStore: BillVoteStore!
 
-        init(alerts initialAlerts: [BillAlert] = []) {
+        init() {
             let readStateStore = InMemoryReadStateStore()
-            let alertsScope = "skip-undo-alerts-\(UUID().uuidString)"
-            let alertsStore = BillAlertsStore(scope: alertsScope, alerts: [])
             let scheduler = ManualScheduler()
             let notificationCenter = NotificationCenter()
-            // `ingest` sorts newest first and writes the cache, as alerts arrive in the app.
-            initialAlerts.forEach(alertsStore.ingest)
 
             self.votes = FakeBillVotesService()
             self.preferences = FakePreferencesService()
             self.readStateStore = readStateStore
             self.readState = AppReadState(scope: .user("skip-undo-tests"), store: readStateStore)
-            self.alerts = alertsStore
-            self.alertsScope = alertsScope
             self.billsScope = "skip-undo-tests-\(UUID().uuidString)"
             self.scheduler = scheduler
             self.notificationCenter = notificationCenter
@@ -98,21 +90,11 @@ final class SkipUndoTests: XCTestCase {
 
         @discardableResult
         func skipWithUndo(_ targets: [SkipTarget], message: SkipUndoMessage = .skipped(numbers: ["H.R. 1"])) -> SkipReceipt {
-            store.skipWithUndo(targets, message: message, readState: readState, alertsStore: alerts, undoCenter: center)
+            store.skipWithUndo(targets, message: message, readState: readState, undoCenter: center)
         }
 
         var persistedReadState: ReadStateSnapshot {
             readStateStore.load(scope: .user("skip-undo-tests"))
-        }
-
-        /// The alerts as the store cached them (decoded: the encoder's key order is not stable).
-        var cachedAlerts: [BillAlert]? {
-            guard let data = UserDefaults.standard.data(forKey: ScopedStorageKey.make(base: "BillAlertsStore.alerts.data", scope: alertsScope)) else {
-                return nil
-            }
-            let decoder = JSONDecoder()
-            decoder.dateDecodingStrategy = .iso8601
-            return try? decoder.decode([BillAlert].self, from: data)
         }
 
         /// Lets any task a write would have started run, so a write that should not happen would show.
@@ -122,15 +104,11 @@ final class SkipUndoTests: XCTestCase {
         }
     }
 
-    private func makeHarness(bills: [Bill], groups: [BillCompanionGroup] = [], alerts: [BillAlert] = []) async -> Harness {
-        let harness = Harness(alerts: alerts)
+    private func makeHarness(bills: [Bill], groups: [BillCompanionGroup] = []) async -> Harness {
+        let harness = Harness()
         await harness.load(bills: bills, groups: groups)
         let billsScope = harness.billsScope
-        let alertsScope = harness.alertsScope
-        addTeardownBlock {
-            BillsStore.clearCachedBills(scope: billsScope)
-            BillAlertsStore.clearCache(scope: alertsScope)
-        }
+        addTeardownBlock { BillsStore.clearCachedBills(scope: billsScope) }
         // The bills store holds the vote store weakly; keep everything for the whole test.
         addTeardownBlock { withExtendedLifetime(harness) {} }
         return harness
@@ -161,43 +139,21 @@ final class SkipUndoTests: XCTestCase {
         return bill
     }
 
-    private func alert(_ title: String, billID: UUID? = nil, minutesAgo: Double) -> BillAlert {
-        BillAlert(
-            id: UUID(),
-            sponsorMemberID: nil,
-            billID: billID,
-            title: title,
-            category: "Other",
-            summary: "",
-            soWhat: "",
-            lifeAreas: [],
-            subCategory: nil,
-            alertText: nil,
-            actionDate: nil,
-            actionCode: nil,
-            actionType: nil,
-            date: Date().addingTimeInterval(-minutesAgo * 60)
-        )
-    }
-
     // MARK: - No vote, no preference (2.1.1 proof)
 
     func testASkipOfEveryCardTypeWritesNoVoteAndNoPreference() async {
         let newBill = bill("BILLS-119hr1")
         let updated = bill("BILLS-119hr2", status: .updated, watched: true)
         let passed = bill("BILLS-119hr3", status: .passed, watched: true)
-        let action = alert("Referred to committee", billID: newBill.id, minutesAgo: 5)
         let harness = await makeHarness(
             bills: [newBill, updated, passed, bill(Self.house), bill(Self.senate)],
-            groups: [Self.group],
-            alerts: [action]
+            groups: [Self.group]
         )
 
         let items = [
             BillBoardItem(id: newBill.id, bill: newBill, date: Date(), type: .bill),
             BillBoardItem(id: updated.id, bill: updated, date: Date(), type: .updated),
             BillBoardItem(id: passed.id, bill: passed, date: Date(), type: .passed),
-            BillBoardItem(id: newBill.id, bill: newBill, date: Date(), type: .alert(action)),
             BillBoardItem(id: Self.group.primaryBillID, bill: bill(Self.house), date: Date(), type: .bill, companionGroup: Self.group)
         ]
         for item in items {
@@ -214,7 +170,6 @@ final class SkipUndoTests: XCTestCase {
         XCTAssertTrue(harness.readState.dismissedBillIDs.isSuperset(of: [
             newBill.id, updated.id, passed.id, UUID.deterministic(from: Self.house), UUID.deterministic(from: Self.senate)
         ]))
-        XCTAssertEqual(harness.alerts.alerts, [])
         XCTAssertTrue(harness.store.isWatched(billID: updated.id), "skipping an updated bill keeps its watch")
         XCTAssertTrue(harness.store.isWatched(billID: passed.id), "so does a passed bill's, once the skip commits (UX-47)")
     }
@@ -244,58 +199,30 @@ final class SkipUndoTests: XCTestCase {
 
     // MARK: - Undo restores exactly (2.1.2 proof)
 
-    func testUndoRestoresTheReadStateAndTheAlertsStoreExactly() async throws {
+    func testUndoRestoresTheReadStateExactly() async {
         let newBill = bill("BILLS-119hr1")
-        let older = alert("Older action", minutesAgo: 30)
-        let target = alert("Passed the House", billID: newBill.id, minutesAgo: 10)
-        let newest = alert("Newest action", minutesAgo: 1)
-        let harness = await makeHarness(
-            bills: [newBill, bill(Self.house), bill(Self.senate)],
-            groups: [Self.group],
-            alerts: [older, target, newest]
-        )
+        let harness = await makeHarness(bills: [newBill, bill(Self.house), bill(Self.senate)], groups: [Self.group])
         // Something already dismissed before, which Undo must leave alone.
         harness.readState.dismissAllBills([UUID.deterministic(from: "BILLS-119hr77")])
 
         let readStateBefore = harness.readState.exportSnapshot()
         let persistedBefore = harness.persistedReadState
-        let alertsBefore = harness.alerts.alerts
-        let cachedAlertsBefore = try XCTUnwrap(harness.cachedAlerts)
-        XCTAssertEqual(alertsBefore.map(\.id), [newest.id, target.id, older.id])
 
         let cases: [(String, SkipTarget)] = [
             ("new bill", .openBill(newBill.id)),
             ("group card", .openBill(Self.group.primaryBillID)),
-            ("passed bill", .closedBill(newBill.id)),
-            ("action in Congress", .alert(target.id)),
-            ("older action", .alert(older.id))
+            ("passed bill", .closedBill(newBill.id))
         ]
         for (name, target) in cases {
             harness.skipWithUndo([target])
-            XCTAssertFalse(
-                harness.readState.exportSnapshot() == readStateBefore && harness.alerts.alerts == alertsBefore,
-                "\(name): the skip changed something"
-            )
+            XCTAssertNotEqual(harness.readState.exportSnapshot(), readStateBefore, "\(name): the skip changed something")
 
             harness.center.undo()
 
             XCTAssertEqual(harness.readState.exportSnapshot(), readStateBefore, name)
             XCTAssertEqual(harness.persistedReadState, persistedBefore, "\(name): the saved read state")
-            XCTAssertEqual(harness.alerts.alerts, alertsBefore, "\(name): same alerts in the same order")
-            XCTAssertEqual(harness.cachedAlerts, cachedAlertsBefore, "\(name): the cached alerts")
         }
         XCTAssertNil(harness.center.toast)
-    }
-
-    func testARestoredAlertThatArrivedAgainIsNotDuplicated() async {
-        let action = alert("Action", minutesAgo: 1)
-        let harness = await makeHarness(bills: [], alerts: [action])
-
-        harness.skipWithUndo([.alert(action.id)])
-        harness.alerts.ingest(action)
-        harness.center.undo()
-
-        XCTAssertEqual(harness.alerts.alerts.map(\.id), [action.id])
     }
 
     // MARK: - Commit (2.1.2 proof)
@@ -414,12 +341,10 @@ final class SkipUndoTests: XCTestCase {
 
     func testEachCardTypeSkipsTheRightThing() {
         let newBill = bill("BILLS-119hr1")
-        let action = alert("Action", billID: newBill.id, minutesAgo: 1)
 
         XCTAssertEqual(BillBoardItem(id: newBill.id, bill: newBill, date: Date(), type: .bill).skipTarget, .openBill(newBill.id))
         XCTAssertEqual(BillBoardItem(id: newBill.id, bill: newBill, date: Date(), type: .updated).skipTarget, .openBill(newBill.id))
         XCTAssertEqual(BillBoardItem(id: newBill.id, bill: newBill, date: Date(), type: .passed).skipTarget, .closedBill(newBill.id))
-        XCTAssertEqual(BillBoardItem(id: newBill.id, bill: newBill, date: Date(), type: .alert(action)).skipTarget, .alert(action.id))
     }
 
     func testToastCopy() {

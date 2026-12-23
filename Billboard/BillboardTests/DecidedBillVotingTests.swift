@@ -342,36 +342,6 @@ final class DecidedBillVotingTests: XCTestCase {
         XCTAssertEqual(NotificationsView.billPage(target).mode, .full, "its rows open with the vote bar")
     }
 
-    /// Closing the page a Bills card opened changes nothing for any bill, a decided one included: its page has
-    /// the vote bar and Watch, so closing it never skips the bill or undoes a Watch set there (the queue lists
-    /// no decided bill today). Only a Congress action's card, which no list builds today, is marked read.
-    func testClosingACardsPageNeverSkipsOrUnwatchesTheBill() {
-        for (index, status) in (Self.decidedStatuses + [.new, .updated]).enumerated() {
-            let bill = decidedBill("BILLS-119hr54\(index)", status)
-            let item = BillBoardDerivedCollections.boardItems(cards: [bill], bills: [bill], companions: .empty)[0]
-            XCTAssertNil(BillBoardTab.queueDetailReturnAction(for: item), status.displayLabel)
-        }
-        let bill = decidedBill("BILLS-119hr549")
-        let action = BillAlert(
-            id: UUID(),
-            sponsorMemberID: nil,
-            billID: bill.id,
-            title: "Action",
-            category: "Other",
-            summary: "",
-            soWhat: "",
-            lifeAreas: [],
-            subCategory: nil,
-            alertText: nil,
-            actionDate: nil,
-            actionCode: nil,
-            actionType: nil,
-            date: Date()
-        )
-        let alertItem = BillBoardItem(id: bill.id, bill: bill, date: Date(), type: .alert(action))
-        XCTAssertEqual(BillBoardTab.queueDetailReturnAction(for: alertItem), .dismissAlert(action.id))
-    }
-
     // MARK: - Helpers
 
     /// Hosts `view` in a window of the test app's scene with the given appearance and draws it.

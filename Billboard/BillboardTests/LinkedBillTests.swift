@@ -162,7 +162,7 @@ final class LinkedBillTests: XCTestCase {
         ])
         XCTAssertTrue(payload.isBillAlertRelevant)
         let defaults = try isolatedDefaults()
-        PendingPushDeepLink.save(.alert(.init(alertId: payload.normalizedAlertId, billId: payload.normalizedBillGuid)), defaults: defaults)
+        PendingPushDeepLink.save(.alert(.init(billId: payload.normalizedBillGuid)), defaults: defaults)
         guard case .alert(let alert)? = PendingPushDeepLink.consume(defaults: defaults) else {
             return XCTFail("expected an alert push")
         }

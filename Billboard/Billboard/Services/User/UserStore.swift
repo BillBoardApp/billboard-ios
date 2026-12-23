@@ -1172,7 +1172,6 @@ enum UserLocalDataPurge {
         UserDefaultsReadStateStore.clear(scope: .user(userId), defaults: defaults)
         BillsStore.clearCachedBills(scope: userId, defaults: defaults)
         BillVoteCache.clearPersistence(scope: userId, defaults: defaults)
-        BillAlertsStore.clearCache(scope: userId, defaults: defaults)
         CivicScoreStore.clearCache(scope: userId, userDefaults: defaults)
         WeeklyDigestStore.clearCache(scope: userId, defaults: defaults)
         RecentActionsStore.clearCache(scope: userId, defaults: defaults)
@@ -1184,7 +1183,7 @@ enum UserLocalDataPurge {
     private static func clearLegacyUserData(defaults: UserDefaults) {
         BillsStore.clearCachedBills(scope: nil, defaults: defaults)
         BillVoteCache.clearLegacyPersistence(defaults: defaults)
-        BillAlertsStore.clearLegacyCache(defaults: defaults)
+        StoredBillAlerts.removeAll(defaults: defaults)
         CivicScoreStore.clearLegacyCache(userDefaults: defaults)
     }
 

@@ -15,13 +15,8 @@ final class BillVoteBarModelTests: XCTestCase {
     /// (Bills and Skipped cards, the tour, the Weekly Brief); an updated bill still asks again.
     func testADecidedBillOpensWithTheThreeButtonsFromEveryListThatPicksAMode() {
         let decidedCard = BillBoardDerivedCollections.boardItemType(for: Bill(title: "A law", category: "Other", soWhat: "", billStatus: .finalized, userVoted: false))
-        let alert = BillAlert(
-            id: UUID(), sponsorMemberID: nil, billID: UUID(), title: "Passed the House", category: "Other", summary: "",
-            soWhat: "", lifeAreas: [], subCategory: nil, alertText: nil, actionDate: nil, actionCode: nil, actionType: nil, date: Date()
-        )
         let modes: [(String, BillDetail.Mode)] = [
             ("a decided card", BillDetail.Mode(opening: decidedCard)),
-            ("a Congress action card", BillDetail.Mode(opening: BillBoardItem.ItemType.alert(alert))),
             ("a new card", BillDetail.Mode(opening: BillBoardItem.ItemType.bill))
         ] + ([.passed, .failed, .finalized, .new] as [WeeklyDigestItem.BillState]).map { state in
             ("a \(state.rawValue) brief item", BillDetail.Mode(opening: state))

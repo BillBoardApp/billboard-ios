@@ -22,7 +22,6 @@ final class CongressActionPushTests: XCTestCase {
     private struct RoutedPage<Page: View>: View {
         @ObservedObject var navigation: Navigation
         let billsStore: BillsStore
-        let alertsStore: BillAlertsStore
         let readState: AppReadState
         let appState: AppState
         let voteStore: BillVoteStore
@@ -31,7 +30,6 @@ final class CongressActionPushTests: XCTestCase {
         var body: some View {
             page.modifier(PushDeepLinkRouter(
                 billsStore: billsStore,
-                billAlertsStore: alertsStore,
                 readState: readState,
                 appState: appState,
                 voteStore: voteStore,
@@ -50,7 +48,6 @@ final class CongressActionPushTests: XCTestCase {
         let navigation: Navigation
         let appState: AppState
         let billsStore: BillsStore
-        let alertsStore: BillAlertsStore
     }
 
     /// `page` under the push router, over a store with `rows` in its manifest.
@@ -59,7 +56,6 @@ final class CongressActionPushTests: XCTestCase {
         addTeardownBlock { @MainActor in
             await BillsStore.latestBillsCacheWrite(scope: scope)?.value
             BillsStore.clearCachedBills(scope: scope)
-            BillAlertsStore.clearCache(scope: scope)
         }
         let service = FakeBillsService()
         service.manifestResults = [.success(rows)]
@@ -72,15 +68,13 @@ final class CongressActionPushTests: XCTestCase {
             cache: BillVoteCache(config: BillVoteCache.Config(persistenceKey: nil)),
             service: FakeBillVotesService()
         )
-        let alertsStore = BillAlertsStore(scope: scope)
         let readState = AppReadState(scope: .user(scope), store: InMemoryReadStateStore())
         let host = AccessibilityTreeText.Host(
             RoutedPage(
-                navigation: navigation, billsStore: billsStore, alertsStore: alertsStore, readState: readState, appState: appState,
-                voteStore: voteStore, page: page
+                navigation: navigation, billsStore: billsStore, readState: readState, appState: appState, voteStore: voteStore,
+                page: page
             )
             .environmentObject(billsStore)
-            .environmentObject(alertsStore)
             .environmentObject(readState)
             .environmentObject(voteStore)
             .environmentObject(appState)
@@ -89,7 +83,7 @@ final class CongressActionPushTests: XCTestCase {
             size: CGSize(width: 390, height: 3000),
             settle: 0.3
         )
-        return Fixture(host: host, navigation: navigation, appState: appState, billsStore: billsStore, alertsStore: alertsStore)
+        return Fixture(host: host, navigation: navigation, appState: appState, billsStore: billsStore)
     }
 
     /// A push as the app delegate posts it.
@@ -133,8 +127,8 @@ final class CongressActionPushTests: XCTestCase {
             post(guid: Self.guid, id: "action-\(number)", category: "Cultural and Ethical Issues", wasTapped: false)
         }
         fixture.host.run(0.3)
-        XCTAssertEqual(fixture.alertsStore.alerts.count, 9, "precondition: the pushes are stored")
         XCTAssertEqual(tags(), expected)
+        XCTAssertEqual(storedAlertNames(in: .standard), [], "and the phone keeps none of them")
         XCTAssertTrue(fixture.navigation.path.isEmpty, "a push that arrives opens nothing")
     }
 
@@ -150,7 +144,7 @@ final class CongressActionPushTests: XCTestCase {
     func testATapOpensThePushsBill() {
         let fixture = routed(Color.clear, isReady: true)
         defer { fixture.host.close() }
-        PendingPushDeepLink.save(.alert(.init(alertId: "action-1", billId: Self.guid)))
+        PendingPushDeepLink.save(.alert(.init(billId: Self.guid)))
 
         post(guid: Self.guid, id: "action-1", category: "Bills", wasTapped: true)
 
@@ -163,7 +157,7 @@ final class CongressActionPushTests: XCTestCase {
     /// A tap that launches the app comes before anything listens: the push waits, and its bill opens once navigation is
     /// allowed.
     func testATapThatLaunchedTheAppOpensThePushsBill() {
-        PendingPushDeepLink.save(.alert(.init(alertId: "action-1", billId: Self.guid)))
+        PendingPushDeepLink.save(.alert(.init(billId: Self.guid)))
         let fixture = routed(Color.clear, isReady: false)
         defer { fixture.host.close() }
         XCTAssertTrue(fixture.navigation.path.isEmpty, "not before navigation is allowed")
@@ -174,5 +168,57 @@ final class CongressActionPushTests: XCTestCase {
         XCTAssertEqual(fixture.navigation.path, path(to: Self.guid))
         XCTAssertEqual(fixture.appState.selectedTab, TabsBar.Tab.home.rawValue)
         XCTAssertNil(PendingPushDeepLink.peek(), "opened once")
+    }
+
+    /// A push tapped just before the update to this version was saved with its ID and its words, which nothing reads any
+    /// more. It still opens its bill.
+    func testATapSavedByAnEarlierVersionStillOpens() throws {
+        let suite = "congress-action-push-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
+        let saved = #"{"alert":{"_0":{"alertId":"action-1","billId":"\#(Self.guid)","category":"Bills","title":"Action in Congress","body":"Passed the House","actionDate":"2026-12-20"}}}"#
+        defaults.set(Data(saved.utf8), forKey: "BillBoard.pendingPushDeepLink.v1")
+
+        XCTAssertEqual(PendingPushDeepLink.consume(defaults: defaults), .alert(.init(billId: Self.guid)))
+    }
+
+    // MARK: - The list earlier versions kept
+
+    /// The names of the stored lists and their times.
+    private func storedAlertNames(in defaults: UserDefaults) -> [String] {
+        defaults.dictionaryRepresentation().keys.filter { $0.hasPrefix("BillAlertsStore") }.sorted()
+    }
+
+    /// Versions up to 1.3 kept each account's pushes on the phone. The launch removes them all, and so does a sign-out,
+    /// with or without a known account; what else is stored stays.
+    func testTheListEarlierVersionsKeptIsRemoved() throws {
+        let suite = "congress-action-push-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
+        let removals: [(name: String, run: (UserDefaults) -> Void)] = [
+            ("at launch", { StoredBillAlerts.removeAll(defaults: $0) }),
+            ("at sign-out", { UserLocalDataPurge.purge(userId: "person-1", defaults: $0) }),
+            ("at a sign-out with no account", { UserLocalDataPurge.purge(userId: nil, defaults: $0) })
+        ]
+        for (name, run) in removals {
+            for account in ["", ".person-1", ".person-2"] {
+                defaults.set(Data("[]".utf8), forKey: "BillAlertsStore.alerts.data\(account)")
+                defaults.set(1_790_000_000.0, forKey: "BillAlertsStore.alerts.timestamp\(account)")
+            }
+            defaults.set(7, forKey: "BillboardDisplay.kept")
+            XCTAssertEqual(storedAlertNames(in: defaults).count, 6, "precondition, \(name)")
+
+            run(defaults)
+
+            XCTAssertEqual(storedAlertNames(in: defaults), [], name)
+            XCTAssertEqual(defaults.integer(forKey: "BillboardDisplay.kept"), 7, name)
+        }
+    }
+
+    /// The launch's own call, on the app's defaults.
+    func testTheLaunchRemovesTheListOffTheMainActor() async {
+        UserDefaults.standard.set(Data("[]".utf8), forKey: "BillAlertsStore.alerts.data.person-1")
+        await StoredBillAlerts.removeAllInBackground().value
+        XCTAssertEqual(storedAlertNames(in: .standard), [])
     }
 }

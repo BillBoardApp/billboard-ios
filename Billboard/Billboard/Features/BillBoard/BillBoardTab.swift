@@ -28,22 +28,14 @@ struct BillBoardTab: View {
 
     @EnvironmentObject private var voteStore: BillVoteStore
 
-    @EnvironmentObject private var billAlertsStore: BillAlertsStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     // MARK: - Aggregated Computation
-
-    /// What closing a queue card's bill page does (`queueDetailReturnAction(for:)`).
-    enum QueueDetailReturnAction: Equatable {
-        /// A Congress action's card (`.alert`): take the action off the list.
-        case dismissAlert(UUID)
-    }
 
     private struct PresentedQueueBillDetail {
         let billID: UUID
         let initialBill: Bill
         let mode: BillDetail.Mode
-        let returnAction: QueueDetailReturnAction?
     }
 
     private var billboardSourceBills: [Bill] {
@@ -270,8 +262,7 @@ struct BillBoardTab: View {
         billsStore.skipWithUndo(
             [item.skipTarget],
             message: item.skipUndoMessage,
-            readState: readState,
-            alertsStore: billAlertsStore
+            readState: readState
         )
     }
 
@@ -326,40 +317,15 @@ struct BillBoardTab: View {
         }
     }
 
-    /// What closing the page a queue card opened does. Every bill's page has the vote bar and Watch, a
-    /// decided bill's too (a Civic Record project decision of 2026-10-17), so closing it changes nothing: it never skips the
-    /// bill or undoes a Watch set on the page, a Passed bill that has passed one chamber included (the only decided bill
-    /// the list shows, UX-38). A Congress action's card is taken off the list; no list builds one today.
-    static func queueDetailReturnAction(for item: BillBoardItem) -> QueueDetailReturnAction? {
-        switch item.type {
-        case .alert(let alert):
-            return .dismissAlert(alert.id)
-        case .bill, .updated, .passed:
-            return nil
-        }
-    }
-
+    /// Opens a queue card's page. Every bill's page has the vote bar and Watch, a decided bill's too (a Civic Record
+    /// project decision of 2026-10-17), so closing it changes nothing: it never skips the bill or undoes a Watch set on
+    /// the page, a Passed bill that has passed one chamber included (the only decided bill the list shows, UX-38).
     private func presentQueueBillDetail(for item: BillBoardItem) {
         presentedQueueBillDetail = PresentedQueueBillDetail(
             billID: item.bill.id,
             initialBill: item.bill,
-            mode: BillDetail.Mode(opening: item.type),
-            returnAction: Self.queueDetailReturnAction(for: item)
+            mode: BillDetail.Mode(opening: item.type)
         )
-    }
-
-    private func handleQueueBillDetailDismissal() {
-        guard let presentedQueueBillDetail else { return }
-        defer { self.presentedQueueBillDetail = nil }
-
-        guard let returnAction = presentedQueueBillDetail.returnAction else { return }
-
-        withAnimation(billboardQueueSettleAnimation(reduceMotion: reduceMotion)) {
-            switch returnAction {
-            case .dismissAlert(let alertID):
-                _ = billAlertsStore.remove(alertID)
-            }
-        }
     }
 
     /// Load failure to show in place of the queue. Only when nothing can be shown:
@@ -610,7 +576,7 @@ struct BillBoardTab: View {
                         get: { presentedQueueBillDetail != nil },
                 set: { isPresented in
                     guard !isPresented else { return }
-                    handleQueueBillDetailDismissal()
+                    presentedQueueBillDetail = nil
                 }
             )
         ) {

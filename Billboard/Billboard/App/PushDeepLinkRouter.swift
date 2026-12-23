@@ -7,11 +7,7 @@ import SwiftUI
 /// Links that arrive before navigation is allowed wait in `PendingAppDeepLink` or
 /// `PendingPushDeepLink` and open once it is.
 struct PushDeepLinkRouter: ViewModifier {
-    /// The title of a Congress action (`alert`) push that arrives without one (spec D 2.4.1).
-    static let actionInCongressTitle = "Action in Congress"
-
     @ObservedObject var billsStore: BillsStore
-    @ObservedObject var billAlertsStore: BillAlertsStore
     @ObservedObject var readState: AppReadState
     @ObservedObject var appState: AppState
     @ObservedObject var voteStore: BillVoteStore
@@ -67,7 +63,7 @@ struct PushDeepLinkRouter: ViewModifier {
                 handleBillDidChange(note)
             }
             .onReceive(NotificationCenter.default.publisher(for: .billboardBillAlertDidChange)) { note in
-                handleBillAlertDidChange(note)
+                handleTappedBillAlert(note)
             }
             .onReceive(NotificationCenter.default.publisher(for: .billboardDidReceiveBillDeepLink)) { note in
                 handleAppDeepLink(note)
@@ -204,90 +200,20 @@ struct PushDeepLinkRouter: ViewModifier {
         }
     }
 
-    private func handleBillAlertDidChange(_ note: Notification) {
-        let wasUserInteraction = (note.userInfo?["user_interaction"] as? Bool) ?? false
-        let alertIdRaw = (note.userInfo?["alertId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let billId = (note.userInfo?["billId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let category = (note.userInfo?["category"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let subCategory = (note.userInfo?["subCategory"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let updatedAt = (note.userInfo?["updatedAt"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let title = (note.userInfo?["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let subtitle = (note.userInfo?["subtitle"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let body = (note.userInfo?["body"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        let alertText = (note.userInfo?["alertText"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let actionDate = (note.userInfo?["actionDate"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let actionCode = (note.userInfo?["actionCode"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let actionType = (note.userInfo?["actionType"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        let resolvedBillId = billId.flatMap { $0.isEmpty ? nil : $0 }
-        let resolvedCategory = category.flatMap { $0.isEmpty ? nil : $0 } ?? subtitle.flatMap { $0.isEmpty ? nil : $0 } ?? "Bills"
-        let resolvedSubCategory = subCategory.flatMap { $0.isEmpty ? nil : $0 } ?? body.flatMap { $0.isEmpty ? nil : $0 }
-        let resolvedAlertText = alertText.flatMap { $0.isEmpty ? nil : $0 }
-
-        let date = FlexibleISO8601.parse(updatedAt) ?? Date()
-
-        let alertId: UUID = {
-            if let raw = alertIdRaw, !raw.isEmpty {
-                return UUID(uuidString: raw) ?? UUID.deterministic(from: raw)
-            }
-            let key = [
-                "bill_alert",
-                resolvedBillId ?? "(nil)",
-                updatedAt ?? "(nil)",
-                resolvedCategory,
-                resolvedSubCategory ?? "(nil)",
-                resolvedAlertText ?? "(nil)",
-                actionDate ?? "(nil)",
-                actionCode ?? "(nil)",
-                actionType ?? "(nil)",
-                title ?? "(nil)",
-                body ?? "(nil)"
-            ].joined(separator: "|")
-            return UUID.deterministic(from: key)
-        }()
-        let billUUID = resolvedBillId.map { UUID.deterministic(from: $0) }
-
-        let alert = BillAlert(
-            id: alertId,
-            sponsorMemberID: nil,
-            billID: billUUID,
-            title: title.flatMap { $0.isEmpty ? nil : $0 } ?? PushDeepLinkRouter.actionInCongressTitle,
-            category: resolvedCategory,
-            summary: resolvedAlertText ?? body.flatMap { $0.isEmpty ? nil : $0 } ?? resolvedSubCategory ?? "",
-            soWhat: resolvedAlertText ?? body.flatMap { $0.isEmpty ? nil : $0 } ?? resolvedSubCategory ?? "",
-            lifeAreas: [],
-            subCategory: resolvedSubCategory,
-            alertText: resolvedAlertText,
-            actionDate: actionDate.flatMap { $0.isEmpty ? nil : $0 },
-            actionCode: actionCode.flatMap { $0.isEmpty ? nil : $0 },
-            actionType: actionType.flatMap { $0.isEmpty ? nil : $0 },
-            date: date
-        )
-
-        billAlertsStore.ingest(alert)
-
-        if wasUserInteraction {
-            guard canNavigateForDeepLink else {
-                // The push delegate saved this tap as a pending deep link; it opens once
-                // onboarding and the tour are done.
-                hasDeferredDeepLink = true
-                return
-            }
-            // Handled now, so it must not replay from the pending store later.
-            PendingPushDeepLink.clear()
-
-            // Deep link straight to bill detail (alerts are no longer a first-class UI).
-            billAlertsStore.remove(alert.id)
-            guard let resolvedBillId else { return }
-            let routeTarget = billsStore.deepLinkTarget(forGUID: resolvedBillId)
-
-            appState.selectedTab = TabsBar.Tab.home.rawValue
-            billBoardPath = NavigationPath()
-            billBoardPath.append(TabsBar.AppRoute.billDetail(routeTarget))
-
-            Task { await billsStore.ensureHydrated(billID: routeTarget.billID) }
+    /// A Congress action push. Its arrival changes nothing here: Updates reads its actions from the server again
+    /// (`RecentActionsStore.refreshAfterBillPush`). A tap opens its bill.
+    private func handleTappedBillAlert(_ note: Notification) {
+        guard (note.userInfo?["user_interaction"] as? Bool) == true else { return }
+        guard canNavigateForDeepLink else {
+            // The push delegate saved this tap as a pending deep link; it opens once
+            // onboarding and the tour are done.
+            hasDeferredDeepLink = true
+            return
         }
+        // Handled now, so it must not replay from the pending store later.
+        PendingPushDeepLink.clear()
+        guard let guid = (note.userInfo?["billId"] as? String).trimmedNonEmpty else { return }
+        openAlertedBill(guid: guid)
     }
 
     private func handleAppDeepLink(_ note: Notification) {
@@ -429,82 +355,21 @@ struct PushDeepLinkRouter: ViewModifier {
             break
 
         case .alert(let alert):
-            // Build a BillAlert instance and navigate to bill detail (alerts are not shown as a standalone UI).
-            let alertIdRaw = (alert.alertId?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
-            let resolvedBillId = alert.billId?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let billId = resolvedBillId.flatMap { $0.isEmpty ? nil : $0 }
-
-            let category = (alert.category?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
-            let subCategory = (alert.subCategory?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
-            let title = (alert.title?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
-            let subtitle = (alert.subtitle?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
-            let body = (alert.body?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
-
-            let alertText = (alert.alertText?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
-            let actionDate = (alert.actionDate?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
-            let actionCode = (alert.actionCode?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
-            let actionType = (alert.actionType?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
-            let updatedAt = (alert.updatedAt?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
-
-            let resolvedCategory = category ?? subtitle ?? "Bills"
-            let resolvedSubCategory = subCategory ?? (body?.isEmpty == false ? body : nil)
-            let resolvedAlertText = alertText
-
-            let date = FlexibleISO8601.parse(updatedAt) ?? Date()
-
-            let alertId: UUID = {
-                if let raw = alertIdRaw {
-                    return UUID(uuidString: raw) ?? UUID.deterministic(from: raw)
-                }
-                let key = [
-                    "bill_alert",
-                    billId ?? "(nil)",
-                    updatedAt ?? "(nil)",
-                    resolvedCategory,
-                    resolvedSubCategory ?? "(nil)",
-                    resolvedAlertText ?? "(nil)",
-                    actionDate ?? "(nil)",
-                    actionCode ?? "(nil)",
-                    actionType ?? "(nil)",
-                    title ?? "(nil)",
-                    body ?? "(nil)"
-                ].joined(separator: "|")
-                return UUID.deterministic(from: key)
-            }()
-            let billUUID = billId.map { UUID.deterministic(from: $0) }
-
-            let built = BillAlert(
-                id: alertId,
-                sponsorMemberID: nil,
-                billID: billUUID,
-                title: title ?? PushDeepLinkRouter.actionInCongressTitle,
-                category: resolvedCategory,
-                summary: resolvedAlertText ?? (body ?? (resolvedSubCategory ?? "")),
-                soWhat: resolvedAlertText ?? (body ?? (resolvedSubCategory ?? "")),
-                lifeAreas: [],
-                subCategory: resolvedSubCategory,
-                alertText: resolvedAlertText,
-                actionDate: actionDate,
-                actionCode: actionCode,
-                actionType: actionType,
-                date: date
-            )
-
-            billAlertsStore.ingest(built)
-
-            billAlertsStore.remove(built.id)
-
-            guard let billId else {
+            guard let billId = alert.billId?.trimmedNonEmpty else {
                 appState.selectedTab = TabsBar.Tab.home.rawValue
                 return
             }
-            let routeTarget = billsStore.deepLinkTarget(forGUID: billId)
-
-            appState.selectedTab = TabsBar.Tab.home.rawValue
-            billBoardPath = NavigationPath()
-            billBoardPath.append(TabsBar.AppRoute.billDetail(routeTarget))
-
-            Task { await billsStore.ensureHydrated(billID: routeTarget.billID) }
+            openAlertedBill(guid: billId)
         }
+    }
+
+    /// Opens the bill of a tapped Congress action push on Bills. A companion group (APPF-23) opens on its primary when
+    /// that bill is loaded; a bill that is not loaded is fetched by the detail screen (APPF-26).
+    private func openAlertedBill(guid: String) {
+        let target = billsStore.deepLinkTarget(forGUID: guid)
+        appState.selectedTab = TabsBar.Tab.home.rawValue
+        billBoardPath = NavigationPath()
+        billBoardPath.append(TabsBar.AppRoute.billDetail(target))
+        Task { await billsStore.ensureHydrated(billID: target.billID) }
     }
 }

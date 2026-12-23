@@ -120,7 +120,7 @@ final class PushNotificationsAppDelegate: NSObject, UIApplicationDelegate, UNUse
         let payload = PushNotificationPayload(userInfo: userInfo)
 
         // Bill alerts are delivered with bill identifiers, but are handled via the alert pathway
-        // (we ingest the alert and may deep-link to bill detail on user tap).
+        // (a tap opens the bill's page).
         let isBillAlert = payload.isBillAlertRelevant
 
         let domainText = String(describing: payload.domain)
@@ -168,42 +168,13 @@ final class PushNotificationsAppDelegate: NSObject, UIApplicationDelegate, UNUse
         // Bill alerts
         if isBillAlert {
             if wasUserInteraction {
-                PendingPushDeepLink.save(
-                    .alert(
-                        .init(
-                            alertId: payload.normalizedAlertId,
-                            billId: payload.normalizedBillGuid,
-                            category: payload.category,
-                            subCategory: payload.subCategory,
-                            updatedAt: payload.updatedAt,
-                            title: payload.apsTitle,
-                            subtitle: payload.apsSubtitle,
-                            body: payload.apsBody,
-                            alertText: payload.alertText,
-                            actionDate: payload.alertActionDate,
-                            actionCode: payload.alertActionCode,
-                            actionType: payload.alertActionType
-                        )
-                    )
-                )
+                PendingPushDeepLink.save(.alert(.init(billId: payload.normalizedBillGuid)))
             }
             var info: [AnyHashable: Any] = [:]
 
             info["user_interaction"] = wasUserInteraction
 
-            if let alertId = payload.normalizedAlertId { info["alertId"] = alertId }
             if let billId = payload.normalizedBillGuid { info["billId"] = billId }
-            if let category = payload.category { info["category"] = category }
-            if let subCategory = payload.subCategory { info["subCategory"] = subCategory }
-            if let updatedAt = payload.updatedAt { info["updatedAt"] = updatedAt }
-            if let title = payload.apsTitle { info["title"] = title }
-            if let subtitle = payload.apsSubtitle { info["subtitle"] = subtitle }
-            if let body = payload.apsBody { info["body"] = body }
-
-            if let alertText = payload.alertText { info["alertText"] = alertText }
-            if let actionDate = payload.alertActionDate { info["actionDate"] = actionDate }
-            if let actionCode = payload.alertActionCode { info["actionCode"] = actionCode }
-            if let actionType = payload.alertActionType { info["actionType"] = actionType }
 
             NotificationCenter.default.post(name: .billboardBillAlertDidChange, object: nil, userInfo: info)
         }

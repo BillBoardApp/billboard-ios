@@ -8,9 +8,6 @@ struct BillBoardItem: Identifiable, Sendable {
         // decision of 2026-10-17). The only decided bill the Bills list shows is a Passed bill that has passed one
         // chamber only (UX-38, `Bill.passedOneChamberOnly`); the rest are closed (`BillboardQueueDerivation.isOpen`).
         case passed
-        // Action in Congress on a bill: opens the bill's page, with the vote bar. No list builds one
-        // today; Congress actions show in Updates.
-        case alert(BillAlert)
     }
 
     /// The card's bill id: for a companion group, the primary's (`UUID.deterministic(primaryGuid)`)
@@ -66,8 +63,6 @@ extension BillBoardItem {
             return .openBill(bill.id)
         case .passed:
             return .closedBill(bill.id)
-        case .alert(let alert):
-            return .alert(alert.id)
         }
     }
 

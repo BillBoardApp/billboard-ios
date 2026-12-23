@@ -18,24 +18,10 @@ enum PendingPushDeepLink {
         case districtCheck
 
         struct Alert: Codable, Equatable {
-            var alertId: String?
             var billId: String?
-            var category: String?
-            var subCategory: String?
-            var updatedAt: String?
-
-            var title: String?
-            var subtitle: String?
-            var body: String?
-
-            var alertText: String?
-            var actionDate: String?
-            var actionCode: String?
-            var actionType: String?
         }
 
-        /// The same link with malformed ids dropped and free text capped, or nil
-        /// when nothing routable is left.
+        /// The same link with malformed ids dropped, or nil when nothing routable is left.
         func sanitized() -> Kind? {
             switch self {
             case .digest(let billIds, let notificationType):
@@ -51,23 +37,7 @@ enum PendingPushDeepLink {
                 return .districtCheck
 
             case .alert(let alert):
-                let fieldLimit = PushPayloadLimits.maxFieldLength
-                return .alert(
-                    Alert(
-                        alertId: PushPayloadLimits.identifier(alert.alertId),
-                        billId: BillGuid.validated(alert.billId),
-                        category: PushPayloadLimits.text(alert.category, limit: fieldLimit),
-                        subCategory: PushPayloadLimits.text(alert.subCategory, limit: fieldLimit),
-                        updatedAt: PushPayloadLimits.text(alert.updatedAt, limit: fieldLimit),
-                        title: PushPayloadLimits.text(alert.title),
-                        subtitle: PushPayloadLimits.text(alert.subtitle),
-                        body: PushPayloadLimits.text(alert.body),
-                        alertText: PushPayloadLimits.text(alert.alertText),
-                        actionDate: PushPayloadLimits.text(alert.actionDate, limit: fieldLimit),
-                        actionCode: PushPayloadLimits.text(alert.actionCode, limit: fieldLimit),
-                        actionType: PushPayloadLimits.text(alert.actionType, limit: fieldLimit)
-                    )
-                )
+                return .alert(Alert(billId: BillGuid.validated(alert.billId)))
             }
         }
     }

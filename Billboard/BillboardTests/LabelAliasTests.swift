@@ -201,41 +201,6 @@ final class LabelAliasTests: XCTestCase {
         })
     }
 
-    func testAlertsLoadedFromTheCacheCarryTheNewNames() throws {
-        let scope = "label-alias-tests-\(UUID().uuidString)"
-        addTeardownBlock { BillAlertsStore.clearCache(scope: scope) }
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        UserDefaults.standard.set(
-            try encoder.encode([alert(subCategory: socialJustice, category: SubscriptionsConfig.categorySocialPolicy)]),
-            forKey: ScopedStorageKey.make(base: "BillAlertsStore.alerts.data", scope: scope)
-        )
-
-        let store = BillAlertsStore(scope: scope)
-
-        XCTAssertEqual(store.alerts.map(\.subCategory), [civilRights])
-        XCTAssertEqual(store.alerts.map(\.category), [SubscriptionsConfig.categorySocialPolicy])
-    }
-
-    func testIngestedAndInjectedAlertsCarryTheNewNames() {
-        let scope = "label-alias-tests-\(UUID().uuidString)"
-        addTeardownBlock { BillAlertsStore.clearCache(scope: scope) }
-        let store = BillAlertsStore(scope: scope, alerts: [alert(subCategory: identityPolitics)])
-
-        store.ingest(alert(subCategory: socialJustice, category: socialJustice))
-
-        XCTAssertEqual(Set(store.alerts.compactMap(\.subCategory)), [heritage, civilRights])
-        XCTAssertFalse(store.alerts.contains { SubscriptionsConfig.isLegacyTopic($0.category) })
-    }
-
-    func testBillAlertWithoutALegacyNameIsReturnedAsIs() {
-        let current = alert(subCategory: "Energy", category: "Bill Alert")
-        XCTAssertEqual(current.canonicalizingTopics(), current)
-
-        let noTopic = alert(subCategory: nil)
-        XCTAssertEqual(noTopic.canonicalizingTopics(), noTopic)
-    }
-
     // MARK: - Follows
 
     func testStoredFollowsUnderEitherNameBecomeOneNewName() {
@@ -350,25 +315,6 @@ final class LabelAliasTests: XCTestCase {
             billStatus: .new,
             guid: guid,
             userVoted: false
-        )
-    }
-
-    private func alert(subCategory: String?, category: String = "Bill Alert") -> BillAlert {
-        BillAlert(
-            id: UUID(),
-            sponsorMemberID: nil,
-            billID: UUID.deterministic(from: "BILLS-119hr50"),
-            title: "Action in Congress",
-            category: category,
-            summary: "",
-            soWhat: "",
-            lifeAreas: ["Taxes"],
-            subCategory: subCategory,
-            alertText: "Passed House",
-            actionDate: "2026-10-01",
-            actionCode: "8000",
-            actionType: "Floor",
-            date: Date(timeIntervalSince1970: 1_790_000_000)
         )
     }
 
