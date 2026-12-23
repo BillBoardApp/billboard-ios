@@ -49,6 +49,8 @@ final class FakeBillsService: BillsServicing {
     nonisolated(unsafe) var cachedManifest: [BillsManifestItem]?
     nonisolated(unsafe) var cacheIsFresh = false
     nonisolated(unsafe) var cacheIsFull = false
+    /// What `claimFullManifestRefresh()` answers (APPF-33).
+    nonisolated(unsafe) var fullRefreshIsDue = false
     /// Called at the start of each `cachedBillsManifest()` read, off the main actor when the store
     /// reads its cache; a test can block in it to hold a read.
     nonisolated(unsafe) var onCachedManifestRead: (@Sendable () -> Void)?
@@ -82,6 +84,7 @@ final class FakeBillsService: BillsServicing {
     nonisolated func cachedBillsManifestIsFresh(maxAge: TimeInterval) -> Bool { cacheIsFresh }
     nonisolated func cachedBillsManifestIsFull() -> Bool { cacheIsFull }
     nonisolated func cachedBillsManifestIsFull(maxAge: TimeInterval) -> Bool { cacheIsFresh && cacheIsFull }
+    nonisolated func claimFullManifestRefresh() -> Bool { fullRefreshIsDue }
     nonisolated func cachedCompanionGroups() -> [BillCompanionGroup]? {
         onCachedCompanionGroupsRead?()
         return cachedGroups

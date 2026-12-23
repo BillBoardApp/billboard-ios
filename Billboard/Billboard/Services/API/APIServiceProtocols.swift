@@ -15,12 +15,16 @@ protocol BillsServicing: Sendable {
     nonisolated func cachedBillsManifestIsFresh(maxAge: TimeInterval) -> Bool
     nonisolated func cachedBillsManifestIsFull() -> Bool
     nonisolated func cachedBillsManifestIsFull(maxAge: TimeInterval) -> Bool
+    /// Whether a full copy has reached its age limit (APPF-33): the caller then fetches the whole manifest now. A yes
+    /// counts as a try, so the next one comes a day later unless the fetch is stored. Default: false.
+    nonisolated func claimFullManifestRefresh() -> Bool
     /// The companion groups (APPF-23) of the latest manifest response that listed them; nil when none
     /// has. `getBillsManifest` keeps them current. Default: nil.
     nonisolated func cachedCompanionGroups() -> [BillCompanionGroup]?
 }
 
 extension BillsServicing {
+    nonisolated func claimFullManifestRefresh() -> Bool { false }
     nonisolated func cachedCompanionGroups() -> [BillCompanionGroup]? { nil }
 }
 
@@ -50,6 +54,10 @@ extension BillsService {
 
         nonisolated func cachedBillsManifestIsFull(maxAge: TimeInterval) -> Bool {
             BillsService.cachedBillsManifestIsFull(maxAge: maxAge)
+        }
+
+        nonisolated func claimFullManifestRefresh() -> Bool {
+            BillsService.claimFullManifestRefresh()
         }
 
         nonisolated func cachedCompanionGroups() -> [BillCompanionGroup]? {
