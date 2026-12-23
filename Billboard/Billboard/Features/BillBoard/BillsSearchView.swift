@@ -27,7 +27,7 @@ struct BillsSearchView: View {
     @State private var visibleResultLimit = BillsSearchView.resultPageSize
     /// Whether every bill is loaded to search, set by `loadEveryBill()`.
     @State private var coverage: BillsSearch.Coverage = .loading
-    /// The folded text of every bill and the Passed list, built once per version of the bills.
+    /// The folded text of every bill, the last results and the Passed list, kept as the store's bills change.
     @State private var searchIndex = BillsSearchIndex()
 
     /// How long the search text must stay still before the results follow it.
@@ -109,7 +109,7 @@ struct BillsSearchView: View {
         guard let query else { return [] }
         let store = billsStore
         return searchIndex.results(for: query, version: store.searchVersion, companions: companions) {
-            store.searchableBills()
+            store.searchableBillsByPosition()
         }
     }
 
