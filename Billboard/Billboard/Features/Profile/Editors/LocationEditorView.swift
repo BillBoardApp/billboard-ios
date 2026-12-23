@@ -43,7 +43,7 @@ struct LocationEditorResult: Equatable {
 /// picking it (not verified). Shared by first-run setup (`LocationSetupView`) and Profile's Change.
 ///
 /// Hosts wrap it in a `NavigationStack`. In `.profile` it shows a Cancel button and dismisses itself
-/// after `onDone`; in `.setup` it has no way out but Continue, and follows the representatives.
+/// after `onDone`; in `.setup` it ends at Continue, which follows the representatives, or at "Skip for now".
 struct LocationEditorView: View {
     enum Context: Equatable {
         case setup
@@ -55,6 +55,9 @@ struct LocationEditorView: View {
     let onSaved: (LocationEditorResult) -> Void
     /// Called at Continue (setup) or Done (Profile).
     let onDone: (LocationEditorResult) -> Void
+    /// Setup's "Skip for now", at the end of the form over Sign out (UX-40); nil in Profile. Not on the success panel,
+    /// where the district is saved.
+    let onSkip: (() -> Void)?
     /// Setup's "Sign out", a plain text button at the end of the form (spec 4.16, frame 18); nil in Profile.
     /// The success panel (frame 19) has only Continue.
     let onSignOut: (() -> Void)?
@@ -71,6 +74,7 @@ struct LocationEditorView: View {
     init(
         context: Context,
         congressService: (any CongressServicing)? = nil,
+        onSkip: (() -> Void)? = nil,
         onSignOut: (() -> Void)? = nil,
         isSignOutDisabled: Bool = false,
         form: LocationForm = LocationForm(),
@@ -82,6 +86,7 @@ struct LocationEditorView: View {
         self.context = context
         self.congressService = congressService ?? CongressService.Live()
         self.saveChosenLocation = saveChosenLocation
+        self.onSkip = onSkip
         self.onSignOut = onSignOut
         self.isSignOutDisabled = isSignOutDisabled
         self.onSaved = onSaved
@@ -116,6 +121,9 @@ struct LocationEditorView: View {
     /// every Find my district sends it again, and one lookup can be several geocoder requests.
     static let privacyNote = "We send your address to the U.S. Census Bureau to find your district. We don't keep your street address on our servers; your iPhone remembers it so you can change it later. We keep only a scrambled code of it so one address can't verify unlimited accounts."
     static let chosenDistrictNote = "If you choose your district yourself, your votes count in national results but not in state or district results."
+    static let skipTitle = "Skip for now"
+    /// Over Skip for now: what skipping means, read before the button is reached.
+    static let skipNote = "You can add your address later in Profile. Until you do, your votes count only in national results."
     /// Choose your district's help link (UX-39j, approved 2026-11-23): house.gov's Find Your Representative, which
     /// finds the district and its member from an address or ZIP code. Checked 2026-12-03: it answers at this address
     /// with no redirect.
@@ -172,6 +180,10 @@ struct LocationEditorView: View {
                         addressForm
                     case .chooseDistrict:
                         districtChooser
+                    }
+
+                    if let onSkip {
+                        skipForNow(onSkip)
                     }
 
                     // The end of the form (frame 18), on its own 44 pt row so its target stays clear of the
@@ -417,6 +429,22 @@ struct LocationEditorView: View {
         Text("\u{00A0}\(Image(systemName: "arrow.up.right"))")
             .font(TextRole.Face.text.font(size: TextRole.caption.scaledSize(for: dynamicTypeSize), weight: .semibold))
             .underline(false)
+    }
+
+    /// "Skip for now" under its note, on a 44 pt row of its own so its target stays clear of Sign out's.
+    private func skipForNow(_ onSkip: @escaping () -> Void) -> some View {
+        VStack(alignment: .leading, spacing: BillboardStyle.Space.s) {
+            Text(Self.skipNote)
+                .textRole(.caption)
+                .foregroundStyle(BillboardColors.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Button(Self.skipTitle, action: onSkip)
+                .buttonStyle(BillboardButtonStyle(kind: .textButton))
+                .disabled(isBusy)
+                .accessibilityIdentifier("setup.skip")
+                .frame(maxWidth: .infinity, minHeight: 44)
+        }
     }
 
     /// The State menu in the field style (spec 3.17): the state's name in ink, "Choose" in ink 3 until one is

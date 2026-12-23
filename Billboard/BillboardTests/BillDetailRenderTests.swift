@@ -3834,6 +3834,47 @@ final class BillDetailRenderTests: XCTestCase {
         }
     }
 
+    /// The same page for someone who skipped "Where do you vote?" (UX-40): the vote is sent, What happens next asks for
+    /// an address where their members would be, with a link to the location editor, and How Congress voted lists the
+    /// members with nobody tagged as theirs.
+    func testAVoteWithoutALocationAsksForAnAddressInWhatHappensNext() throws {
+        let offline = APIClient(transport: { _ in throw URLError(.notConnectedToInternet) })
+        let bill = Self.billWithBothChambers()
+        let votes = FakeBillVotesService()
+        let (billsStore, voteStore) = stores([bill], votes: votes)
+        let user = try loadedUser()
+        user.skipLocationSetup()
+        let congress = FakeCongressService()
+        congress.cachedManifest = try Self.yourMembersManifest()
+        let requests = LocationEditorRequests()
+        defer { requests.stop() }
+        let view = NavigationStack { BillDetail(billID: bill.id) }
+            .environmentObject(billsStore)
+            .environmentObject(voteStore)
+            .environmentObject(AppReadState(scope: .user("bill-document-tests"), store: InMemoryReadStateStore()))
+            .environmentObject(user)
+            .environmentObject(CongressMembersManifestStore(service: congress))
+        APIClient.$current.withValue(offline) {
+            let host = AccessibilityTreeText.Host(view, size: CGSize(width: 390, height: 8000), settle: 0.5)
+            defer { host.close() }
+            XCTAssertTrue(host.activate("Vote Yea", settle: 1.0), host.text())
+            XCTAssertTrue(host.run(until: { host.label(ofIdentifier: BillAfterVoteSection.youIdentifier) != nil }), host.text())
+            let after = host.strings()
+            assertInOrder([
+                AfterVoteCopy.title, AfterVoteCopy.representativesTitle, "You, Yea.", AfterVoteCopy.addAddress, BillDetail.doneTitle,
+                BillOfficialVotesSection.title, "Senator Riley Hart, Republican, Texas, Nay"
+            ], in: after, "after the vote")
+            for tag in ["your senator", "your representative,"] {
+                XCTAssertNil(position(of: tag, in: after), "\(tag): \(after)")
+            }
+            XCTAssertEqual(host.label(ofIdentifier: BillAfterVoteSection.addAddressIdentifier), AfterVoteCopy.addAddress)
+            XCTAssertEqual(host.traits(of: AfterVoteCopy.addAddress)?.contains(.button), true)
+            XCTAssertTrue(host.activate(identifier: BillAfterVoteSection.addAddressIdentifier), host.text())
+        }
+        XCTAssertEqual(requests.count, 1)
+        XCTAssertEqual(votes.setFeedbackCalls.map(\.billId), ["BILLS-119hr1234"])
+    }
+
     /// The bar holds Share alone (UX-39g): Watch is the row in Your vote, the page's one Watch control.
     func testTheToolbarHoldsOnlyShare() throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)

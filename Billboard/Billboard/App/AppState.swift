@@ -51,7 +51,8 @@ extension AppState {
 }
 
 enum ProductTutorialStorage {
-    /// Set by "Where do you vote?" for a new account; the tour starts once the tabs are usable.
+    /// Set by "Where do you vote?" for a new account, when its district is saved or skipped; the tour starts once the
+    /// tabs are usable.
     static let pendingAutoShowKey = "BillBoard.tutorial.pendingAutoShow.v1"
     /// Set by App Settings' "Replay the tour".
     static let replayRequestedKey = "BillBoard.tutorial.replayRequested.v1"

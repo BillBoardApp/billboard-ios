@@ -55,7 +55,7 @@ final class FirstRunSnapshotTests: XCTestCase {
             ("age-gate", AnyView(NavigationStack { AdultAttestationGateView() }.environmentObject(auth).environmentObject(userStore)), false),
             ("ineligible", AnyView(NavigationStack { AccountIneligibleView() }.environmentObject(auth).environmentObject(userStore)), false),
             ("location-setup", AnyView(NavigationStack {
-                LocationEditorView(context: .setup, congressService: FakeCongressService(), onSignOut: {}) { _ in }
+                LocationEditorView(context: .setup, congressService: FakeCongressService(), onSkip: {}, onSignOut: {}) { _ in }
                     .preTabBar()
             }.environmentObject(userStore)), true)
         ]

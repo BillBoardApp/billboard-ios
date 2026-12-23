@@ -80,7 +80,7 @@ struct AfterVoteSummary: Equatable {
         /// Their senators in roster order, then their House member (`CongressTabModel.representatives`), each on
         /// their own chamber's roll call by How Congress voted's rule (`YourMembersOnRollCalls`).
         let members: [MemberRow]
-        /// "Add your address in Profile to see how your representatives voted." under the "You" row.
+        /// "Add your address in Profile to see how your representatives voted.", a link, under the "You" row.
         let asksForAddress: Bool
     }
 
@@ -469,6 +469,7 @@ struct BillAfterVoteSection: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static let youIdentifier = "bill.afterVote.you"
+    static let addAddressIdentifier = "bill.afterVote.addAddress"
 
     var body: some View {
         RecordSection(AfterVoteCopy.title, showsRule: showsRule) {
@@ -542,8 +543,7 @@ struct BillAfterVoteSection: View {
                 )
             }
             if part.asksForAddress {
-                note(AfterVoteCopy.addAddress)
-                    .padding(.top, BillboardStyle.Space.s)
+                AddAddressLink(text: AfterVoteCopy.addAddress, identifier: Self.addAddressIdentifier)
             }
         }
     }

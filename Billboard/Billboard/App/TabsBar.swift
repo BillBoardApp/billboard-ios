@@ -456,19 +456,16 @@ struct TabsBar: View {
     /// Asks "Want more bills like this?" once per account, when the profile follows no topics and no life
     /// areas (spec D 2.5.6), on the bill page's event (Civic Record spec 4.39): a vote saved there, then Done
     /// or leaving the page (`FirstVoteTopicPromptTrigger`). No timer, so it never covers the reasons picker
-    /// or the Results that just opened.
+    /// or the Results that just opened. The same event brings the reminder for a skipped location to Bills (UX-40;
+    /// `UserStore.asksForTopics(afterVote:)`).
     private func presentFirstVoteTopicPrompt(_ request: FirstVoteTopicPromptTrigger.Request) {
-        let userID = userStore.profile.id
-        guard TopicPromptPolicy.presents(
-            profile: userStore.profile,
-            promptShown: FirstRunStorage.topicPromptShown(userID: userID),
-            votedByUserID: request.userID,
+        guard userStore.asksForTopics(
+            afterVote: request,
             isInteractive: isInteractive,
             isShowingTour: isShowingTutorialOverlay,
             isSheetUp: activeSheet != nil
         ) else { return }
 
-        FirstRunStorage.markTopicPromptShown(userID: userID)
         let seedBillID = request.votedGUID.trimmedNonEmpty.flatMap { billsStore.bill(forGUID: $0)?.id }
         activeSheet = .firstVoteTopics(seedBillID: seedBillID)
     }

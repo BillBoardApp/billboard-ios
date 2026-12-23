@@ -56,7 +56,8 @@ final class OnboardingGateTests: XCTestCase {
             isUnderageBlocked: underage,
             shouldShowLocationSetup: setup,
             isCompletingLocationSetup: completing,
-            lacksLocation: noLocation
+            lacksLocation: noLocation,
+            hasSkippedLocation: false
         ).screen
     }
 

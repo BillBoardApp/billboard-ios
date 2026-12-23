@@ -20,6 +20,7 @@ final class UserStore: ObservableObject {
     @Published private(set) var profile: UserProfile = .placeholder() {
         didSet {
             loadFollowedMembersArchiveIfAccountChanged()
+            if profile.id != oldValue.id { locationSkip = FirstRunStorage.locationSkip(userID: profile.id) }
             guard !suppressProfileCacheWrite else { return }
             persistCachedProfileIfPossible(profile)
         }
@@ -55,6 +56,9 @@ final class UserStore: ObservableObject {
     /// as soon as the district is saved, before the success panel's Continue, so the root keeps the
     /// setup screen and deep links wait until this clears (`SignedInGate`, `DeepLinkGate`).
     @Published private(set) var isCompletingOnboarding: Bool = false
+    /// "Skip for now" on "Where do you vote?", as this account left it on this device (UX-40); nil when it never skipped
+    /// here, and while signed out. Read again whenever the account changes, so two accounts never share it.
+    @Published private(set) var locationSkip: LocationSkip?
     private var suppressProfileCacheWrite = false
 
     private let preferencesService: any PreferencesServicing
@@ -519,6 +523,41 @@ final class UserStore: ObservableObject {
 
     func setCompletingOnboarding(_ isCompleting: Bool) {
         isCompletingOnboarding = isCompleting
+    }
+
+    /// "Skip for now" on "Where do you vote?" (UX-40): remembered for this account on this device, and the setup screen
+    /// stops holding itself, so the tabs open. Nothing is sent to the server.
+    func skipLocationSetup() {
+        setLocationSkip(.skipped)
+        isCompletingOnboarding = false
+    }
+
+    /// The account skipped "Where do you vote?" on this device, so the root does not ask again (`SignedInGate`).
+    var hasSkippedLocationSetup: Bool {
+        locationSkip != nil
+    }
+
+    /// The one reminder for someone who skipped shows on Bills, for as long as the account has no location.
+    var showsLocationReminder: Bool {
+        locationSkip == .reminding && lacksLocationAfterRefresh
+    }
+
+    /// This account saved a vote (`asksForTopics(afterVote:)`), or the topic prompt that vote brought has closed: the
+    /// reminder shows, or waits while the prompt is up (`LocationReminderPolicy`).
+    func updateLocationReminder(isTopicPromptUp: Bool) {
+        guard let next = LocationReminderPolicy.skip(locationSkip, isTopicPromptUp: isTopicPromptUp) else { return }
+        setLocationSkip(next)
+    }
+
+    /// The reminder's Not now.
+    func endLocationReminder() {
+        setLocationSkip(.reminded)
+    }
+
+    private func setLocationSkip(_ skip: LocationSkip) {
+        guard profile.id.trimmedNonEmpty != nil, skip != locationSkip else { return }
+        FirstRunStorage.setLocationSkip(skip, userID: profile.id)
+        locationSkip = skip
     }
 
     /// True when the profile has no state or no district, so "Where do you vote?" is needed.
