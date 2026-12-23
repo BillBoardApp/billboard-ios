@@ -527,7 +527,7 @@ struct CivicProfileComparisonSummary: View {
         }
     }
 
-    /// A row as VoiceOver reads it: "Responsibility: Community to Individual. Member 4, You 7".
+    /// A row as VoiceOver reads it: "Responsibility: Shared to Individual. Member 4, You 7".
     static func spokenRow(_ axis: CivicProfileAxis, member: Int?, user: Int?) -> String {
         "\(ThemeBarsCopy.spokenTheme(axis)) Member \(spoken(member)), You \(spoken(user))"
     }

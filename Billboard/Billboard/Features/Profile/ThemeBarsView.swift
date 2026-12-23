@@ -56,7 +56,7 @@ enum ThemeBarsCopy {
         return notEnoughData + figureSeparator + shortfall
     }
 
-    /// Which way a score is from the middle, for VoiceOver only (approved 2026-11-23): "toward Community", "toward
+    /// Which way a score is from the middle, for VoiceOver only (approved 2026-11-23): "toward Shared", "toward
     /// Individual", or "in the middle" for exactly halfway (0.5). Taken from the position the bar is drawn at
     /// (`CivicProfileResponse.position(for:)`, never the wire value), so a 5 (0.389 up to 0.5) is toward the left-hand
     /// word and a 6 toward the right-hand one.
@@ -66,19 +66,19 @@ enum ThemeBarsCopy {
     }
 
     /// The theme as VoiceOver opens its element, its title and its end words in the order they are shown:
-    /// "Responsibility: Community to Individual."
+    /// "Responsibility: Shared to Individual."
     static func spokenTheme(_ axis: CivicProfileAxis) -> String {
         "\(axis.title): \(axis.leftLabel) to \(axis.rightLabel)."
     }
 
-    /// One profile's part of a theme's element: "You: 4/10, toward Community." or "You: not enough data."
+    /// One profile's part of a theme's element: "You: 4/10, toward Shared." or "You: not enough data."
     static func spokenScore(_ axis: CivicProfileAxis, subjectLabel: String, position: Double?, score: Int?) -> String {
         guard let position, let score else { return "\(subjectLabel): \(notEnoughData.lowercased())." }
         return "\(scoreText(subjectLabel: subjectLabel, score: score)), \(direction(axis, position: position))."
     }
 
-    /// A theme on one profile, one VoiceOver element: "Responsibility: Community to Individual. You: 4/10, toward
-    /// Community. 31 votes." Without a score: "Responsibility: Community to Individual. Not enough data. 5 of 8 votes."
+    /// A theme on one profile, one VoiceOver element: "Responsibility: Shared to Individual. You: 4/10, toward
+    /// Shared. 31 votes." Without a score: "Responsibility: Shared to Individual. Not enough data. 5 of 8 votes."
     static func spokenSingle(_ axis: CivicProfileAxis, dataset: ThemeChartDataset, count: String?, shortfall: String?) -> String {
         let theme = spokenTheme(axis)
         let position = dataset.profile.position(for: axis)
@@ -92,8 +92,8 @@ enum ThemeBarsCopy {
         return "\(theme) \(scoreLine) \(count)."
     }
 
-    /// A theme in Compare to you, one VoiceOver element: "Responsibility: Community to Individual. Jordan Ellis: 4/10,
-    /// toward Community. You: 7/10, toward Individual."
+    /// A theme in Compare to you, one VoiceOver element: "Responsibility: Shared to Individual. Jordan Ellis: 4/10,
+    /// toward Shared. You: 7/10, toward Individual."
     static func spokenCompare(_ axis: CivicProfileAxis, datasets: [ThemeChartDataset]) -> String {
         let parts = datasets.map { dataset in
             spokenScore(

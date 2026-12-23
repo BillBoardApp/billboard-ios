@@ -50,7 +50,7 @@ struct CivicProfileAINote: View {
 
 /// How to read the Civic Profile chart, drawn in place of the chart (spec 3.27): a slip (`sheet`, a 1 pt rule,
 /// `Radius.slip`, no shadow) with the title in the `name` role, the explanation in `body` `ink2`, one caption
-/// line per theme ("Responsibility: Community (1) to Individual (10)"), and a close button (`xmark` in ink, 44 pt) at
+/// line per theme ("Responsibility: Shared (1) to Individual (10)"), and a close button (`xmark` in ink, 44 pt) at
 /// the top trailing corner.
 struct CivicProfileInfoOverlay: View {
     let onClose: () -> Void

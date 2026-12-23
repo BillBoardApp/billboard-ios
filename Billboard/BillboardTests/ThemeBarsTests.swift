@@ -5,10 +5,11 @@ import XCTest
 
 /// UX-40 L4: the Civic Profile's six diverging theme bars (Civic Record spec 3.27, approved sample of 2026-11-23,
 /// decisions of the same day), with a title over each theme and the sides of four of them swapped (project decision of
-/// 2026-12-21). Each theme's title, sides and scores; the bars' geometry at the ends, at the middle and either side of
-/// it, and that a bar, its score and its spoken direction agree; the approved words; what VoiceOver reads on Profile and
-/// on a member page's Compare to you, as in the approved sample's transcript; and renders at the default text size, AX3
-/// and AX5, light and dark.
+/// 2026-12-21) and plainer end words on five (2026-12-22). Each theme's title, sides and scores, and that each end's
+/// words say what the server scores there; the bars' geometry at the ends, at the middle and either side of it, and that
+/// a bar, its score and its spoken direction agree; the approved words; what VoiceOver reads on Profile and on a member
+/// page's Compare to you, as in the approved sample's transcript; and renders at the default text size, AX3 and AX5,
+/// light and dark.
 @MainActor
 final class ThemeBarsTests: XCTestCase {
     private struct Variant {
@@ -178,12 +179,12 @@ final class ThemeBarsTests: XCTestCase {
     }
 
     private static let themes = [
-        Theme(axis: .individualVsCommunity, title: "Responsibility", left: "Community", right: "Individual", atZero: "Individual", atOne: "Community"),
-        Theme(axis: .localVsFederal, title: "Who decides", left: "Federal", right: "Local", atZero: "Local", atOne: "Federal"),
-        Theme(axis: .freeMarketVsRegulated, title: "Business rules", left: "Regulated", right: "Free Market", atZero: "Free Market", atOne: "Regulated"),
+        Theme(axis: .individualVsCommunity, title: "Responsibility", left: "Shared", right: "Individual", atZero: "Individual", atOne: "Shared"),
+        Theme(axis: .localVsFederal, title: "Who decides", left: "Federal", right: "State or local", atZero: "State or local", atOne: "Federal"),
+        Theme(axis: .freeMarketVsRegulated, title: "Business rules", left: "More rules", right: "Fewer rules", atZero: "Fewer rules", atOne: "More rules"),
         Theme(axis: .traditionalVsProgressive, title: "Institutions", left: "Change", right: "Keep as is", atZero: "Keep as is", atOne: "Change"),
-        Theme(axis: .interventionistVsRestrained, title: "Foreign policy", left: "Restrained", right: "Intervene", atZero: "Restrained", atOne: "Intervene"),
-        Theme(axis: .privacyVsSecurity, title: "Personal data", left: "Privacy", right: "Security", atZero: "Privacy", atOne: "Security")
+        Theme(axis: .interventionistVsRestrained, title: "Foreign policy", left: "Less involved", right: "More involved", atZero: "Less involved", atOne: "More involved"),
+        Theme(axis: .privacyVsSecurity, title: "Personal data", left: "Keep it private", right: "Share it for safety", atZero: "Keep it private", atOne: "Share it for safety")
     ]
 
     /// Each theme's title and end words, in the rubric's order, and its line in the chart explanation.
@@ -204,13 +205,45 @@ final class ThemeBarsTests: XCTestCase {
             }
         }
         XCTAssertEqual(CivicProfileAxis.allCases.map(\.explanation), [
-            "Responsibility: Community (1) to Individual (10)",
-            "Who decides: Federal (1) to Local (10)",
-            "Business rules: Regulated (1) to Free Market (10)",
+            "Responsibility: Shared (1) to Individual (10)",
+            "Who decides: Federal (1) to State or local (10)",
+            "Business rules: More rules (1) to Fewer rules (10)",
             "Institutions: Change (1) to Keep as is (10)",
-            "Foreign policy: Restrained (1) to Intervene (10)",
-            "Personal data: Privacy (1) to Security (10)"
+            "Foreign policy: Less involved (1) to More involved (10)",
+            "Personal data: Keep it private (1) to Share it for safety (10)"
         ])
+    }
+
+    /// The words of 2026-12-22 on the ends the server scores. It scores what a bill does on each theme from -1 to 1
+    /// (billboard-backend, `billSummarizer/prompts.ts`), counts a Nay the other way, and sends the average as 0 to 1. The
+    /// rule for each end is copied here beside its words, so new words cannot land on the wrong side, and the score at
+    /// each end is the one it had before the words changed.
+    func testEachEndsWordsSayWhatTheServerScoresThere() {
+        let ends: [(axis: CivicProfileAxis, wire: Double, rule: String, words: String, score: Int)] = [
+            (.individualVsCommunity, 0, "widens personal choice or removes a shared duty", "Individual", 10),
+            (.individualVsCommunity, 1, "creates or widens shared programs or duties", "Shared", 1),
+            (.localVsFederal, 0, "moves decisions or money to states, cities or tribes", "State or local", 10),
+            (.localVsFederal, 1, "moves decisions to federal agencies or sets one national rule", "Federal", 1),
+            (.freeMarketVsRegulated, 0, "removes rules, fees or limits on businesses", "Fewer rules", 10),
+            (.freeMarketVsRegulated, 1, "adds rules, limits or oversight on businesses", "More rules", 1),
+            (.traditionalVsProgressive, 0, "keeps or restores existing institutions and practices", "Keep as is", 10),
+            (.traditionalVsProgressive, 1, "changes or modernizes institutions and practices", "Change", 1),
+            (.interventionistVsRestrained, 0, "limits U.S. military or foreign involvement", "Less involved", 1),
+            (.interventionistVsRestrained, 1, "increases U.S. involvement abroad", "More involved", 10),
+            (.privacyVsSecurity, 0, "strengthens personal privacy or limits data collection", "Keep it private", 1),
+            (.privacyVsSecurity, 1, "expands monitoring, screening or data sharing for safety", "Share it for safety", 10)
+        ]
+        XCTAssertEqual(ends.map(\.axis), CivicProfileAxis.allCases.flatMap { [$0, $0] }, "both ends of every theme")
+        for end in ends {
+            let profile = Self.profile(end.axis, end.wire)
+            XCTAssertEqual(profile.displayScoreIfAvailable(for: end.axis), end.score, "\(end.axis.title): \(end.rule)")
+            XCTAssertEqual(end.score == 1 ? end.axis.leftLabel : end.axis.rightLabel, end.words, "\(end.axis.title): \(end.rule)")
+            XCTAssertEqual(
+                ThemeBarsCopy.spokenSingle(end.axis, dataset: ThemeChartDataset(profile: profile, label: "You"), count: nil, shortfall: nil),
+                "\(end.axis.title): \(end.axis.leftLabel) to \(end.axis.rightLabel). You: \(end.score)/10, toward \(end.words).",
+                end.rule
+            )
+        }
     }
 
     /// Each theme's score for wire values at the ends, on both sides, either side of halfway and exactly halfway, which
@@ -319,12 +352,12 @@ final class ThemeBarsTests: XCTestCase {
         XCTAssertTrue(host.activate("Details", settle: 1), "tapped Details")
         let rows = host.elements().map(\.label).filter { label in Self.themes.contains { label.hasPrefix($0.title) } }
         XCTAssertEqual(rows, [
-            "Responsibility: Community to Individual. 3/10",
-            "Who decides: Federal to Local. 7/10",
-            "Business rules: Regulated to Free Market. Not enough data",
+            "Responsibility: Shared to Individual. 3/10",
+            "Who decides: Federal to State or local. 7/10",
+            "Business rules: More rules to Fewer rules. Not enough data",
             "Institutions: Change to Keep as is. Not enough data",
-            "Foreign policy: Restrained to Intervene. Not enough data",
-            "Personal data: Privacy to Security. Not enough data"
+            "Foreign policy: Less involved to More involved. Not enough data",
+            "Personal data: Keep it private to Share it for safety. Not enough data"
         ])
     }
 
@@ -555,7 +588,7 @@ final class ThemeBarsTests: XCTestCase {
     /// exactly halfway is "in the middle", and a displayed 5 just under halfway is toward the left-hand word.
     func testTheDirectionInWords() {
         XCTAssertEqual(ThemeBarsCopy.direction(.individualVsCommunity, position: 0.66), "toward Individual")
-        XCTAssertEqual(ThemeBarsCopy.direction(.individualVsCommunity, position: 0.2), "toward Community")
+        XCTAssertEqual(ThemeBarsCopy.direction(.individualVsCommunity, position: 0.2), "toward Shared")
         XCTAssertEqual(ThemeBarsCopy.direction(.individualVsCommunity, position: 0.5), "in the middle")
         XCTAssertEqual(ThemeBarsCopy.direction(.individualVsCommunity, position: 0.500_000_1), "in the middle", "as the bar: none")
         XCTAssertEqual(ThemeBarsCopy.direction(.individualVsCommunity, position: 0.504), "toward Individual", "as the bar: a short one")
@@ -565,33 +598,34 @@ final class ThemeBarsTests: XCTestCase {
             XCTAssertEqual(fiveBelow.displayScoreIfAvailable(for: .interventionistVsRestrained), 5, "\(value) shows as 5")
             XCTAssertEqual(
                 ThemeBarsCopy.spokenSingle(.interventionistVsRestrained, dataset: ThemeChartDataset(profile: fiveBelow, label: "You"), count: nil, shortfall: nil),
-                "Foreign policy: Restrained to Intervene. You: 5/10, toward Restrained.",
+                "Foreign policy: Less involved to More involved. You: 5/10, toward Less involved.",
                 "\(value)"
             )
         }
         XCTAssertEqual(
             ThemeBarsCopy.spokenSingle(.individualVsCommunity, dataset: ThemeChartDataset(profile: Self.profile(.individualVsCommunity, 0.5), label: "You"), count: "12 votes", shortfall: nil),
-            "Responsibility: Community to Individual. You: 5/10, in the middle. 12 votes."
+            "Responsibility: Shared to Individual. You: 5/10, in the middle. 12 votes."
         )
         XCTAssertEqual(
             ThemeBarsCopy.spokenSingle(.individualVsCommunity, dataset: ThemeChartDataset(profile: Self.profile(.individualVsCommunity, 0.389), label: "You"), count: nil, shortfall: nil),
-            "Responsibility: Community to Individual. You: 6/10, toward Individual."
+            "Responsibility: Shared to Individual. You: 6/10, toward Individual."
         )
     }
 
-    // MARK: - VoiceOver (the approved sample's voiceover.txt, with the titles and sides of 2026-12-21)
+    // MARK: - VoiceOver (the approved sample's voiceover.txt, with the titles and sides of 2026-12-21 and the words of
+    // 2026-12-22)
 
     /// "Profile: Your Civic Profile" in the approved sample.
     private static let spokenProfile = [
         "Your Civic Profile",
         "About the civic profile chart",
         "Based on 47 votes",
-        "Responsibility: Community to Individual. You: 4/10, toward Community. 31 votes.",
-        "Who decides: Federal to Local. You: 7/10, toward Local. 18 votes.",
-        "Business rules: Regulated to Free Market. You: 4/10, toward Regulated. 26 votes.",
+        "Responsibility: Shared to Individual. You: 4/10, toward Shared. 31 votes.",
+        "Who decides: Federal to State or local. You: 7/10, toward State or local. 18 votes.",
+        "Business rules: More rules to Fewer rules. You: 4/10, toward More rules. 26 votes.",
         "Institutions: Change to Keep as is. You: 5/10, toward Change. 22 votes.",
-        "Foreign policy: Restrained to Intervene. You: 5/10, toward Restrained. 11 votes.",
-        "Personal data: Privacy to Security. You: 3/10, toward Privacy. 9 votes.",
+        "Foreign policy: Less involved to More involved. You: 5/10, toward Less involved. 11 votes.",
+        "Personal data: Keep it private to Share it for safety. You: 3/10, toward Keep it private. 9 votes.",
         "Theme scores come from AI ratings of each bill."
     ]
 
@@ -600,22 +634,22 @@ final class ThemeBarsTests: XCTestCase {
         "Civic Profile",
         "About the civic profile chart",
         "Based on 33 votes, 3 sponsored and 4 cosponsored bills",
-        "Responsibility: Community to Individual. Jordan Ellis: 4/10, toward Community. You: 4/10, toward Community.",
-        "Who decides: Federal to Local. Jordan Ellis: 6/10, toward Local. You: 7/10, toward Local.",
-        "Business rules: Regulated to Free Market. Jordan Ellis: 4/10, toward Regulated. You: 4/10, toward Regulated.",
+        "Responsibility: Shared to Individual. Jordan Ellis: 4/10, toward Shared. You: 4/10, toward Shared.",
+        "Who decides: Federal to State or local. Jordan Ellis: 6/10, toward State or local. You: 7/10, toward State or local.",
+        "Business rules: More rules to Fewer rules. Jordan Ellis: 4/10, toward More rules. You: 4/10, toward More rules.",
         "Institutions: Change to Keep as is. Jordan Ellis: 5/10, toward Change. You: 5/10, toward Change.",
-        "Foreign policy: Restrained to Intervene. Jordan Ellis: 4/10, toward Restrained. You: 5/10, toward Restrained.",
-        "Personal data: Privacy to Security. Jordan Ellis: 8/10, toward Security. You: 3/10, toward Privacy.",
+        "Foreign policy: Less involved to More involved. Jordan Ellis: 4/10, toward Less involved. You: 5/10, toward Less involved.",
+        "Personal data: Keep it private to Share it for safety. Jordan Ellis: 8/10, toward Share it for safety. You: 3/10, toward Keep it private.",
         "Jordan Ellis, solid bar",
         "You, dashed bar",
         "Your chart is based on 47 bill votes.",
         "Scores by theme",
-        "Responsibility: Community to Individual. Member 4, You 4",
-        "Who decides: Federal to Local. Member 6, You 7",
-        "Business rules: Regulated to Free Market. Member 4, You 4",
+        "Responsibility: Shared to Individual. Member 4, You 4",
+        "Who decides: Federal to State or local. Member 6, You 7",
+        "Business rules: More rules to Fewer rules. Member 4, You 4",
         "Institutions: Change to Keep as is. Member 5, You 5",
-        "Foreign policy: Restrained to Intervene. Member 4, You 5",
-        "Personal data: Privacy to Security. Member 8, You 3",
+        "Foreign policy: Less involved to More involved. Member 4, You 5",
+        "Personal data: Keep it private to Share it for safety. Member 8, You 3",
         "Theme scores come from AI ratings of each bill.",
         "Details",
         "Member only"
@@ -626,12 +660,12 @@ final class ThemeBarsTests: XCTestCase {
         "Your Civic Profile",
         "About the civic profile chart",
         "Based on 29 votes",
-        "Responsibility: Community to Individual. You: 4/10, toward Community. 19 votes.",
-        "Who decides: Federal to Local. You: 6/10, toward Local. 14 votes.",
-        "Business rules: Regulated to Free Market. You: 5/10, toward Regulated. 17 votes.",
+        "Responsibility: Shared to Individual. You: 4/10, toward Shared. 19 votes.",
+        "Who decides: Federal to State or local. You: 6/10, toward State or local. 14 votes.",
+        "Business rules: More rules to Fewer rules. You: 5/10, toward More rules. 17 votes.",
         "Institutions: Change to Keep as is. You: 6/10, toward Keep as is. 12 votes.",
-        "Foreign policy: Restrained to Intervene. You: 9/10, toward Intervene. 8 votes.",
-        "Personal data: Privacy to Security. Not enough data. 3 of 8 votes.",
+        "Foreign policy: Less involved to More involved. You: 9/10, toward More involved. 8 votes.",
+        "Personal data: Keep it private to Share it for safety. Not enough data. 3 of 8 votes.",
         "Theme scores come from AI ratings of each bill.",
         "Some themes need more votes before they get a score."
     ]
@@ -730,7 +764,7 @@ final class ThemeBarsTests: XCTestCase {
             ["Member: 4/10 · 9 votes and bills"],
             ["Member: 8/10 · 12 votes and bills"]
         ])
-        XCTAssertEqual(member.first?.spokenText, "Responsibility: Community to Individual. Member: 4/10, toward Community. 24 votes and bills.")
+        XCTAssertEqual(member.first?.spokenText, "Responsibility: Shared to Individual. Member: 4/10, toward Shared. 24 votes and bills.")
     }
 
     /// From a server without the counts the rows show no count line and VoiceOver reads no count, and a theme
@@ -745,12 +779,12 @@ final class ThemeBarsTests: XCTestCase {
         let strings = host.strings()
         host.close()
         XCTAssertEqual(spoken, [
-            "Responsibility: Community to Individual. You: 4/10, toward Community.",
-            "Who decides: Federal to Local. You: 7/10, toward Local.",
-            "Business rules: Regulated to Free Market. You: 4/10, toward Regulated.",
+            "Responsibility: Shared to Individual. You: 4/10, toward Shared.",
+            "Who decides: Federal to State or local. You: 7/10, toward State or local.",
+            "Business rules: More rules to Fewer rules. You: 4/10, toward More rules.",
             "Institutions: Change to Keep as is. You: 5/10, toward Change.",
-            "Foreign policy: Restrained to Intervene. You: 5/10, toward Restrained.",
-            "Personal data: Privacy to Security. Not enough data."
+            "Foreign policy: Less involved to More involved. You: 5/10, toward Less involved.",
+            "Personal data: Keep it private to Share it for safety. Not enough data."
         ])
         XCTAssertFalse(strings.contains { $0.contains("vote") }, "\(strings)")
     }
@@ -762,13 +796,13 @@ final class ThemeBarsTests: XCTestCase {
         let datasets = CongressMemberCivicProfileCard.comparisonDatasets(member: Self.member, user: Self.youWithoutCounts, memberName: Self.memberName)
         XCTAssertEqual(
             ThemeBarsCopy.spokenCompare(.privacyVsSecurity, datasets: datasets),
-            "Personal data: Privacy to Security. Jordan Ellis: 8/10, toward Security. You: not enough data."
+            "Personal data: Keep it private to Share it for safety. Jordan Ellis: 8/10, toward Share it for safety. You: not enough data."
         )
         let rows = ThemeBarsView(datasets: datasets).rows
         XCTAssertEqual(rows.map(\.figures.lines), [[], [], [], [], [], ["You: Not enough data"]])
         XCTAssertEqual(rows.last?.marks, [ThemeBarTrack.Mark(position: 0.82, style: .solid), nil], "only the member's bar")
         let text = AccessibilityTreeText.text(of: ThemeBarsView(datasets: datasets).padding(16), size: CGSize(width: 390, height: 1400))
-        XCTAssertTrue(text.contains("Personal data: Privacy to Security. Jordan Ellis: 8/10, toward Security. You: not enough data."), text)
+        XCTAssertTrue(text.contains("Personal data: Keep it private to Share it for safety. Jordan Ellis: 8/10, toward Share it for safety. You: not enough data."), text)
 
         let neither = CongressMemberCivicProfileCard.comparisonDatasets(
             member: Self.profile(.individualVsCommunity, 0.7),
@@ -778,7 +812,7 @@ final class ThemeBarsTests: XCTestCase {
         let privacy = try XCTUnwrap(ThemeBarsView(datasets: neither).rows.last)
         XCTAssertEqual(privacy.figures.lines, ["Not enough data"])
         XCTAssertEqual(privacy.marks, [nil, nil], "no bar, and a dashed track")
-        XCTAssertEqual(privacy.spokenText, "Personal data: Privacy to Security. Jordan Ellis: not enough data. You: not enough data.")
+        XCTAssertEqual(privacy.spokenText, "Personal data: Keep it private to Share it for safety. Jordan Ellis: not enough data. You: not enough data.")
         XCTAssertEqual(ThemeBarsCopy.missingLines(.individualVsCommunity, datasets: neither), [], "both have a score")
         XCTAssertEqual(ThemeBarsCopy.missingLines(.localVsFederal, datasets: neither), ["Jordan Ellis: Not enough data"])
     }

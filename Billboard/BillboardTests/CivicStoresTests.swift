@@ -461,8 +461,8 @@ final class CivicStoresTests: XCTestCase {
         XCTAssertEqual(axis.rightLabel, "Keep as is")
         XCTAssertEqual(axis.explanation, "Institutions: Change (1) to Keep as is (10)")
 
-        XCTAssertEqual(CivicProfileAxis.allCases.map(\.leftLabel), ["Community", "Federal", "Regulated", "Change", "Restrained", "Privacy"])
-        XCTAssertEqual(CivicProfileAxis.allCases.map(\.rightLabel), ["Individual", "Local", "Free Market", "Keep as is", "Intervene", "Security"])
+        XCTAssertEqual(CivicProfileAxis.allCases.map(\.leftLabel), ["Shared", "Federal", "More rules", "Change", "Less involved", "Keep it private"])
+        XCTAssertEqual(CivicProfileAxis.allCases.map(\.rightLabel), ["Individual", "State or local", "Fewer rules", "Keep as is", "More involved", "Share it for safety"])
         for axis in CivicProfileAxis.allCases {
             for retired in ["Traditional", "Progressive"] {
                 XCTAssertFalse(axis.explanation.contains(retired), "\(axis): \(axis.explanation)")

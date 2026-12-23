@@ -305,8 +305,8 @@ final class AILabelsRenderTests: XCTestCase {
             XCTAssertEqual(strings.filter { $0 == CivicProfileInfoCopy.aiNote }.count, 1, "\(name): one AI line: \(strings)")
             XCTAssertEqual(host.identifier(of: CivicProfileInfoCopy.aiNote), CivicProfileAINote.identifier, name)
             let note = try XCTUnwrap(strings.firstIndex(of: CivicProfileInfoCopy.aiNote))
-            // Each theme is one element (UX-40 L4), "Responsibility: Community to Individual. You: 4/10, toward
-            // Community.", all six above the note.
+            // Each theme is one element (UX-40 L4), "Responsibility: Shared to Individual. You: 4/10, toward
+            // Shared.", all six above the note.
             let themes = CivicProfileAxis.allCases.map(ThemeBarsCopy.spokenTheme)
             let themeIndices = strings.indices.filter { index in themes.contains { strings[index].hasPrefix($0) } }
             XCTAssertEqual(themeIndices.count, themes.count, "\(name): one element per theme: \(strings)")

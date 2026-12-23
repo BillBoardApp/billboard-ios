@@ -689,7 +689,7 @@ final class CongressRenderTests: XCTestCase {
     }
 
     /// VoiceOver reads each theme as one element at every size (UX-40 L4), its title and words, the score and the
-    /// direction: "Responsibility: Community to Individual. Member: 4/10, toward Community." Up to AX5 nothing else is
+    /// direction: "Responsibility: Shared to Individual. Member: 4/10, toward Shared." Up to AX5 nothing else is
     /// read, so the title, the end words, the score line and the count are not stops of their own, and the drawing is
     /// hidden.
     func testThemeBarsReadOneElementPerThemeAtEverySize() {
@@ -706,8 +706,8 @@ final class CongressRenderTests: XCTestCase {
                 let theme = elements.filter { $0.hasPrefix(ThemeBarsCopy.spokenTheme(axis)) }
                 XCTAssertEqual(theme.count, 1, "\(size) \(axis): \(elements)")
             }
-            XCTAssertEqual(elements.first, "Responsibility: Community to Individual. Member: 4/10, toward Community.", "\(size)")
-            XCTAssertEqual(elements.last, "Personal data: Privacy to Security. Member: 8/10, toward Security.", "\(size)")
+            XCTAssertEqual(elements.first, "Responsibility: Shared to Individual. Member: 4/10, toward Shared.", "\(size)")
+            XCTAssertEqual(elements.last, "Personal data: Keep it private to Share it for safety. Member: 8/10, toward Share it for safety.", "\(size)")
         }
     }
 
