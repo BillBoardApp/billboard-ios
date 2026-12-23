@@ -100,7 +100,8 @@ struct WeeklyDigestItem: Identifiable, Codable, Equatable {
     let eyebrow: String?
     let summary: String
     let detail: String?
-    /// The server's reason line. `WeeklyBriefPage` words a Your bills item's from the reader's own vote.
+    /// The server's reason line. `WeeklyBriefPage` words a Your bills item's from the reader's own vote, and another
+    /// bill's from a vote cast since the brief came out.
     var reason: String?
     let accent: Accent
     let billState: BillState?
@@ -418,6 +419,12 @@ extension WeeklyDigestItem {
 ///
 /// A Your bills item's reason line is the reader's own vote, found by companion group ("You voted Yea", "You voted
 /// Nay", "You abstained"), else the server's ("You voted on this") when this device does not know the vote.
+///
+/// In the other sections a bill item says the reader's vote the same way once it was cast after the brief came out
+/// (`publishedAt`), in place of the reason the bill is listed, so the brief shows what is left to look at (UX-28, a
+/// project decision of 2026-12-22). The item keeps its place. A vote from before the brief, or one this device cannot
+/// date, leaves the server's line. So does a member item: it lists the member, and can stand for more bills than the
+/// one it names. Nothing is sent: the vote and its time are this device's own.
 struct WeeklyBriefPage: Equatable {
     /// A section's place on the page: where a contents row goes and which title VoiceOver moves to.
     enum SectionID: Hashable {
@@ -448,7 +455,19 @@ struct WeeklyBriefPage: Equatable {
     ///   - companions: The companion groups (`BillsStore.companionGroupIndex`); empty matches by plain guid alone.
     ///   - heldVote: The vote the reader holds on a bill guid, Abstain included, or nil when this device does not
     ///     know it (`BillsStore.heldVote(forBillGUID:)`).
-    init(digest: WeeklyDigest, companions: CompanionGroupIndex = .empty, heldVote: (String) -> VoteType? = { _ in nil }) {
+    ///   - heldVoteDate: When that vote was cast, or nil when this device does not know
+    ///     (`BillsStore.heldVoteDate(forBillGUID:)`).
+    init(
+        digest: WeeklyDigest,
+        companions: CompanionGroupIndex = .empty,
+        heldVote: (String) -> VoteType? = { _ in nil },
+        heldVoteDate: (String) -> Date? = { _ in nil }
+    ) {
+        func voteSinceTheBrief(_ guid: String) -> VoteType? {
+            guard let votedAt = heldVoteDate(guid), votedAt > digest.publishedAt else { return nil }
+            return heldVote(guid)
+        }
+
         var yourKeys = Set<String>()
         var yourBills: [WeeklyDigestItem] = []
         for item in digest.yourBills ?? [] {
@@ -468,6 +487,11 @@ struct WeeklyBriefPage: Equatable {
             let items = section.items.filter { item in
                 guard let key = Self.billKey(of: item, companions: companions) else { return true }
                 return !yourKeys.contains(key)
+            }.map { item in
+                guard item.kind == .bill else { return item }
+                var worded = item
+                worded.reason = Self.reason(for: item, heldVote: voteSinceTheBrief)
+                return worded
             }
             guard !items.isEmpty else { continue }
             sections.append(Section(id: .section(section.kind), title: section.displayTitle, items: items))
@@ -501,7 +525,7 @@ struct WeeklyBriefPage: Equatable {
         }
     }
 
-    /// A Your bills item's reason line: the reader's vote in the ballot stamp's words, else the server's line.
+    /// An item's reason line: the reader's vote in the ballot stamp's words, else the server's line.
     static func reason(for item: WeeklyDigestItem, heldVote: (String) -> VoteType?) -> String? {
         if let guid = item.billGuid?.trimmedNonEmpty, let vote = heldVote(guid) {
             return VoteChoice(vote).confirmationMessage

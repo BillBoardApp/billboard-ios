@@ -601,18 +601,38 @@ extension BillsStore {
     /// `guid` names: the brief can name the pair's other bill. Otherwise the vote store's row under `guid` or its plain
     /// guid, else a loaded bill of it (its row, then its cached vote). Nil when this device does not know the vote.
     func heldVote(forBillGUID guid: String) -> VoteType? {
+        heldVoteRow(forBillGUID: guid)?.vote
+    }
+
+    /// When the vote `heldVote(forBillGUID:)` finds was cast: the vote store's time for that same row
+    /// (`BillVoteStore.heldVoteDate(for:)`), else the loaded bill's (`lastVotedAt`), as bill detail dates it. Nil when
+    /// this device knows no vote, or not when it was cast. A Weekly Brief says a vote in place of an item's reason only
+    /// when it was cast since the brief came out (UX-28).
+    func heldVoteDate(forBillGUID guid: String) -> Date? {
+        guard let row = heldVoteRow(forBillGUID: guid) else { return nil }
+        return voteStore?.heldVoteDate(for: row.guid) ?? bill(forGUID: row.guid)?.lastVotedAt
+    }
+
+    /// The row behind `heldVote(forBillGUID:)`, with the guid it is held under.
+    private func heldVoteRow(forBillGUID guid: String) -> CompanionVoteRow? {
         guard let cleaned = Self.trimmedOrNil(guid) else { return nil }
         if let group = companionGroupIndex.group(forGUID: cleaned) {
-            return companionVote(for: group).effectiveVote
+            return companionVote(for: group).countedRow
         }
         let plain = CompanionGroupIndex.plainGuid(cleaned) ?? cleaned
         for candidate in plain == cleaned ? [cleaned] : [cleaned, plain] {
-            if let vote = voteStore?.heldVote(for: candidate) { return vote }
+            if let vote = voteStore?.heldVote(for: candidate) {
+                return CompanionVoteRow(memberGuid: plain, guid: candidate, vote: vote)
+            }
         }
         for bill in loadedBills(ofPlainGuid: plain) {
             guard let billGuid = Self.trimmedOrNil(bill.guid) else { continue }
-            if let vote = voteStore?.heldVote(for: billGuid) { return vote }
-            if let userVote = bill.userVote { return Self.voteType(for: userVote) }
+            if let vote = voteStore?.heldVote(for: billGuid) {
+                return CompanionVoteRow(memberGuid: plain, guid: billGuid, vote: vote)
+            }
+            if let userVote = bill.userVote {
+                return CompanionVoteRow(memberGuid: plain, guid: billGuid, vote: Self.voteType(for: userVote))
+            }
         }
         return nil
     }
