@@ -723,12 +723,6 @@ private struct BillDetailContent: View {
         return (guid?.isEmpty == false) ? guid : nil
     }
 
-    /// A companion group is shared by its primary's guid (APPF-23).
-    private var shareURL: URL? {
-        guard let guid = companionGroup?.primaryGuid ?? billGuid else { return nil }
-        return BillShareURLBuilder.shareURL(forBillGuid: guid)
-    }
-
     private var userStateCode: String {
         userStore.profile.state
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1595,8 +1589,8 @@ private struct BillDetailContent: View {
             // Share alone: Watch is the row in Your vote, which says what it does and when it can't notify (a
             // project decision of 2026-11-23, UX-39g).
             ToolbarItemGroup(placement: .topBarTrailing) {
-                if let shareURL {
-                    shareButton(shareURL)
+                if let share = BillShare(bill: bill, group: companionGroup, in: billsStore) {
+                    shareButton(share)
                 }
             }
         }
@@ -1640,11 +1634,11 @@ private struct BillDetailContent: View {
         .transition(reduceMotion ? .identity : .opacity)
     }
 
-    private func shareButton(_ url: URL) -> some View {
+    private func shareButton(_ share: BillShare) -> some View {
         ShareLink(
-            item: url,
-            subject: Text(bill.title),
-            message: Text("Take a look at this bill on Billboard.")
+            item: share.url,
+            subject: Text(share.subject),
+            message: Text(share.message)
         ) {
             // Like system bar buttons it keeps a fixed size and offers the Large Content Viewer at
             // accessibility text sizes instead of growing.
