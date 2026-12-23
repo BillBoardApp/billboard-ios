@@ -145,6 +145,18 @@ enum VoteResultsFormatting {
         return outlinesYours ? "\(tap) Your \(region) has a dashed outline." : tap
     }
 
+    /// The map's VoiceOver hints, national and in the user's state.
+    static let mapStatesHint = "Swipe up or down to hear each state."
+    static let mapDistrictsHint = "Swipe up or down to hear each district."
+
+    /// VoiceOver's last stop on the map, the regions it skips: "48 regions · Shown once more people vote". It doesn't say
+    /// that each has fewer than 5 votes: the server also leaves out a district with more when showing it would give away a
+    /// smaller one's, and the app can't tell the two apart. "Regions", as in "No region selected": the national map also has
+    /// the District of Columbia.
+    static func mapNotShownText(count: Int) -> String {
+        "\(count) \(count == 1 ? "region" : "regions") · \(withheldText)"
+    }
+
     /// The map's hatch key: "Fewer than 5 votes".
     static func hatchKeyText(floor: Int) -> String {
         "Fewer than \(max(1, floor)) votes"
