@@ -221,16 +221,22 @@ struct TabsBar: View {
         }
     }
 
-    /// UX-51 (project decision 2026-11-19): once after the update to 1.3, the full manifest, so the bills held
-    /// from 1.2 take their veto flags (`BillsStore.loadFullManifestOnceForVetoedFlagIfNeeded`, which decides
-    /// whether it can matter and does nothing once it has run). It starts only after Home's startup
-    /// reconciliation, so the startup refresh never waits for it, and it keeps the Bills tab's window.
+    /// The full manifest in the background, when one of these needs it:
+    /// - UX-51 (project decision 2026-11-19): once after the update to 1.3, so the bills held from 1.2 take their veto
+    ///   flags (`BillsStore.loadFullManifestOnceForVetoedFlagIfNeeded`, which decides whether it can matter and does
+    ///   nothing once it has run);
+    /// - APPF-33: once the phone's full copy is 30 days old (`BillsStore.refreshFullManifestIfTooOld`).
+    ///
+    /// It starts only after Home's startup reconciliation, so the startup refresh never waits for it, and it keeps the
+    /// Bills tab's window.
     @MainActor
-    private func runVetoedFlagFullLoadAfterStartup() async {
+    private func runBackgroundFullLoadsAfterStartup() async {
         guard !AppLaunchOptions.shouldStreamlineStartupForUITests else { return }
         await Self.waitForHomeStartupReconciliation(appState: appState) { deferredHomeQueueRefreshTask }
         guard !Task.isCancelled else { return }
         await billsStore.loadFullManifestOnceForVetoedFlagIfNeeded(historyWindow: selectedBillboardHistoryWindow)
+        guard !Task.isCancelled else { return }
+        await billsStore.refreshFullManifestIfTooOld()
     }
 
     /// Returns once Home's startup reconciliation is over: `hasCompletedHomeQueueReconciliation` is set, and
@@ -610,9 +616,9 @@ struct TabsBar: View {
             // more once the phone is back online.
             .rechecksUnsavedVotes(billsStore: billsStore, voteStore: billVoteStore)
             .task {
-                // UX-51: once after the update, after Home's startup reconciliation. Cancelled when the view
-                // goes (sign-out), which leaves it to a later launch.
-                await runVetoedFlagFullLoadAfterStartup()
+                // UX-51 and APPF-33: the full manifest in the background, after Home's startup reconciliation. Cancelled
+                // when the view goes (sign-out), which leaves it to a later launch.
+                await runBackgroundFullLoadsAfterStartup()
             }
             .task {
                 // UX-28: the brief's badge on Sunday and Monday, for an app left open across 10:30 AM or midnight.

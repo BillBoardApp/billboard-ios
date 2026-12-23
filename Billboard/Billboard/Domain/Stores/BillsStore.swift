@@ -117,10 +117,10 @@ final class BillsStore: ObservableObject {
     /// The one restore of the cached manifest and bills. Every load awaits it, so a restore that
     /// finishes after a load cannot replace the load's newer manifest and bills with the cache.
     private var cacheRestoreTask: Task<Void, Never>?
-    /// The one-time full load after the update while it runs (UX-51); true when it got the full manifest. It
-    /// holds no `isLoading`, and every `load` cancels it and waits for it to end before its own
-    /// (`yieldVetoedFlagFullLoad`).
-    private var vetoedFlagFullLoadTask: Task<Bool, Never>?
+    /// The full load in the background while it runs, true when it got the full manifest: the one-time load after the
+    /// update (UX-51) or the refresh of a full copy at its age limit (APPF-33). It holds no `isLoading`, and every
+    /// `load` cancels it and waits for it to end before its own (`yieldBackgroundFullLoad`).
+    private var backgroundFullLoadTask: Task<Bool, Never>?
     /// The one-time full load is tried at most once per store, so once per launch and user.
     private var hasTriedVetoedFlagFullLoad = false
     private var manifestEntries: [ManifestEntry] = []
@@ -358,8 +358,8 @@ final class BillsStore: ObservableObject {
             detail: "forceRefresh=\(forceRefresh) mode=\(mode) fullManifest=\(loadFullManifest) historyWindow=\(historyWindow.rawValue)"
         )
         await restoreCachedStateIfNeeded()
-        // The one-time full load after the update gives way to every load (UX-51).
-        await yieldVetoedFlagFullLoad()
+        // A full load in the background gives way to every load (UX-51, APPF-33).
+        await yieldBackgroundFullLoad()
         if isLoading {
             HomePerfTimeline.mark("bills_load_skipped_already_loading")
             return false
@@ -396,8 +396,8 @@ final class BillsStore: ObservableObject {
         }
     }
 
-    /// The body of `load` and of the one-time full load (UX-51): fetches the manifest (or reuses the one in
-    /// memory while the cached copy is fresh), applies it, and writes the bills cache. It touches neither
+    /// The body of `load` and of a full load in the background (UX-51, APPF-33): fetches the manifest (or reuses the
+    /// one in memory while the cached copy is fresh), applies it, and writes the bills cache. It touches neither
     /// `isLoading` nor the error messages; a failed fetch is thrown.
     private func fetchAndApplyManifest(
         forceRefresh: Bool,
@@ -426,9 +426,7 @@ final class BillsStore: ObservableObject {
                 canLoadMore = false
                 fullManifestCoverage = true
             } else if loadFullManifest && !memoryHoldsEveryBill {
-                HomePerfTimeline.mark("manifest_request_started", detail: "source=full_refresh")
-                manifest = try await service.getBillsManifest(updatedAfter: nil)
-                HomePerfTimeline.mark("manifest_response_received", detail: "source=full_refresh count=\(manifest.count)")
+                manifest = try await fetchFullManifest()
                 oldestFetchedDate = nil
                 canLoadMore = false
                 fullManifestCoverage = true
@@ -450,9 +448,7 @@ final class BillsStore: ObservableObject {
             }
         } else if loadFullManifest {
             // Load full manifest without date filter (for pull-to-refresh or explicit "load all").
-            HomePerfTimeline.mark("manifest_request_started", detail: "source=full_refresh")
-            manifest = try await service.getBillsManifest(updatedAfter: nil)
-            HomePerfTimeline.mark("manifest_response_received", detail: "source=full_refresh count=\(manifest.count)")
+            manifest = try await fetchFullManifest()
             oldestFetchedDate = nil
             canLoadMore = false
             fullManifestCoverage = true
@@ -502,6 +498,18 @@ final class BillsStore: ObservableObject {
         cacheBills(bills)
     }
 
+    /// The whole manifest from the server. An answer with no bills is not every bill: it counts as a failed fetch, so the
+    /// bills the store has stay. A store that has none takes it as it is.
+    private func fetchFullManifest() async throws -> [BillsManifestItem] {
+        HomePerfTimeline.mark("manifest_request_started", detail: "source=full_refresh")
+        let manifest = try await service.getBillsManifest(updatedAfter: nil)
+        HomePerfTimeline.mark("manifest_response_received", detail: "source=full_refresh count=\(manifest.count)")
+        guard !manifest.isEmpty || manifestItems.isEmpty else {
+            throw APIServiceError.invalidPayload("bills-manifest")
+        }
+        return manifest
+    }
+
     // MARK: - The one-time full load after the update (UX-51)
 
     /// Whether an earlier version's manifest cache (1.2's `data.v5` or `coverage.v3`, or an older one) was on the
@@ -545,7 +553,7 @@ final class BillsStore: ObservableObject {
     ///   download, as on a fresh install.
     /// - It waits for a load that is running, then runs in the background: it holds no `isLoading`, so the Bills
     ///   tab's pull-to-refresh stays on and no load is skipped for it, and it never sets the error messages. Any
-    ///   `load` cancels it and waits for it to end first (`yieldVetoedFlagFullLoad`).
+    ///   `load` cancels it and waits for it to end first (`yieldBackgroundFullLoad`).
     /// - It is marked done only once the store has the full manifest. A failure, or a load that cancelled it, is
     ///   silent, and it is tried again on a later launch: at most once per store.
     ///
@@ -560,11 +568,7 @@ final class BillsStore: ObservableObject {
         guard !hasTriedVetoedFlagFullLoad, !defaults.bool(forKey: key) else { return }
         hasTriedVetoedFlagFullLoad = true
         await restoreCachedStateIfNeeded()
-        var waitedForLoad = false
-        while isLoading, !Task.isCancelled {
-            waitedForLoad = true
-            for await loading in $isLoading.values where !loading { break }
-        }
+        let waitedForLoad = await waitForRunningLoad()
         guard !Task.isCancelled else { return }
         let afterUpdate = earlierManifestCacheFound ?? Self.earlierManifestCacheFoundAtLaunch
         guard vetoedFlagFullLoadCanMatter(earlierManifestCacheFound: afterUpdate) else {
@@ -576,46 +580,88 @@ final class BillsStore: ObservableObject {
         // A load that ran while it waited set the window the Bills tab shows now; the window passed in was read
         // before that load, so it would put an older window back.
         let historyWindow = waitedForLoad ? activeManifestHistoryWindow : (historyWindow ?? .current)
-        let task = Task { await self.loadFullManifestInBackground(historyWindow: historyWindow) }
-        vetoedFlagFullLoadTask = task
+        if await runFullLoadInBackground(name: "vetoed_flag_full_load", forceRefresh: false, historyWindow: historyWindow) {
+            defaults.set(true, forKey: key)
+        }
+    }
+
+    // MARK: - The age limit of the full list (APPF-33)
+
+    /// Fetches the full manifest again, in the background, once the full copy on the phone has reached its age limit
+    /// (`BillsManifestCache.claimFullRefresh`: 30 days, decided 2026-12-22, and at most one try a day). The launches'
+    /// windowed fetches keep a full copy current, but a bill the server repaired or added with an older date is in none
+    /// of them.
+    ///
+    /// The store keeps its manifest, its bills and `hasFullManifestCoverage` meanwhile, so Search goes on looking
+    /// through every bill of the old copy, and keeps them when the fetch fails, which shows no error. Like the one-time
+    /// load it waits for a load that is running and gives way to any `load`.
+    ///
+    /// `TabsBar` calls it once per launch, after the one-time load. A copy that is not full needs no refresh: the next
+    /// screen that needs every bill fetches it.
+    func refreshFullManifestIfTooOld() async {
+        await restoreCachedStateIfNeeded()
+        await waitForRunningLoad()
+        guard !Task.isCancelled, hasFullManifestCoverage, backgroundFullLoadTask == nil,
+              service.claimFullManifestRefresh() else { return }
+        // Forced: the manifest in memory is a full one, and only a fetch renews it.
+        _ = await runFullLoadInBackground(name: "full_list_refresh", forceRefresh: true, historyWindow: activeManifestHistoryWindow)
+    }
+
+    // MARK: - A full load in the background (UX-51, APPF-33)
+
+    /// Waits until no `load` is running, or the task is cancelled. True when it had to wait.
+    @discardableResult
+    private func waitForRunningLoad() async -> Bool {
+        var waited = false
+        while isLoading, !Task.isCancelled {
+            waited = true
+            for await loading in $isLoading.values where !loading { break }
+        }
+        return waited
+    }
+
+    /// Runs `loadFullManifestInBackground` as the task a `load` can cancel, and returns its answer. Cancelling the
+    /// caller cancels it too.
+    private func runFullLoadInBackground(name: String, forceRefresh: Bool, historyWindow: BillboardHistoryWindow) async -> Bool {
+        let task = Task { await self.loadFullManifestInBackground(name: name, forceRefresh: forceRefresh, historyWindow: historyWindow) }
+        backgroundFullLoadTask = task
         let loaded = await withTaskCancellationHandler {
             await task.value
         } onCancel: {
             task.cancel()
         }
-        vetoedFlagFullLoadTask = nil
-        if loaded {
-            defaults.set(true, forKey: key)
-        }
+        backgroundFullLoadTask = nil
+        return loaded
     }
 
-    /// The one-time full load's body: `load`'s fetch and apply for the full manifest, keeping the Bills tab's
-    /// window, without `isLoading` or the error messages. True when the store then has the full manifest.
-    private func loadFullManifestInBackground(historyWindow: BillboardHistoryWindow) async -> Bool {
-        HomePerfTimeline.mark("vetoed_flag_full_load_started", detail: "historyWindow=\(historyWindow.rawValue)")
+    /// The body of a full load in the background: `load`'s fetch and apply for the full manifest, keeping the Bills
+    /// tab's window, without `isLoading` or the error messages. True when the store then has the full manifest.
+    /// `name` starts its marks on the timeline.
+    private func loadFullManifestInBackground(name: String, forceRefresh: Bool, historyWindow: BillboardHistoryWindow) async -> Bool {
+        HomePerfTimeline.mark("\(name)_started", detail: "historyWindow=\(historyWindow.rawValue)")
         do {
             // A load that cancelled it before it started never waits for a download, and keeps its own window:
             // the window is set only once this load goes ahead.
             try Task.checkCancellation()
             activeManifestHistoryWindow = historyWindow
-            try await fetchAndApplyManifest(forceRefresh: false, loadFullManifest: true, historyWindow: historyWindow)
+            try await fetchAndApplyManifest(forceRefresh: forceRefresh, loadFullManifest: true, historyWindow: historyWindow)
         } catch {
             HomePerfTimeline.mark(
-                "vetoed_flag_full_load_ended",
+                "\(name)_ended",
                 detail: "outcome=\(APIErrorResponse.isCancellation(error) ? "cancelled" : "failed")"
             )
             return false
         }
-        HomePerfTimeline.mark("vetoed_flag_full_load_ended", detail: "outcome=loaded fullManifest=\(hasFullManifestCoverage)")
+        HomePerfTimeline.mark("\(name)_ended", detail: "outcome=loaded fullManifest=\(hasFullManifestCoverage)")
         return hasFullManifestCoverage
     }
 
-    /// Cancels the one-time full load, if it runs, and waits for it to end. A download in progress stops at once
-    /// (the fetch throws `CancellationError`); a manifest already fetched is still applied, as `load` applies
+    /// Cancels the full load in the background, if one runs, and waits for it to end. A download in progress stops at
+    /// once (the fetch throws `CancellationError`); a manifest already fetched is still applied, as `load` applies
     /// one, so the store's manifest stays the one the fetch cached, and two applies never overlap.
-    private func yieldVetoedFlagFullLoad() async {
-        guard let task = vetoedFlagFullLoadTask else { return }
-        HomePerfTimeline.mark("vetoed_flag_full_load_yielding")
+    private func yieldBackgroundFullLoad() async {
+        guard let task = backgroundFullLoadTask else { return }
+        HomePerfTimeline.mark("background_full_load_yielding")
         task.cancel()
         _ = await task.value
     }

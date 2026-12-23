@@ -19,6 +19,8 @@ enum BillsService {
     @concurrent
     nonisolated static func getBillsManifest(updatedAfter: Date? = nil) async throws -> [BillsManifestItem] {
         guard let fetched = try await fetchBillsManifest(updatedAfter: updatedAfter) else { return [] }
+        // The whole manifest with no bills in it is the server's failure, so the copy on the phone stays.
+        if fetched.coverage == .full, fetched.items.isEmpty { return [] }
 
         // An answer to a request that did not ask for the facts has none: its rows keep the cached ones.
         let items = fetched.carriesFacts ? fetched.items : BillsManifestCache.current.keepingCachedFacts(in: fetched.items)
@@ -78,6 +80,12 @@ enum BillsService {
     nonisolated static func cachedBillsManifestIsFull(maxAge: TimeInterval) -> Bool {
         guard cachedBillsManifestIsFresh(maxAge: maxAge) else { return false }
         return cachedBillsManifestIsFull()
+    }
+
+    /// Whether a full copy has reached its age limit and the caller is to fetch the whole manifest now
+    /// (`BillsManifestCache.claimFullRefresh`).
+    nonisolated static func claimFullManifestRefresh() -> Bool {
+        BillsManifestCache.current.claimFullRefresh()
     }
 
     static func getProcessedBill(

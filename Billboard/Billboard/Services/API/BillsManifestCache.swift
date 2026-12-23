@@ -26,7 +26,8 @@ import os
 /// 1.2's copy (`data.v5`, `coverage.v3`) has no veto flags (UX-51, project decision 2026-11-19): 1.3 reads
 /// `data.v6` and `coverage.v4`, so its first fetch writes a fresh copy that carries them, and the launch
 /// deletes 1.2's. A full fetch is still made only when a screen needs every bill, as before; the one-time
-/// full load after the update (`BillsStore.loadFullManifestOnceForVetoedFlagIfNeeded`) is one. The launch
+/// full load after the update (`BillsStore.loadFullManifestOnceForVetoedFlagIfNeeded`) is one, and the refresh
+/// of a full copy that has reached its age limit (below) another. The launch
 /// notes first whether an earlier copy was there (`holdsEarlierCache`), so a fresh install never makes it.
 ///
 /// The same bump is APPF-33's. The REL-56 backfill dated the bills it added by congress.gov's update time, often
@@ -42,6 +43,12 @@ import os
 /// with the v6 keys in the legacy lists, and decide whether `BillsStore.vetoedFlagFullLoadKeyBase` moves too) if a
 /// build reading v6 reaches the App Store before the replay. A copy written without the facts still decodes, with
 /// none; TestFlight devices that already hold a v6 full copy keep it so until a full fetch replaces it.
+///
+/// A full copy also has an age limit (APPF-33, decided 2026-12-22). A windowed fetch brings only the bills dated
+/// inside its window, so what the server repairs or adds with an older date never reaches a full copy kept current that
+/// way, and Search and topic pages go on trusting it. Once the copy's last full fetch is `fullCopyMaxAge` old the
+/// whole manifest is fetched again (`claimFullRefresh`, `BillsStore.refreshFullManifestIfTooOld`); the copy stays in
+/// use until the new one is written, and for as long as that fails.
 ///
 /// Writes are serialized (`writeLock`) and the coverage is only reported for the file it was
 /// recorded with, so the coverage and the file always match.
@@ -78,6 +85,14 @@ nonisolated struct BillsManifestCache: Sendable {
     /// written while the last fetch ran can carry a date a little before that fetch was written.
     static let gapAllowance: TimeInterval = 60 * 60
 
+    /// How long after its last full fetch a full copy is fetched again (APPF-33).
+    static let fullCopyMaxAge: TimeInterval = 30 * 86_400
+    /// Each refresh falls due up to this much later, at random: phones that fetched together, after an app update say,
+    /// don't all fetch again together.
+    static let fullRefreshSpread: TimeInterval = 3 * 86_400
+    /// How long a refresh waits after a try that brought nothing.
+    static let fullRefreshRetryDelay: TimeInterval = 86_400
+
     static let liveNamespace = "BillsService.billsManifest"
 
     /// Serializes the writes (`store`, `clear`, and clearing the coverage of a copy that does not
@@ -96,6 +111,8 @@ nonisolated struct BillsManifestCache: Sendable {
     var coverageKey: String { "\(namespace).coverage.v4" }
     /// The size of the file the coverage was recorded for.
     var byteCountKey: String { "\(namespace).bytes.v3" }
+    /// When a full copy is to be fetched again (`claimFullRefresh`), in seconds since 1970.
+    var fullRefreshDueKey: String { "\(namespace).fullRefreshDue.v1" }
     /// The companion groups of the latest response that listed them (a file under Caches).
     var companionGroupsKey: String { "\(namespace).companionGroups.v1" }
 
@@ -178,6 +195,38 @@ nonisolated struct BillsManifestCache: Sendable {
         return recorded
     }
 
+    // MARK: - The age limit of a full copy (APPF-33)
+
+    /// Whether a full copy has reached its age limit, so the caller fetches the whole manifest now. Callers check that
+    /// the copy is full.
+    ///
+    /// A yes first moves the due time on by `fullRefreshRetryDelay`; a full fetch that is stored then sets the next one.
+    /// So a fetch that fails, is cancelled, or ends with the app waits a day, and a server that cannot answer gets
+    /// at most one try a day from each phone.
+    ///
+    /// The due time is set within `fullRefreshSpread` from now, and the answer is no, when there is none (a version
+    /// before 1.4 wrote the copy, so its age is not known) and when it is further away than any fetch sets it: the
+    /// phone's clock was ahead when it was set, and that time may be years off. A clock that was behind only brings the
+    /// refresh forward.
+    func claimFullRefresh(now: Date = Date()) -> Bool {
+        let defaults = UserDefaults.standard
+        let now = now.timeIntervalSince1970
+        let due = defaults.double(forKey: fullRefreshDueKey)
+        guard due > 0, due <= now + Self.fullCopyMaxAge + Self.fullRefreshSpread else {
+            setFullRefreshDue(after: 0, from: now)
+            return false
+        }
+        guard due <= now else { return false }
+        defaults.set(now + Self.fullRefreshRetryDelay, forKey: fullRefreshDueKey)
+        return true
+    }
+
+    /// Sets the due time to `delay` after `now`, and up to `fullRefreshSpread` more.
+    private func setFullRefreshDue(after delay: TimeInterval, from now: TimeInterval) {
+        let spread = TimeInterval.random(in: 0..<Self.fullRefreshSpread)
+        UserDefaults.standard.set(now + delay + spread, forKey: fullRefreshDueKey)
+    }
+
     // MARK: - Writing
 
     /// Caches the items of one fetch: `.full` for a fetch of the whole manifest, `.windowed` with the
@@ -230,9 +279,12 @@ nonisolated struct BillsManifestCache: Sendable {
             HomePerfTimeline.mark("manifest_cache_write_failed", detail: "source=\(source) bytes=\(data.count)")
             return nil
         }
+        let now = Date().timeIntervalSince1970
         defaults.set(data.count, forKey: byteCountKey)
-        defaults.set(Date().timeIntervalSince1970, forKey: timestampKey)
+        defaults.set(now, forKey: timestampKey)
         defaults.set(coverage.rawValue, forKey: coverageKey)
+        // Only a full fetch: a windowed one keeps a full copy current but does not renew the rows outside its window.
+        if fetched == .full { setFullRefreshDue(after: Self.fullCopyMaxAge, from: now) }
         removeLegacyCache()
         HomePerfTimeline.mark("manifest_cache_stored", detail: "source=\(source) bytes=\(data.count) coverage=\(coverage.rawValue)")
         return coverage
@@ -273,6 +325,7 @@ nonisolated struct BillsManifestCache: Sendable {
             UserDefaults.standard.removeObject(forKey: timestampKey)
             UserDefaults.standard.removeObject(forKey: coverageKey)
             UserDefaults.standard.removeObject(forKey: byteCountKey)
+            UserDefaults.standard.removeObject(forKey: fullRefreshDueKey)
         }
     }
 
