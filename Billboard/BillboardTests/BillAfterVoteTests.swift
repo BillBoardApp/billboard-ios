@@ -835,9 +835,9 @@ final class BillAfterVoteTests: XCTestCase {
         let cases: [(BillWatchNotificationBlock?, String)] = [
             (nil, "You'll get notified when Congress acts on it."),
             (.permissionOff, "Notifications are off in iOS Settings. Turn them on there to get notified when Congress acts on it."),
-            (.permissionNotAsked, "Billboard needs your permission before it can send notifications. Turn them on in Profile."),
-            (.notificationsOff, "Notifications are off in Profile. Turn them on there to get notified when Congress acts on it."),
-            (.actionsInCongressOff, "Actions in Congress notifications are off in Profile. Turn them on there to get notified when Congress acts on it.")
+            (.permissionNotAsked, "Billboard needs your permission before it can send notifications. Turn them on in Profile, under Settings."),
+            (.notificationsOff, "Notifications are off in Billboard. Turn them on in Profile, under Settings, to get notified when Congress acts on it."),
+            (.actionsInCongressOff, "Actions in Congress notifications are off in Billboard. Turn them on in Profile, under Settings, to get notified when Congress acts on it.")
         ]
         for (block, words) in cases {
             XCTAssertEqual(try summary(bill, block: block).promise, words, "\(String(describing: block))")

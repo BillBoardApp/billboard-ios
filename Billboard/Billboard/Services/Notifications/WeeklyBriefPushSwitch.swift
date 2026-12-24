@@ -2,13 +2,13 @@ import CryptoKit
 import Foundation
 import os
 
-/// The Weekly Brief push switch's steps outside Profile's view (UX-28 B), in one type so the sign-out handling can
+/// The Weekly Brief push switch's steps outside the Notifications page (UX-28 B), in one type so the sign-out handling can
 /// change in one place:
 ///
 /// - At the signed-in bootstrap (`syncAtSignIn`): the choice kept from the account's last sign-out on this device is
 ///   sent back, then, once, app 1.2's "Weekly Brief in Updates" switch becomes the push's. Only a device whose row
 ///   says true gets the push (a project decision of 2026-11-23).
-/// - Profile's switch (`saveFromProfile`): a choice the server stored replaces a kept one.
+/// - The switch in Settings > Notifications (`saveFromProfile`): a choice the server stored replaces a kept one.
 /// - Before sign-out (`prepareForSignOut`; a project decision, 2026-11-26): the account's choice is kept on this
 ///   device, and the server is asked, for at most `signOutLimit`, to stop the push to this device. Its lock-screen
 ///   text names the bills the person voted on, and a signed-out phone keeps its row.
@@ -18,7 +18,7 @@ import os
 /// (`keptChoiceKey`), never the raw id. No sign-out purge removes it, and like the device id the server's row is
 /// keyed by (`DeviceIdStore`) it outlives a reinstall.
 ///
-/// A sign-out can begin while the sign-in copy or a Profile save is out: sign-out waits for its own request with
+/// A sign-out can begin while the sign-in copy or a switch save is out: sign-out waits for its own request with
 /// the session still working. `WeeklyBriefSignOutGate` keeps them apart: such a write sends and saves nothing once
 /// the sign-out began, and the sign-out waits for its request first, so the off is the last the server gets. No new
 /// write starts from then until the sign-out ends (`finishSignOut`), and a bootstrap that a sign-out outlived copies
@@ -44,7 +44,7 @@ struct WeeklyBriefPushSwitch {
     ///    app 1.2's switch is sent, on when 1.2 saved none. That switch is forgotten only once an answer carries the
     ///    flag, so a failure tries again at the next launch.
     ///
-    /// The server's answer is saved on the device, as Profile saves it, for the switches and foreground pushes.
+    /// The server's answer is saved on the device, as a load of the settings saves it, for the switches and foreground pushes.
     /// Returns it, or nil when nothing was read. A sign-out that begins while a request is out, or a bootstrap that
     /// stops, ends the copy: it sends and saves nothing more, and returns nil. While a sign-out is under way, or once
     /// one began after `signOutsAtBootstrap` (the bootstrap's `signOutCount` when it started), the copy sends and
@@ -124,14 +124,14 @@ struct WeeklyBriefPushSwitch {
         return saved
     }
 
-    /// Saves the server's copy on this device, as Profile does after a load.
+    /// Saves the server's copy on this device, as `NotificationSettingsStore` does after a load.
     private func adopt(_ settings: DeviceNotificationSettings) {
         NotificationSettingsStore.saveLocally(settings, defaults: defaults)
     }
 
-    // MARK: - Profile
+    // MARK: - The switch
 
-    /// Profile's Weekly Brief switch (`NotificationSettingsStore.setNotifyWeeklyBrief`), for the signed-in account
+    /// The Weekly Brief switch in Settings > Notifications (`NotificationSettingsStore.setNotifyWeeklyBrief`), for the signed-in account
     /// `accountID`. A choice the server stored replaces one kept from this account's last sign-out here, unless a
     /// sign-out began while the save was out: that sign-out kept the choice afresh. While a sign-out is under way the
     /// change is not made: the switch stays as it was, and nothing is sent.
@@ -148,7 +148,7 @@ struct WeeklyBriefPushSwitch {
     // MARK: - Sign-out
 
     /// Before sign-out, while the session still works (`AuthManager.signOut`): keeps the account's choice, then asks
-    /// the server to turn the push off for this device. A Weekly Brief write still out (the sign-in copy, a Profile
+    /// the server to turn the push off for this device. A Weekly Brief write still out (the sign-in copy, a switch
     /// save) ends first, for at most half of `signOutLimit`, then is cancelled, so the off is the last the server
     /// gets, and no new one starts until `finishSignOut`. When nothing on the device says what the account chose (a
     /// reinstall, or a sign-in copy whose read failed), the server's row is read first, for at most half the time
@@ -326,7 +326,7 @@ struct WeeklyBriefPushSwitch {
     }
 }
 
-/// Keeps this device's Weekly Brief writes (the sign-in copy, a Profile save) and its sign-outs apart. Sign-out
+/// Keeps this device's Weekly Brief writes (the sign-in copy, a switch save) and its sign-outs apart. Sign-out
 /// sends its off while the session still works, so a write can still be out then. Once a sign-out began
 /// (`beginSignOut`), a write started before it sends and saves nothing more: the purge has cleared the account's
 /// settings on the device, and the sign-out has kept the account's choice. The sign-out waits for the writes out

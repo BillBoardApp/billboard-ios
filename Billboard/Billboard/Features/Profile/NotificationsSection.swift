@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 import UserNotifications
 
-/// The push types a user can turn on or off, in the order Profile lists them (spec D 2.5.7). The
+/// The push types a user can turn on or off, in the order Settings > Notifications lists them (spec D 2.5.7). The
 /// names follow the glossary: "Actions in Congress" is the `alert` type. The Weekly Brief is the Sunday push
 /// (UX-28 B), last; the brief itself always shows in Updates (a project decision of 2026-11-23).
 enum NotificationKind: String, CaseIterable, Identifiable {
@@ -44,8 +44,8 @@ enum NotificationKind: String, CaseIterable, Identifiable {
     }
 }
 
-/// What the Notifications section shows for an iOS permission state and the device's settings
-/// (R1's App Settings rules, APPF-04, moved to Profile). Pure, for tests.
+/// What the Notifications page shows for an iOS permission state and the device's settings
+/// (R1's App Settings rules, APPF-04). Pure, for tests.
 struct NotificationsSectionModel: Equatable {
     /// iOS permission; nil until the first read, so "Not asked yet" does not flash for users who
     /// allowed notifications.
@@ -107,7 +107,7 @@ struct NotificationsSectionModel: Equatable {
 }
 
 extension NotificationsSectionModel {
-    /// The section's model for the store as it is now (`NotificationsSection`).
+    /// The model for the store as it is now (`NotificationsSection`).
     init(permission: UNAuthorizationStatus?, store: NotificationSettingsStore) {
         self.init(
             permission: permission,
@@ -118,7 +118,7 @@ extension NotificationsSectionModel {
     }
 }
 
-/// Profile's Notifications section, drawn from plain values (`NotificationsSection` supplies them),
+/// The Notifications page's rows, drawn from plain values (`NotificationsSection` supplies them),
 /// so render tests can draw every permission state.
 ///
 /// Civic Record spec 4.62: one slip of rows with hairlines between them. "iOS permission" with its value
@@ -138,8 +138,6 @@ struct NotificationsSectionContent: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: ProfileLayout.headToContent) {
-            SectionHeader("Notifications")
-
             RollSheet {
                 permissionRow
                     .modifier(NotificationRowInsets())
@@ -241,9 +239,39 @@ private struct NotificationRowInsets: ViewModifier {
     }
 }
 
-/// Profile's Notifications section (spec D 2.5.7): the iOS permission line and button, the master
-/// switch, and one switch per push type, the Sunday Weekly Brief last. Moved from App Settings with
-/// R1's behaviour (APPF-04): the switches show "off" while iOS blocks delivery.
+/// Settings > Notifications (a project decision of 2026-12-24; on the Profile page before), from the row in
+/// `ProfileSettingsMenuView`. The page reads the server's copy when it shows and when it is pulled down.
+struct NotificationSettingsPage: View {
+    @StateObject private var store: NotificationSettingsStore
+
+    init() {
+        _store = StateObject(wrappedValue: NotificationSettingsStore())
+    }
+
+    /// With a given store (tests give one with a fake service).
+    init(store: @autoclosure @escaping () -> NotificationSettingsStore) {
+        _store = StateObject(wrappedValue: store())
+    }
+
+    var body: some View {
+        ScrollView {
+            NotificationsSection(store: store)
+                .padding(.horizontal, BillboardStyle.Space.l)
+                .padding(.top, BillboardStyle.Space.l)
+                .padding(.bottom, BillboardStyle.Space.xxl)
+        }
+        .refreshable { await store.load(isRefresh: true) }
+        .billboardBackground()
+        .navigationTitle("Notifications")
+        .navigationBarTitleDisplayMode(.inline)
+        .glassNavigationBar()
+        .accessibilityIdentifier("settings.notifications.screen")
+    }
+}
+
+/// The Notifications page's content (spec D 2.5.7): the iOS permission line and button, the master
+/// switch, and one switch per push type, the Sunday Weekly Brief last. Behaviour from R1's App Settings
+/// (APPF-04): the switches show "off" while iOS blocks delivery.
 struct NotificationsSection: View {
     @ObservedObject var store: NotificationSettingsStore
 

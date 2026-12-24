@@ -4,7 +4,7 @@ import UserNotifications
 import XCTest
 @testable import Billboard
 
-/// Profile's Notifications section with the Weekly Brief push switch (UX-28 B): the six kinds under the master switch,
+/// The Notifications page's rows with the Weekly Brief push switch (UX-28 B): the six kinds under the master switch,
 /// "Weekly Brief" last, with no footnote (the "Weekly Brief in Updates" row and its footnote are gone). Drawn hosted,
 /// so the system switches draw as they do in the app, at the default text size in light and dark and at AX5 on a
 /// 375 pt phone, and attached to the result bundle for review. VoiceOver reads each switch by its title, with its

@@ -4,7 +4,7 @@ import os
 
 /// The Weekly Brief on Updates: the server's brief only (UX-28, a project decision of 2026-11-23). The app builds
 /// no brief on the device and posts no notification of its own; the server sends the Sunday push. The brief always
-/// shows in Updates: Profile's Weekly Brief switch controls only that push (a project decision of 2026-11-23).
+/// shows in Updates: the Weekly Brief switch in Settings > Notifications controls only that push (a project decision of 2026-11-23).
 @MainActor
 final class WeeklyDigestStore: ObservableObject {
     @Published private(set) var digest: WeeklyDigest?

@@ -243,7 +243,7 @@ struct NotificationsView: View {
             Task { await refreshPushAuthorizationStatus() }
         }
         .task(id: isActive) {
-            // The brief always shows in Updates (approved 2026-11-23): Profile's Weekly Brief switch is only the Sunday push's.
+            // The brief always shows in Updates (approved 2026-11-23): the Weekly Brief switch in Settings > Notifications is only the Sunday push's.
             guard isActive else { return }
             await weeklyDigestStore.refresh(profile: userStore.profile)
         }
