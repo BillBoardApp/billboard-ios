@@ -71,12 +71,12 @@ nonisolated enum UserAPIContractsV1 {
         /// only in the snapshot and in inline answers to a request with facts=1 (UX-29, UX-38; a project decision,
         /// 2026-11-26).
         let isCommemorative: Bool?
-        /// YYYY-MM-DD: the day the bill was introduced. No processed bill carries congress.gov's introducedDate yet, so
-        /// it is the earliest dated action the processed bill stores (billManifestFacts.ts billIntroducedDate); a
-        /// processed bill that carries one gives that day. Absent when neither gives a date, and when the processed
-        /// bill stores a full page of 250 actions (a fetch stores only the newest 250), whose earliest may be long
-        /// after the introduction. Its absence never means the bill is new. Sent only in the snapshot and in inline
-        /// answers to a request with facts=1 (UX-29, UX-38; a project decision, 2026-11-26).
+        /// YYYY-MM-DD: the day the bill was introduced: congress.gov's introducedDate, from the raw bill. A row written
+        /// before the server read it there, or whose raw bill could not be read, has the earliest dated action the
+        /// processed bill stores instead (billManifestFacts.ts billIntroducedDate), or none when that bill stores a
+        /// full page of 250 actions (a fetch stores only the newest 250), whose earliest may be long after the
+        /// introduction. Its absence never means the bill is new. Sent only in the snapshot and in inline answers to a
+        /// request with facts=1 (UX-29, UX-38; a project decision, 2026-11-26).
         let introducedDate: String?
         /// YYYY-MM-DD: the earliest action coded 8000, Passed/agreed to in House (billOutcomes.ts chamberPassageDates);
         /// absent when no stored action records it (a fetch stores the newest 250 actions). A vote over a veto (32000),
@@ -102,6 +102,27 @@ nonisolated enum UserAPIContractsV1 {
         /// calendar day. Sent only in the snapshot and in inline answers to a request with facts=1 (UX-29, UX-38; a
         /// project decision, 2026-11-26).
         let latestAction: BillsManifestLatestAction?
+        /// Congress's short titles of the bill ('SAVE Act'), so a client can find it by them (UX-39l): congress.gov's
+        /// short and popular titles for the whole bill, the latest version's first, at most 2, each at most 120
+        /// characters (a longer one is cut at a word and ends in an ellipsis), from the raw bill (billTitles.ts
+        /// titlesFromRawBill). title stays Billboard's own headline. Absent when the bill has none, and on a row
+        /// written before the server read them. Clients that predate it ignore it. Sent only in the snapshot and in
+        /// inline answers to a request with facts=1 (a project decision, 2026-11-26).
+        let shortTitles: [String]?
+        /// How far the bill got (STAGE-VIEW; billStages.ts billStageFacts). A client finds its group, and the group's
+        /// words, in the shared stage table (contracts/tables/bill-stages.v1.json), and shows a stage it does not know
+        /// in no group. It agrees with billStatus, vetoed, passedHouseOn and passedSenateOn on the same row. Absent on
+        /// a row written before the server worked it out. Clients that predate it ignore it. Sent only in the snapshot
+        /// and in inline answers to a request with facts=1 (a project decision, 2026-11-26).
+        let stage: String?
+        /// YYYY-MM-DD: the day the bill reached its stage; for committee, the day it was introduced (introducedDate).
+        /// Absent when that day is not known. Sent only with stage.
+        let stageOn: String?
+        /// YYYY-MM-DD: the last day the House or the Senate took the bill up, debated it or voted on it, or on a motion
+        /// about it (billStages.ts isFloorStep). Receiving it, a message about it and presenting it to the President do
+        /// not count. Absent when neither has. Newest first in a list of a stage group means the later of stageOn and
+        /// lastFloorOn. Sent only with stage.
+        let lastFloorOn: String?
         let civicProfile: CivicProfileScores?
     }
 
@@ -753,6 +774,236 @@ nonisolated enum UserAPIContractsV1 {
         /// Calendar days from votedOn to rollCallDate.
         let daysBefore: Int
     }
+
+    /// The index of the public bill files (v1/index.json at the public bills address), which anyone may read without an
+    /// account. It names the other files. A reader takes a Congress's file and lays the recent file over it, bill by
+    /// bill, as the recent file is the newer of the two. Clients skip fields they do not know.
+    nonisolated struct PublicBillsIndex: Decodable {
+        /// When the bill list was last checked: the end of the list job's last good run, whether or not it found
+        /// anything new. It stands still when that job has stopped.
+        let lastCheckedAt: String
+        /// Whether the app offers its bills without an account. When false the app says that browsing is off. The
+        /// website's page does not read it.
+        let browseEnabled: Bool
+        /// The file of the bills something happened to in the last 4 weeks, of every Congress.
+        let recent: PublicBillsRecent
+        /// The Congresses with bills, from the 119th on, the newest first.
+        let congresses: [PublicBillsCongress]
+        /// The House's own weekly lists of the bills it may vote on (docs.house.gov/floor), for this week and the next
+        /// two, the earliest first. The House only: the Senate publishes no such list. Absent when there is nothing to
+        /// show: the House published no list, it has voted on every listed bill or gone home for the week, or its list
+        /// could not be read for 24 hours. The House's majority leaders choose a list and can change it, and it gives
+        /// no day or time, so a reader says that the House may vote, never that it will.
+        let houseLists: [PublicHouseList]?
+    }
+
+    /// The file of the bills something happened to in the last 4 weeks, of every Congress.
+    nonisolated struct PublicBillsRecent: Decodable {
+        /// The file's name, beside the index. It changes with the contents, so a file already downloaded never has to
+        /// be downloaded again.
+        let file: String
+        /// YYYY-MM-DD (UTC): the file holds the bills whose updatedAt is on this day or later.
+        let since: String
+        /// How many bills the file holds.
+        let count: Int
+    }
+
+    nonisolated struct PublicBillsCongress: Decodable {
+        let congress: Int
+        /// Whether the Congress has ended (noon Eastern on January 3). It decides which of the stage table's two lists
+        /// of groups applies: endedGroups when true, groups when false.
+        let ended: Bool
+        /// The name of the file with every bill of the Congress, beside the index. It changes with the contents.
+        let file: String
+        /// When the file was written: at most every 6 hours, so a corrected older bill, which is not in the recent
+        /// file, can take that long to show.
+        let writtenAt: String
+        /// How many bills the Congress has now, each of a pair of identical bills counted.
+        let count: Int
+        /// How many bills are in each group now, every group of the stage table's list in its order, the empty ones
+        /// too. A pair of identical bills counts once, in the group of the one whose stage comes first in the table. A
+        /// bill without a stage is in no group.
+        let groups: [PublicBillsGroupCount]
+    }
+
+    nonisolated struct PublicBillsGroupCount: Decodable {
+        let group: String
+        let count: Int
+    }
+
+    nonisolated struct PublicHouseList: Decodable {
+        /// The Monday of the week the list is for. The week runs through Sunday, in Eastern time; before that Monday
+        /// the list is of a coming week.
+        let weekOf: String
+        /// When the House's list was last read.
+        let readAt: String
+        /// Show nothing from the list from this time on, also when the index is an old copy: the end of its week, the
+        /// end of its Congress, or 24 hours after the list, or the House's record of its votes, was last read,
+        /// whichever comes first.
+        let showUntil: String
+        /// The listed bills the House has not voted on since, in the list's order. Each is in the files the index
+        /// names. A bill leaves within about an hour and a half of the House's vote, and within about three hours of
+        /// the House taking it off its list. The bills left when the House goes home until a later week leave together,
+        /// within about an hour and a half.
+        let bills: [PublicHouseListedBill]
+    }
+
+    nonisolated struct PublicHouseListedBill: Decodable {
+        /// The bill's guid, as in the files.
+        let guid: String
+        /// Only as true: the House passed the bill before, and may now vote on changes to it and not on the bill
+        /// itself. The House's list says so, or the bill's own record does: its stage is passed_both_differ, and the
+        /// House passed it before the list's week.
+        let senateChanges: Bool?
+    }
+
+    /// A public bill file: every bill of one Congress, or the bills of the last 4 weeks. The index (public-bills-index)
+    /// names it. Anyone may read it, so a bill carries only the fields below, all public records or Billboard's own
+    /// headline, topics and life areas: never votes, results, theme scores, In the news marks, sponsors, cosponsors or
+    /// anything about a user.
+    nonisolated struct PublicBillsFile: Decodable {
+        /// The newest updatedAt first, then by guid.
+        let bills: [PublicBill]
+        /// The groups of identical bills with a member in the file, sorted by primaryGuid. A Congress's file holds
+        /// every member; in the recent file one of the two can be missing.
+        let companionGroups: [CompanionGroup]
+    }
+
+    /// One bill: the public fields of its bills manifest row, under the same names and with the same meaning
+    /// (bills-manifest.v1.schema.json), and its group.
+    nonisolated struct PublicBill: Decodable {
+        let guid: String
+        let congress: String
+        /// Always the short code, never a slug such as house-bill.
+        let billType: String
+        let billNumber: String
+        /// Billboard's plain-language headline, written by AI from the official text.
+        let title: String
+        /// Congress's short titles of the bill. Absent when it has none.
+        let shortTitles: [String]?
+        /// The bill's topics under their current names only. A ceremonial resolution has none.
+        let subCategories: [String]
+        /// The bill's life areas. A ceremonial resolution has none.
+        let lifeAreas: [String]
+        /// When something last happened to the bill.
+        let updatedAt: String?
+        let introducedDate: String?
+        let latestAction: BillsManifestLatestAction?
+        let billStatus: String?
+        /// Only as true, when a veto of the bill stands.
+        let vetoed: Bool?
+        /// Only as true, on a ceremonial resolution.
+        let isCommemorative: Bool?
+        let passedHouseOn: String?
+        let passedSenateOn: String?
+        /// How far the bill got. Absent on a bill the server has not worked it out for yet.
+        let stage: String?
+        /// The day the bill reached its stage.
+        let stageOn: String?
+        /// The last day a chamber took the bill up or voted on it. Newest first in a list of a stage group means the
+        /// later of stageOn and lastFloorOn, with the ceremonial resolutions last.
+        let lastFloorOn: String?
+        /// The group of the bill's stage in the shared stage table, while its Congress sits or once it has ended. Sent
+        /// only with stage.
+        let group: String?
+    }
+
+    /// How far bills got, for a screen that sorts them (STAGE-VIEW). A manifest row carries the detailed stage; every
+    /// client reads the group, the order and the words from this one table, so they cannot disagree, and a stage can
+    /// change its group without a new row. The table is contracts/tables/bill-stages.v1.json.
+    nonisolated struct BillStageTable: Decodable, Equatable {
+        /// Every stage once, the furthest along first: of a pair of identical bills, the one whose stage comes first
+        /// here stands for both.
+        let stages: [BillStageEntry]
+        /// The groups of a Congress that has not ended, in the order they are shown.
+        let groups: [BillStageGroupEntry]
+        /// The groups of a Congress that has ended, in the order they are shown. A group can have other words here than
+        /// in groups.
+        let endedGroups: [BillStageGroupEntry]
+    }
+
+    nonisolated struct BillStageEntry: Decodable, Equatable {
+        let stage: String
+        /// Its group until the bill's Congress ends: one of the table's groups.
+        let group: String
+        /// Its group once the bill's Congress has ended: one of the table's endedGroups.
+        let endedGroup: String
+    }
+
+    nonisolated struct BillStageGroupEntry: Decodable, Equatable {
+        let group: String
+        /// The group's name, as readers see it.
+        let title: String
+        /// What the group holds, in a sentence or two.
+        let meaning: String
+    }
+
+    /// The values of contracts/tables/bill-stages.v1.json.
+    static let billStageTable = BillStageTable(
+        stages: [
+            BillStageEntry(stage: "law", group: "approved", endedGroup: "approved"),
+            BillStageEntry(stage: "vetoed", group: "rejected", endedGroup: "rejected"),
+            BillStageEntry(stage: "passed_both", group: "approved", endedGroup: "approved"),
+            BillStageEntry(stage: "adopted", group: "approved", endedGroup: "approved"),
+            BillStageEntry(stage: "passed_both_differ", group: "waiting", endedGroup: "ended"),
+            BillStageEntry(stage: "passed_house", group: "passed_one", endedGroup: "passed_one"),
+            BillStageEntry(stage: "passed_senate", group: "passed_one", endedGroup: "passed_one"),
+            BillStageEntry(stage: "failed", group: "rejected", endedGroup: "rejected"),
+            BillStageEntry(stage: "tabled", group: "rejected", endedGroup: "rejected"),
+            BillStageEntry(stage: "calendar", group: "waiting", endedGroup: "ended"),
+            BillStageEntry(stage: "reported", group: "in_committee", endedGroup: "ended"),
+            BillStageEntry(stage: "committee", group: "in_committee", endedGroup: "ended")
+        ],
+        groups: [
+            BillStageGroupEntry(
+                group: "in_committee",
+                title: "In committee",
+                meaning: "With a committee, or not yet lined up for a vote."
+            ),
+            BillStageGroupEntry(
+                group: "waiting",
+                title: "Waiting for a vote",
+                meaning: "Ready for the House or Senate to vote on. Includes bills both passed in different forms."
+            ),
+            BillStageGroupEntry(
+                group: "passed_one",
+                title: "Passed one chamber",
+                meaning: "The House or the Senate said yes. The other has not yet."
+            ),
+            BillStageGroupEntry(
+                group: "approved",
+                title: "Approved",
+                meaning: "Became law, or passed all the votes it needs."
+            ),
+            BillStageGroupEntry(
+                group: "rejected",
+                title: "Rejected",
+                meaning: "Voted down, set aside by a vote, or vetoed."
+            )
+        ],
+        endedGroups: [
+            BillStageGroupEntry(
+                group: "ended",
+                title: "Ended without passing",
+                meaning: "The Congress ended before the House or Senate passed it, or before they agreed on one version."
+            ),
+            BillStageGroupEntry(
+                group: "passed_one",
+                title: "Passed one chamber only",
+                meaning: "The House or the Senate said yes. The other did not before the Congress ended."
+            ),
+            BillStageGroupEntry(
+                group: "approved",
+                title: "Approved",
+                meaning: "Became law, or passed all the votes it needs."
+            ),
+            BillStageGroupEntry(
+                group: "rejected",
+                title: "Rejected",
+                meaning: "Voted down, set aside by a vote, or vetoed."
+            )
+        ]
+    )
 }
 
 // For fields whose schema allows a string or an integer. The first attempt uses try? because decoding a
