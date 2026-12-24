@@ -2,28 +2,40 @@ import Foundation
 
 /// The sign-up age answer, kept on this device until the server confirms it (spec D 2.5.2).
 ///
-/// Create account asks "I'm 18 or older" once and stores the answer under
-/// `FirstRunStorage.pendingAdultAnswerKey(email:)` (a SHA-256 of the email, so no email is stored in
-/// clear). The first sign-in submits it (`POST /adult-attestation`); if that fails, the signed-in
-/// bootstrap retries it (`AdultAnswerRetry`) instead of asking again. The answer is deleted once the
-/// server reports an answer for the account.
+/// Create account stores the age group under `FirstRunStorage.pendingAdultAnswerKey(email:)` (a SHA-256 of the email, so
+/// no email is stored in clear). The first sign-in submits it (`POST /adult-attestation`); if that fails, the signed-in
+/// bootstrap retries it (`AdultAnswerRetry`) instead of asking again. The answer is deleted once the server reports an
+/// answer for the account.
 nonisolated struct AdultAnswerStore {
     let defaults: UserDefaults
+
+    /// 18 or older is the `true` that apps 1.2 and 1.3 stored, so a "yes" they left still counts as one. 13 to 17 is
+    /// this word, which those apps read as no answer, never as a yes.
+    private static let ages13To17Value = "ages13To17"
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
     }
 
-    /// Records that the person signing up with `email` confirmed they are 18 or older.
-    func saveAdultAnswer(email: String) {
+    /// Records the age group chosen while signing up with `email`.
+    func save(_ group: AgeGroup, email: String) {
         guard let key = key(for: email) else { return }
-        defaults.set(true, forKey: key)
+        switch group {
+        case .adult: defaults.set(true, forKey: key)
+        case .ages13To17: defaults.set(Self.ages13To17Value, forKey: key)
+        }
+    }
+
+    /// The answer given at sign-up with `email` that waits for the server, or nil.
+    func waitingAnswer(email: String?) -> AgeGroup? {
+        guard let key = key(for: email) else { return nil }
+        if defaults.string(forKey: key) == Self.ages13To17Value { return .ages13To17 }
+        return defaults.bool(forKey: key) ? .adult : nil
     }
 
     /// True while an answer given at sign-up with `email` waits for the server.
     func hasPendingAnswer(email: String?) -> Bool {
-        guard let key = key(for: email) else { return false }
-        return defaults.bool(forKey: key)
+        waitingAnswer(email: email) != nil
     }
 
     /// Deletes the stored answer for `email`, if any.
@@ -60,7 +72,7 @@ nonisolated enum AdultAnswerRetry {
     /// - Parameters:
     ///   - sleep: Waits the given seconds; throws when cancelled.
     ///   - isStillNeeded: Checked before each attempt: false when the account already has an answer.
-    ///   - attempt: Submits the answer and confirms it (`UserStore.submitAdultAttestation(isAdult: true)`).
+    ///   - attempt: Submits the answer and confirms it (`UserStore.submitAgeAnswer(_:)`).
     static func run(
         delays: [TimeInterval] = AdultAnswerRetry.delays,
         sleep: (TimeInterval) async throws -> Void,

@@ -154,7 +154,7 @@ final class SignInRecoveryTests: XCTestCase {
         let answers = AdultAnswerStore(defaults: defaults)
 
         XCTAssertFalse(answers.hasPendingAnswer(email: "voter@example.com"))
-        answers.saveAdultAnswer(email: "voter@example.com")
+        answers.save(.adult, email: "voter@example.com")
         XCTAssertTrue(answers.hasPendingAnswer(email: "voter@example.com"))
         answers.clear(email: "voter@example.com")
         XCTAssertFalse(answers.hasPendingAnswer(email: "voter@example.com"))

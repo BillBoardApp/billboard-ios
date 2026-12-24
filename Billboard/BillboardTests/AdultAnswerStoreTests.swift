@@ -19,7 +19,7 @@ final class AdultAnswerStoreTests: XCTestCase {
         let (store, defaults, suite) = try makeStore()
         defer { defaults.removePersistentDomain(forName: suite) }
 
-        store.saveAdultAnswer(email: " Voter@Example.com ")
+        store.save(.adult, email: " Voter@Example.com ")
 
         let digest = SHA256.hash(data: Data("voter@example.com".utf8)).map { String(format: "%02x", $0) }.joined()
         let key = "BillBoard.pendingAdultAnswer.v1.\(digest)"
@@ -37,7 +37,7 @@ final class AdultAnswerStoreTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
 
         XCTAssertFalse(store.hasPendingAnswer(email: "voter@example.com"))
-        store.saveAdultAnswer(email: "voter@example.com")
+        store.save(.adult, email: "voter@example.com")
         XCTAssertTrue(store.hasPendingAnswer(email: "VOTER@example.com "))
         XCTAssertFalse(store.hasPendingAnswer(email: "other@example.com"))
         XCTAssertFalse(store.hasPendingAnswer(email: nil))
@@ -48,8 +48,8 @@ final class AdultAnswerStoreTests: XCTestCase {
         let (store, defaults, suite) = try makeStore()
         defer { defaults.removePersistentDomain(forName: suite) }
 
-        store.saveAdultAnswer(email: "a@example.com")
-        store.saveAdultAnswer(email: "b@example.com")
+        store.save(.adult, email: "a@example.com")
+        store.save(.adult, email: "b@example.com")
         store.clear(email: "A@example.com")
 
         XCTAssertFalse(store.hasPendingAnswer(email: "a@example.com"))
@@ -61,7 +61,7 @@ final class AdultAnswerStoreTests: XCTestCase {
         let (store, defaults, suite) = try makeStore()
         defer { defaults.removePersistentDomain(forName: suite) }
 
-        store.saveAdultAnswer(email: "   ")
+        store.save(.adult, email: "   ")
         XCTAssertTrue((defaults.persistentDomain(forName: suite) ?? [:]).isEmpty)
     }
 

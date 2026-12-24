@@ -133,6 +133,20 @@ nonisolated struct BillVote: Codable, Hashable, Sendable {
     let vote: VoteType
     let votedAt: Date
     let cachedAt: Date
+    /// False for a vote that is in no result other people see: one cast in an account for ages 13 to 17, or taken out
+    /// when the account's age answer changed (project decision, 2026-12-23). Not `VoteType.countsAsVote`.
+    var countedInResults = true
+}
+
+extension BillVote {
+    /// A row saved before `countedInResults` existed loads as counted.
+    nonisolated init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        vote = try container.decode(VoteType.self, forKey: .vote)
+        votedAt = try container.decode(Date.self, forKey: .votedAt)
+        cachedAt = try container.decode(Date.self, forKey: .cachedAt)
+        countedInResults = try container.decodeIfPresent(Bool.self, forKey: .countedInResults) ?? true
+    }
 }
 
 /// UI state for a bill's vote.

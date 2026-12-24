@@ -51,6 +51,9 @@ final class BillVoteCache {
         /// replaced, which the change did not reach (a project decision of 2026-11-23): it is told by its vote, so a phone clock
         /// that is behind the server's cannot make it look like a later vote.
         var replacedVotes: [VoteType] = []
+        /// False for a vote cast in an account for ages 13 to 17. It stays false until the vote is sent, also when the
+        /// account has become one for people 18 or older since (project decision, 2026-12-23).
+        var countedInResults = true
     }
 
     private let config: Config
@@ -70,6 +73,10 @@ final class BillVoteCache {
     /// Saved, so a relaunch still knows them. A mark goes after the rows' TTL, and with the rows at sign-out. It is
     /// accepted that a card never opened stays out of the list's read, and so on the list, for up to 90 days.
     private(set) var askedAgain: [String: Date] = [:]
+
+    /// When the server stored the age answer these rows were read under (`BillVoteStore.followAgeAnswer(setAt:)`), or nil
+    /// before the first one is known.
+    private(set) var ageAnswerSetAt: String?
 
     /// The bills whose Abstain row this cache dropped when it was created: the rows an earlier build left
     /// (INT-11, see the type's comment). Empty from the second launch of 1.2 on, and for a cache that is not
@@ -116,6 +123,7 @@ final class BillVoteCache {
                 defaults.removeObject(forKey: Self.earlierAbstainsDroppedKey(for: key))
                 defaults.removeObject(forKey: Self.unsavedVotesKey(for: key))
                 defaults.removeObject(forKey: Self.askedAgainKey(for: key))
+                defaults.removeObject(forKey: Self.ageAnswerKey(for: key))
                 Self.clearLegacyPersistence(defaults: defaults)
             }
             #endif
@@ -125,6 +133,7 @@ final class BillVoteCache {
             self.entries = Self.load(from: key, defaults: defaults)
             self.unsavedVotes = Self.loadUnsavedVotes(from: Self.unsavedVotesKey(for: key), defaults: defaults)
             self.askedAgain = defaults.dictionary(forKey: Self.askedAgainKey(for: key)) as? [String: Date] ?? [:]
+            self.ageAnswerSetAt = defaults.string(forKey: Self.ageAnswerKey(for: key))
             prune(now: Date())
             droppedAbstainIds = dropEarlierAbstains(key: key)
         }
@@ -157,8 +166,8 @@ final class BillVoteCache {
         })
     }
 
-    func setVoted(billId: String, vote: VoteType, votedAt: Date, now: Date = Date()) {
-        entries[billId] = .voted(BillVote(vote: vote, votedAt: votedAt, cachedAt: now))
+    func setVoted(billId: String, vote: VoteType, votedAt: Date, countedInResults: Bool = true, now: Date = Date()) {
+        entries[billId] = .voted(BillVote(vote: vote, votedAt: votedAt, cachedAt: now, countedInResults: countedInResults))
         prune(now: now)
         persistIfNeeded()
     }
@@ -174,6 +183,24 @@ final class BillVoteCache {
     func remove(billId: String) {
         entries.removeValue(forKey: billId)
         persistIfNeeded()
+    }
+
+    /// Notes the age answer the rows are read under from now on (`ageAnswerSetAt`).
+    func setAgeAnswer(setAt: String) {
+        ageAnswerSetAt = setAt
+        guard let key = config.persistenceKey, isAccountStillHere else { return }
+        defaults.set(setAt, forKey: Self.ageAnswerKey(for: key))
+    }
+
+    /// Removes every vote row but those on `kept`, and returns the bills they were for.
+    func removeVotedRows(except kept: Set<String>) -> [String] {
+        let removed = entries.compactMap { billId, entry -> String? in
+            guard case .voted = entry, !kept.contains(billId) else { return nil }
+            return billId
+        }
+        for billId in removed { entries.removeValue(forKey: billId) }
+        if !removed.isEmpty { persistIfNeeded() }
+        return removed
     }
 
     /// Marks `billId` as one an "updated" push asked for a new vote on (`askedAgain`).
@@ -327,6 +354,11 @@ final class BillVoteCache {
         "\(persistenceKey).askedAgain"
     }
 
+    /// Where `ageAnswerSetAt` is saved, beside the cache under `persistenceKey`.
+    static func ageAnswerKey(for persistenceKey: String) -> String {
+        "\(persistenceKey).ageAnswer"
+    }
+
     /// Sign-out and account deletion: the rows and the votes not saved yet go, so no mark reaches another account. A
     /// cache made before this saves nothing more (`isAccountStillHere`).
     static func clearPersistence(scope: String?, defaults: UserDefaults = .standard) {
@@ -336,6 +368,7 @@ final class BillVoteCache {
         defaults.removeObject(forKey: earlierAbstainsDroppedKey(for: key))
         defaults.removeObject(forKey: unsavedVotesKey(for: key))
         defaults.removeObject(forKey: askedAgainKey(for: key))
+        defaults.removeObject(forKey: ageAnswerKey(for: key))
         if ScopedStorageKey.normalizedScope(scope) != nil {
             clearLegacyPersistence(defaults: defaults)
         }
@@ -345,6 +378,7 @@ final class BillVoteCache {
         defaults.removeObject(forKey: Config.legacyPersistenceKey)
         defaults.removeObject(forKey: unsavedVotesKey(for: Config.legacyPersistenceKey))
         defaults.removeObject(forKey: askedAgainKey(for: Config.legacyPersistenceKey))
+        defaults.removeObject(forKey: ageAnswerKey(for: Config.legacyPersistenceKey))
     }
 
     /// A sign-out that does not know the account: every account's votes not saved yet go (APPF-30 step 2), and no cache
@@ -360,7 +394,7 @@ final class BillVoteCache {
 }
 
 extension BillVoteCache.UnsavedVote {
-    /// A mark saved before `replacedVotes` existed loads with none.
+    /// A mark saved before `replacedVotes` existed loads with none, and one from before `countedInResults` as counted.
     nonisolated init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         vote = try container.decode(VoteType.self, forKey: .vote)
@@ -368,5 +402,6 @@ extension BillVoteCache.UnsavedVote {
         reasons = try container.decode([String].self, forKey: .reasons)
         autoResent = try container.decode(Bool.self, forKey: .autoResent)
         replacedVotes = try container.decodeIfPresent([VoteType].self, forKey: .replacedVotes) ?? []
+        countedInResults = try container.decodeIfPresent(Bool.self, forKey: .countedInResults) ?? true
     }
 }

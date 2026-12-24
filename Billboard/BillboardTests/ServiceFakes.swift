@@ -96,6 +96,7 @@ final class FakeBillVotesService: BillVotesServicing {
         let billId: String
         let feedback: VoteType
         let reasons: [String]
+        var countedInResults = true
     }
 
     private(set) var setFeedbackCalls: [SetFeedbackCall] = []
@@ -128,8 +129,8 @@ final class FakeBillVotesService: BillVotesServicing {
         return try singleResult.get()
     }
 
-    func setFeedback(billId: String, feedback: VoteType, reasons: [String]) async throws {
-        let call = SetFeedbackCall(billId: billId, feedback: feedback, reasons: reasons)
+    func setFeedback(billId: String, feedback: VoteType, reasons: [String], countedInResults: Bool) async throws {
+        let call = SetFeedbackCall(billId: billId, feedback: feedback, reasons: reasons, countedInResults: countedInResults)
         setFeedbackCalls.append(call)
         onSetFeedback?(call)
         let outcome: Error?? = setFeedbackOutcomes.isEmpty ? nil : .some(setFeedbackOutcomes.removeFirst())

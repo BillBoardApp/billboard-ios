@@ -400,7 +400,7 @@ struct CreateAccountView: View {
 
         // Asked once: kept on the device until the server records it after the first sign-in.
         let answers = AdultAnswerStore()
-        answers.saveAdultAnswer(email: trimmedEmail)
+        answers.save(.adult, email: trimmedEmail)
 
         do {
             let result = try await auth.signUp(username: trimmedEmail, password: password)
@@ -485,12 +485,12 @@ struct CreateAccountView: View {
         // Send the answer given on the form. On failure the signed-in bootstrap resends the stored
         // answer (up to three times per launch) instead of asking again (spec D 2.5.2).
         let answers = AdultAnswerStore()
-        guard answers.hasPendingAnswer(email: trimmedEmail) else {
+        guard let answer = answers.waitingAnswer(email: trimmedEmail) else {
             dismiss()
             return
         }
         do {
-            try await userStore.submitAdultAttestation(isAdult: true)
+            try await userStore.submitAgeAnswer(.group(answer))
             answers.clear(email: trimmedEmail)
             await userStore.refreshComplianceStatus()
         } catch {

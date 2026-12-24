@@ -36,7 +36,7 @@ struct AdultAttestationGateView: View {
 
                 BBActionButton(
                     title: "I'm 18 or older",
-                    action: { Task { await submit(isAdult: true) } },
+                    action: { Task { await submit(.group(.adult)) } },
                     isEnabled: !isBusy,
                     isLoading: isBusy
                 )
@@ -58,7 +58,7 @@ struct AdultAttestationGateView: View {
                         titleVisibility: .visible
                     ) {
                         Button("I'm under 18", role: .destructive) {
-                            Task { await submit(isAdult: false) }
+                            Task { await submit(.under18) }
                         }
                         Button("Cancel", role: .cancel) {}
                     } message: {
@@ -84,13 +84,13 @@ struct AdultAttestationGateView: View {
     }
 
     @MainActor
-    private func submit(isAdult: Bool) async {
+    private func submit(_ answer: AgeAnswer) async {
         errorMessage = nil
         isBusy = true
         defer { isBusy = false }
 
         do {
-            try await userStore.submitAdultAttestation(isAdult: isAdult)
+            try await userStore.submitAgeAnswer(answer)
             await userStore.refreshComplianceStatus()
         } catch {
             errorMessage = AuthErrorMessages.message(for: error, context: .ageAttestation)

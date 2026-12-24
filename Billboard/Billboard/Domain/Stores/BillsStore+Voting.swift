@@ -101,17 +101,18 @@ extension BillsStore {
     }
 
     /// `vote(billID:vote:watch:reasons:)` with the write's full result. A vote the server refuses is rolled
-    /// back here as in the vote store (APPF-27); bill detail uses the result to drop its own choice.
+    /// back here as in the vote store (APPF-27); bill detail uses the result to drop its own choice. `isResend` is true for
+    /// Try again, which sends the shown vote again (`BillVoteStore.submitVote`).
     @discardableResult
-    func submitVote(billID: UUID, vote: UserVote, watch: Bool?, reasons: [VoteReason] = []) -> Task<VoteWriteResult, Never>? {
+    func submitVote(billID: UUID, vote: UserVote, watch: Bool?, reasons: [VoteReason] = [], isResend: Bool = false) -> Task<VoteWriteResult, Never>? {
         guard let index = bills.firstIndex(where: { $0.id == billID }) else { return nil }
         guard let group = companionGroupIndex.group(for: bills[index]) else {
-            return recordVote(on: bills[index], at: index, vote: vote, watch: watch, reasons: reasons)
+            return recordVote(on: bills[index], at: index, vote: vote, watch: watch, reasons: reasons, isResend: isResend)
         }
 
         let targetGuid = companionVote(for: group).targetGuid
         let target = voteTarget(forGuid: targetGuid, cardIndex: index)
-        let syncTask = recordVote(on: target.bill, at: target.index, vote: vote, watch: watch, reasons: reasons)
+        let syncTask = recordVote(on: target.bill, at: target.index, vote: vote, watch: watch, reasons: reasons, isResend: isResend)
         if watch == false {
             unwatchMembers(of: group, except: target.bill.id)
         }
@@ -153,7 +154,7 @@ extension BillsStore {
     /// that is not there yet): the whole per-bill write. The changes are made on a copy and written once,
     /// because every write to `bills` rebuilds both bill lookups. A nil `watch` leaves the bill's watch
     /// (local flag and Watch row) as it is.
-    private func recordVote(on bill: Bill, at index: Int?, vote: UserVote, watch: Bool?, reasons: [VoteReason]) -> Task<VoteWriteResult, Never>? {
+    private func recordVote(on bill: Bill, at index: Int?, vote: UserVote, watch: Bool?, reasons: [VoteReason], isResend: Bool) -> Task<VoteWriteResult, Never>? {
         var updated = bill
         let isCountedVote = vote.countsAsVote
 
@@ -210,7 +211,7 @@ extension BillsStore {
         let billID = updated.id
         let preferencesService = preferencesService
         let syncTask = Task { [weak self] () -> VoteWriteResult in
-            let result = await store?.submitVote(billId: guid, vote: voteType, reasons: reasons) ?? .notSaved
+            let result = await store?.submitVote(billId: guid, vote: voteType, reasons: reasons, isResend: isResend) ?? .notSaved
             self?.voteWriteEnded(guid: guid, billID: billID, token: writeToken, result: result)
             if result == .stored {
                 Self.saveBillPreference(guid: guid, using: preferencesService)
@@ -342,13 +343,13 @@ extension BillsStore {
     /// the server stores it.
     private func resendVote(guid: String, vote: VoteType, reasons: [VoteReason]) -> Task<VoteWriteResult, Never> {
         if let index = bills.firstIndex(where: { $0.guid?.trimmingCharacters(in: .whitespacesAndNewlines) == guid }),
-           let write = recordVote(on: bills[index], at: index, vote: UserVote(vote), watch: nil, reasons: reasons) {
+           let write = recordVote(on: bills[index], at: index, vote: UserVote(vote), watch: nil, reasons: reasons, isResend: true) {
             return write
         }
         let store = voteStore
         let preferencesService = preferencesService
         return Task {
-            let result = await store?.submitVote(billId: guid, vote: vote, reasons: reasons) ?? .notSaved
+            let result = await store?.submitVote(billId: guid, vote: vote, reasons: reasons, isResend: true) ?? .notSaved
             if result == .stored {
                 Self.saveBillPreference(guid: guid, using: preferencesService)
             }

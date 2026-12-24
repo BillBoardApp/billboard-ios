@@ -579,6 +579,7 @@ struct TabsBar: View {
                 billsStore.connect(voteStore: billVoteStore)
                 billsStore.connect(userStore: userStore)
                 billVoteStore.connect(civicScoreStore: civicScoreStore, civicProfileStore: civicProfileStore)
+                billVoteStore.connect(userStore: userStore)
                 scheduleTabBadgeRefresh()
             }
             .task {
@@ -602,6 +603,10 @@ struct TabsBar: View {
                 // INT-11: read the Abstains an update from 1.1 left to the server again (once, quiet).
                 guard !AppLaunchOptions.shouldStreamlineStartupForUITests else { return }
                 await billVoteStore.recheckEarlierAbstains()
+            }
+            .task(id: userStore.compliance.adultStatusSetAt) {
+                // A new age answer can change which of the account's votes are counted.
+                await billVoteStore.followAgeAnswer(setAt: userStore.compliance.adultStatusSetAt)
             }
             // APPF-30 step 2: read the votes not saved yet again now and on a return to the app, and send each once
             // more once the phone is back online.
