@@ -164,8 +164,8 @@ final class ManifestInlineWindowTests: XCTestCase {
         XCTAssertEqual(Set(cached.map(\.facts)), [BillsManifestItem.Facts(introducedDate: "2026-01-12")])
 
         // Nothing changes for the saved copy: the same keys, and an item written as it always was.
-        XCTAssertEqual(cache.dataKey, "\(cache.namespace).data.v6")
-        XCTAssertEqual(cache.coverageKey, "\(cache.namespace).coverage.v4")
+        XCTAssertEqual(cache.dataKey, "\(cache.namespace).data.v7")
+        XCTAssertEqual(cache.coverageKey, "\(cache.namespace).coverage.v5")
         let written = try XCTUnwrap(DiskJSONCache.data(forKey: cache.dataKey))
         let objects = try XCTUnwrap(JSONSerialization.jsonObject(with: written) as? [[String: Any]])
         XCTAssertEqual(
