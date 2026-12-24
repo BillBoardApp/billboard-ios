@@ -87,6 +87,10 @@ default branch of `billboard-backend`.
 - Every request to the user API carries `X-Billboard-App-Version` (the app's version). Votes and sign-ups also carry an
   App Attest assertion made with a key kept per install in the Keychain (`Services/Security/AppAttestManager.swift`).
   A `426` with `APP_UPDATE_REQUIRED` shows an "Update Billboard" alert.
+- `PUBLIC_BILLS_BASE_URL` in `Billboard/Info.plist` is where the public bill files and single bills come from, for reading
+  without an account. `Services/API/PublicBillsClient.swift` asks for them with a `URLSession` of its own, and a request
+  carries no token, cookie, install ID, app version or anything else about the phone or the person. The files are kept in
+  Caches until their names change or someone signs in. Which bills someone opened is never saved or logged.
 - `SHARE_SITE_BASE_URL` in `Billboard/Info.plist` builds share links: `<SHARE_SITE_BASE_URL>/b/{guid}`. The app's deep
   link is `billboard://bill?guid={guid}`, and it accepts only that scheme and the share host, with a validated guid.
   A link or push to a bill the app has not loaded fetches it from `GET /processed-bill`; the screen says "Bill not

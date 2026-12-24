@@ -546,6 +546,8 @@ final class StubURLProtocol: URLProtocol {
         var body = Data()
         /// When set, the request fails with this error instead.
         var error: URLError?
+        /// False: the request is recorded and never answered.
+        var isAnswered = true
     }
 
     private static let lock = NSLock()
@@ -584,6 +586,7 @@ final class StubURLProtocol: URLProtocol {
             client?.urlProtocol(self, didFailWithError: URLError(.resourceUnavailable))
             return
         }
+        guard stub.isAnswered else { return }
         if let error = stub.error {
             client?.urlProtocol(self, didFailWithError: error)
             return

@@ -15,7 +15,7 @@ final class AuthManager: ObservableObject {
     }
 
     @Published private(set) var status: Status = .loading {
-        didSet { if status == .signedIn { prepareAppAttest() } }
+        didSet { if status == .signedIn { signedIn() } }
     }
     @Published private(set) var username: String?
     @Published var isBusy: Bool = false
@@ -29,22 +29,33 @@ final class AuthManager: ObservableObject {
     private(set) var appAttestPrepareTask: Task<Void, Never>?
     /// The Weekly Brief push steps at sign-out and account deletion (UX-28 B).
     private let weeklyBriefSwitch: WeeklyBriefPushSwitch
+    /// The saved public bill files, for reading without an account.
+    private let publicBillFiles: PublicBillFilesCache
 
     /// `status` starts the manager there (tests, for a sign-in error); the app starts it loading.
     init(
         appAttest: (any AppAttestManaging)? = nil,
         updateSignal: AppUpdateRequiredSignal? = nil,
         status: Status = .loading,
-        weeklyBriefSwitch: WeeklyBriefPushSwitch? = nil
+        weeklyBriefSwitch: WeeklyBriefPushSwitch? = nil,
+        publicBillFiles: PublicBillFilesCache = PublicBillFilesCache()
     ) {
         appAttestOverride = appAttest
         self.updateSignal = updateSignal ?? .shared
         self.status = status
         self.weeklyBriefSwitch = weeklyBriefSwitch ?? WeeklyBriefPushSwitch()
+        self.publicBillFiles = publicBillFiles
     }
 
     private var appAttest: any AppAttestManaging {
         appAttestOverride ?? AppAttestManager.current
+    }
+
+    /// Someone has signed in, or was signed in when the app started: this install is registered, and the copy of the bill
+    /// list for reading without an account goes, as the account has a list of its own.
+    func signedIn() {
+        prepareAppAttest()
+        publicBillFiles.removeAll()
     }
 
     /// Attests this install's key in the background, once a launch, so the first vote or sign-up does not wait for it

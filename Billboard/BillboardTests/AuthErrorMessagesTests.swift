@@ -272,6 +272,20 @@ final class AuthManagerAppAttestTests: XCTestCase {
         XCTAssertTrue(appAttest.signUpEmails.isEmpty)
     }
 
+    /// The bill list kept for reading without an account goes when someone signs in, not before.
+    @MainActor
+    func testSigningInClearsTheBillListKeptForReadingWithoutAnAccount() {
+        let files = PublicBillFilesCache(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        defer { files.removeAll() }
+        files.save(Data("{}".utf8), as: PublicBillFilesCache.indexName)
+        let auth = AuthManager(appAttest: FakeAppAttestManager(), publicBillFiles: files)
+        auth.cancelSignIn()
+        XCTAssertNotNil(files.data(PublicBillFilesCache.indexName), "still signed out")
+
+        auth.signedIn()
+        XCTAssertNil(files.data(PublicBillFilesCache.indexName))
+    }
+
     @MainActor
     func testASignUpRefusedForAnOldBuildShowsTheUpdateAlert() {
         let center = NotificationCenter()
