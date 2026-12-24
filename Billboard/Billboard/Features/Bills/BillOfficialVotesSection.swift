@@ -49,6 +49,9 @@ import SwiftUI
 /// Every line but the last is ink 2 under the chamber's name in ink; none has a member list. Each is one VoiceOver
 /// element, read as the line, which names the chamber, so grey is never the only cue. The words are
 /// `AfterVoteCopy`'s, and What happens next reads each chamber from `entries` too.
+///
+/// Read-only (`isReadOnly`), for someone without an account: every member is named as the roll call names them, no row opens
+/// a page and none is tagged. The members store, which only the tabs have, is not touched then.
 struct BillOfficialVotesSection: View {
     let bill: Bill
     let userStateCode: String
@@ -63,6 +66,7 @@ struct BillOfficialVotesSection: View {
     /// A companion group's other members, each with its loaded bill or nil while it is not loaded; empty for a bill in
     /// no group. A chamber this bill has no record of shows theirs.
     var companions: [Companion] = []
+    var isReadOnly = false
 
     /// A companion group's other member: an identical bill, as a rule in the other chamber.
     struct Companion {
@@ -96,6 +100,8 @@ struct BillOfficialVotesSection: View {
     }
 
     @EnvironmentObject private var congressManifestStore: CongressMembersManifestStore
+    /// The members manifest; empty when read-only, where there is no store to ask (reading it would stop the app).
+    private var membersManifest: [CongressMemberManifestItem] { isReadOnly ? [] : congressManifestStore.items }
     @State private var showAllHouseVotes = false
     @State private var showAllSenateVotes = false
 
@@ -224,7 +230,7 @@ struct BillOfficialVotesSection: View {
         YourMembersOnRollCalls(
             state: userStateCode,
             district: userDistrictValue,
-            manifest: congressManifestStore.items,
+            manifest: membersManifest,
             billCongress: Self.congress(of: bill),
             now: now ?? CongressCalendar.now()
         )
@@ -238,7 +244,7 @@ struct BillOfficialVotesSection: View {
 
     /// The members manifest by upper-cased bioguide ID: who has a member page to open, and each member's name.
     private var manifestByID: [String: CongressMemberManifestItem] {
-        Dictionary(congressManifestStore.items.map { ($0.id.uppercased(), $0) }, uniquingKeysWith: { first, _ in first })
+        Dictionary(membersManifest.map { ($0.id.uppercased(), $0) }, uniquingKeysWith: { first, _ in first })
     }
 
     private func votePositionSortOrder(_ value: String) -> Int {

@@ -334,12 +334,16 @@ struct BillFrontMatter: View {
 /// manifest. A sponsor it does not list is named from the bill's own sponsor details (REL-46 A3; project
 /// decision of 2026-11-23) in the same row with no link and no chevron, and, once the members list can tell
 /// (`sponsorLeftCongress`), "No longer in Congress." under the affiliation (approved 2026-11-23).
+///
+/// Read-only, for someone without an account, the sponsor always comes from the bill's own details: the row opens
+/// nothing, and the members list a signed-in person left on the phone is never read.
 struct BillSponsorSection: View {
     let bill: Bill
     var showsRule = true
     /// The members list has loaded, looks like a whole Congress and does not name the sponsor
     /// (`sponsorLeftCongress(_:in:)`): a sponsor from the bill's own details then says "No longer in Congress."
     var sponsorLeftCongress = false
+    var isReadOnly = false
 
     static let title = "Sponsor"
     /// Under the affiliation of a sponsor named from the bill's own details, once the members list can tell they left
@@ -364,16 +368,17 @@ struct BillSponsorSection: View {
 
     /// The listed member when the members manifest has them, else the sponsor from the bill's own details, with
     /// "No longer in Congress." when `sponsorLeftCongress`. Nil when neither names a sponsor.
-    static func shown(for bill: Bill, sponsorLeftCongress: Bool = false) -> Shown? {
-        if let sponsor = sponsor(for: bill) {
+    /// Read-only, only the bill's own details are looked at.
+    static func shown(for bill: Bill, sponsorLeftCongress: Bool = false, isReadOnly: Bool = false) -> Shown? {
+        if !isReadOnly, let sponsor = sponsor(for: bill) {
             return .member(BillSponsorRow.Content(member: sponsor.member), manifest: sponsor.manifest)
         }
         return BillSponsorRow.Content(sponsorDetailOf: bill, leftCongress: sponsorLeftCongress).map(Shown.fromBill)
     }
 
     /// Whether the page shows the section (so it knows which section comes first under the double rule).
-    static func isShown(for bill: Bill) -> Bool {
-        shown(for: bill) != nil
+    static func isShown(for bill: Bill, isReadOnly: Bool = false) -> Bool {
+        shown(for: bill, isReadOnly: isReadOnly) != nil
     }
 
     /// Whether the members list can say the bill's sponsor left Congress (approved 2026-11-23): it can tell who left
@@ -408,7 +413,7 @@ struct BillSponsorSection: View {
     }
 
     var body: some View {
-        switch Self.shown(for: bill, sponsorLeftCongress: sponsorLeftCongress) {
+        switch Self.shown(for: bill, sponsorLeftCongress: sponsorLeftCongress, isReadOnly: isReadOnly) {
         case let .member(row, manifest):
             RecordSection(Self.title, showsRule: showsRule) {
                 NavigationLink {
