@@ -121,7 +121,7 @@ struct BillBreakdown: Codable, Hashable, Sendable {
     }
 
     /// Flattened searchable text for filtering.
-    var searchableText: String {
+    nonisolated var searchableText: String {
         [who, what, how, when, `where`, why].compactMap { $0 }.joined(separator: " ")
     }
 }
