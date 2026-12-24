@@ -114,7 +114,7 @@ struct LocationEditorView: View {
     }
 
     static let addressNotFoundMessage = "We couldn't find that address. Check it, or choose your district instead."
-    static let addressCappedMessage = "This address already has the most verified accounts allowed. Your district is saved, but your votes count as not verified."
+    static let addressCappedMessage = "We can't verify more accounts here right now. Your district is saved, but your votes count with all users, not as verified."
     /// Legal-facing (project-approved 2026-10-17). True as built: the address goes through the user
     /// API to the Census geocoder and the server keeps only the district and salted hashes of the
     /// address; `VerificationAddressStore` keeps it on this iPhone (Keychain, not synced). No "once":

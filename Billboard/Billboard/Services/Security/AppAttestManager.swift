@@ -11,7 +11,7 @@ nonisolated protocol AppAttestManaging: Sendable {
     /// and again before sign-up. Never throws; waits at most 8 s (the attestation carries on in the background).
     func prepareIfNeeded() async
 
-    /// Sends one protected request (`POST /feedback`) with an `X-Billboard-App-Attest` header.
+    /// Sends one protected request (`POST /feedback`, or `POST /district-verification` with an address) with an `X-Billboard-App-Attest` header.
     ///
     /// Protected requests run one at a time across the app, so assertion counters reach the server in order
     /// (the wait is capped at 10 s). The header is an assertion bound to `method`, `path` and the SHA-256 of

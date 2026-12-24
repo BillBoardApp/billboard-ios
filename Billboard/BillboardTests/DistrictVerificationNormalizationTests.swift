@@ -85,13 +85,15 @@ final class DistrictVerificationNormalizationTests: XCTestCase {
         let transport = RecordingTransport()
         transport.failure = { _ in error }
         do {
-            _ = try await APIClient.$current.withValue(transport.client) {
-                try await DistrictVerificationService.submitAddress(
-                    line1: "1600 Pennsylvania Ave NW",
-                    city: "Washington",
-                    state: "DC",
-                    zip: "20500"
-                )
+            _ = try await AppAttestManager.$current.withValue(FakeAppAttestManager()) {
+                try await APIClient.$current.withValue(transport.client) {
+                    try await DistrictVerificationService.submitAddress(
+                        line1: "1600 Pennsylvania Ave NW",
+                        city: "Washington",
+                        state: "DC",
+                        zip: "20500"
+                    )
+                }
             }
             return nil
         } catch {
@@ -153,14 +155,56 @@ final class DistrictVerificationNormalizationTests: XCTestCase {
          "resolved":{"state":"VA","districtId":"11"},"repsSignalEligible":false,"limitReason":"address_limit"}
         """#.utf8)]
 
-        let status = try await APIClient.$current.withValue(transport.client) {
-            try await DistrictVerificationService.submitAddress(line1: "1 Main St", city: "Fairfax", state: "VA", zip: "22030")
+        let status = try await AppAttestManager.$current.withValue(FakeAppAttestManager()) {
+            try await APIClient.$current.withValue(transport.client) {
+                try await DistrictVerificationService.submitAddress(line1: "1 Main St", city: "Fairfax", state: "VA", zip: "22030")
+            }
         }
 
         XCTAssertFalse(status.verified)
         XCTAssertEqual(status.limitReason, "address_limit")
         XCTAssertTrue(status.isAddressCapped)
         XCTAssertEqual(status.resolved, DistrictVerificationResolved(state: "VA", districtId: "11"))
-        XCTAssertEqual(transport.requests.map(\.headers), [[:]], "district verification is not an App Attest protected route")
+    }
+
+    // MARK: - Device proof
+
+    @MainActor
+    func testAnAddressIsSentWithDeviceProofOverTheExactBody() async throws {
+        let transport = RecordingTransport()
+        transport.responses = [Data(#"{"verified":true}"#.utf8)]
+        let attest = FakeAppAttestManager(headers: [AppAttestWire.attestHeader: "v1.a.proof"])
+
+        _ = try await AppAttestManager.$current.withValue(attest) {
+            try await APIClient.$current.withValue(transport.client) {
+                try await DistrictVerificationService.submitAddress(line1: "1 Main St", city: "Fairfax", state: "VA", zip: "22030")
+            }
+        }
+
+        let request = try XCTUnwrap(transport.requests.first)
+        XCTAssertEqual(transport.requests.count, 1)
+        XCTAssertEqual(request.headers, [AppAttestWire.attestHeader: "v1.a.proof"])
+        XCTAssertEqual(
+            attest.protectedCalls,
+            [.init(method: "POST", path: "district-verification", body: request.body)],
+            "the proof covers the bytes that are sent"
+        )
+        XCTAssertNotNil(request.body)
+    }
+
+    @MainActor
+    func testAPickedDistrictIsSentWithoutDeviceProof() async throws {
+        let transport = RecordingTransport()
+        transport.responses = [Data(#"{"verified":false}"#.utf8)]
+        let attest = FakeAppAttestManager()
+
+        _ = try await AppAttestManager.$current.withValue(attest) {
+            try await APIClient.$current.withValue(transport.client) {
+                try await DistrictVerificationService.submitManualSelection(state: "VA", district: "11")
+            }
+        }
+
+        XCTAssertEqual(transport.requests.map(\.headers), [[:]])
+        XCTAssertEqual(attest.protectedCalls, [])
     }
 }
