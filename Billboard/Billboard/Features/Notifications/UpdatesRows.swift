@@ -323,7 +323,7 @@ struct UpdatesPushPrimer: View {
                     }
                 }
 
-                Text("Choose which ones you get in Profile at any time.")
+                Text("Choose which ones you get at any time in Profile, under Settings.")
                     .textRole(.caption)
                     .foregroundStyle(BillboardColors.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)

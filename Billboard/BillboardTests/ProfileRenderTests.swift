@@ -187,7 +187,6 @@ final class ProfileRenderTests: XCTestCase {
                     onEdit: {}
                 )
                 FollowedMembersContent(summary: members, onManage: {})
-                notifications(permission: .authorized)
                 CivicProfileCard(profile: Self.readyCivicProfile, isLoading: false)
             }
             let image = try render(screen(page), variant: variant)
@@ -836,8 +835,8 @@ final class ProfileRenderTests: XCTestCase {
 
     // MARK: - Settings lists (spec 3.25, 4.68 to 4.71)
 
-    /// Settings, App settings, About Billboard and Delete account and data: system lists on paper with their
-    /// rows on sheet, in both appearances (dark is night paper and dark sheet, not system black).
+    /// Settings, App settings, About Billboard and Delete account and data (system lists), and Notifications (one slip):
+    /// on paper with their rows on sheet, in both appearances (dark is night paper and dark sheet, not system black).
     func testSettingsListsSitOnPaperWithRowsOnSheet() throws {
         let auth = AuthManager()
         auth.cancelSignIn()
@@ -850,6 +849,12 @@ final class ProfileRenderTests: XCTestCase {
         let screens: [(String, AnyView)] = [
             ("settings", AnyView(NavigationStack { ProfileSettingsMenuView() }.environmentObject(auth).environmentObject(userStore))),
             ("app-settings", AnyView(NavigationStack { AppSettingsView() }.environmentObject(userStore))),
+            (
+                "notifications",
+                AnyView(NavigationStack {
+                    NotificationSettingsPage(store: NotificationSettingsStore(service: FakeDeviceNotificationSettingsService()))
+                }.environmentObject(userStore))
+            ),
             ("about", AnyView(NavigationStack { AboutView(info: info) })),
             ("delete-account", AnyView(NavigationStack { DeleteAccountDataView() }.environmentObject(auth).environmentObject(userStore)))
         ]

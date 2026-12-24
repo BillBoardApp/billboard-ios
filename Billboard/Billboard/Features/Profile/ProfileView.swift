@@ -600,7 +600,7 @@ struct EmailText: View {
 /// The Profile tab (spec D 2.5.7), top to bottom: header and Settings; Your record (UX-41 concept 3, approved 2026-11-23: the
 /// score and the weeks that left the masthead; its Civic Rank row opens the Civic Rank sheet); Where you vote
 /// (Change opens the location editor); Topics you follow (Edit opens the topic picker); Members you follow;
-/// Notifications; the civic profile chart. Every row is edited in place, with the same endpoints R1's
+/// the civic profile chart. Every row is edited in place, with the same endpoints R1's
 /// Personal Info and Subscriptions screens used. Your votes by topic is gone (UX-39 N11): it counted
 /// only the bills loaded on the device, and the server sends no counts by topic.
 struct ProfileView: View {
@@ -628,8 +628,10 @@ struct ProfileView: View {
 
     @State private var hasFinishedFirstVerificationLoad = false
 
-    /// `notificationSettings` is the Notifications section's store: render tests give one with a fake service, so the
-    /// page reads nothing from the network. Nil makes the app's own, once, when Profile first shows.
+    /// `notificationSettings` reads the server's notification switches so that the copy saved on this device, which
+    /// the bill page's Watch row and foreground pushes use, stays current; Profile draws none of them (they are in
+    /// Settings > Notifications). Render tests give one with a fake service, so the page reads nothing from the
+    /// network. Nil makes the app's own, once, when Profile first shows.
     init(isActive: Bool, notificationSettings: NotificationSettingsStore? = nil) {
         self.isActive = isActive
         _notificationSettingsStore = StateObject(wrappedValue: notificationSettings ?? NotificationSettingsStore())
@@ -690,8 +692,6 @@ struct ProfileView: View {
                         onManage: openCongressTab
                     )
 
-                    NotificationsSection(store: notificationSettingsStore)
-
                     CivicProfileCard(
                         profile: civicProfileStore.profile,
                         isLoading: civicProfileStore.isLoading,
@@ -717,6 +717,8 @@ struct ProfileView: View {
             await refreshProfileData()
             await notificationSettingsStore.load(isRefresh: true)
         }
+        // Saves the server's copy on this device each time Profile shows.
+        .task { await notificationSettingsStore.load() }
         .task(id: isActive) {
             guard isActive else { return }
             await refreshProfileDataIfNeededForCurrentLaunch()

@@ -4,7 +4,7 @@ import XCTest
 @testable import Billboard
 
 /// Watch promises "Get notified when Congress acts on it." (UX-47). Turning it on shows iOS's notification prompt when
-/// the app has never asked, once; when iOS permission, Profile's Notifications switch or its Actions in Congress
+/// the app has never asked, once; when iOS permission, the Notifications switch or the Actions in Congress
 /// switch is off, the Watch row's caption says so instead of making the promise, and the watch is kept either way.
 @MainActor
 final class BillWatchNotificationsTests: XCTestCase {
@@ -60,17 +60,17 @@ final class BillWatchNotificationsTests: XCTestCase {
         )
         XCTAssertEqual(
             BillWatchCopy.rowSubtitle(blockedBy: .permissionNotAsked),
-            "Billboard needs your permission before it can send notifications. Turn them on in Profile."
+            "Billboard needs your permission before it can send notifications. Turn them on in Profile, under Settings."
         )
         XCTAssertEqual(
             BillWatchCopy.rowSubtitle(blockedBy: .notificationsOff),
-            "Notifications are off in Profile. Turn them on there to get notified when Congress acts on it."
+            "Notifications are off in Billboard. Turn them on in Profile, under Settings, to get notified when Congress acts on it."
         )
         XCTAssertEqual(
             BillWatchCopy.rowSubtitle(blockedBy: .actionsInCongressOff),
-            "Actions in Congress notifications are off in Profile. Turn them on there to get notified when Congress acts on it."
+            "Actions in Congress notifications are off in Billboard. Turn them on in Profile, under Settings, to get notified when Congress acts on it."
         )
-        // The permission lines start with Profile's.
+        // The permission lines start with the Notifications page's.
         XCTAssertTrue(NotificationsSectionModel.deniedHint.hasPrefix("Notifications are off in iOS Settings."))
         XCTAssertTrue(NotificationsSectionModel.notAskedHint.hasPrefix("Billboard needs your permission before it can send notifications."))
     }
@@ -80,11 +80,11 @@ final class BillWatchNotificationsTests: XCTestCase {
     func testTheAnnouncementSaysWhyANewWatchCantNotify() {
         let expected: [(BillWatchNotificationBlock, String)] = [
             (.permissionOff, "Watching this bill. Notifications are off in iOS Settings. Turn them on there to get notified when Congress acts on it."),
-            (.permissionNotAsked, "Watching this bill. Billboard needs your permission before it can send notifications. Turn them on in Profile."),
-            (.notificationsOff, "Watching this bill. Notifications are off in Profile. Turn them on there to get notified when Congress acts on it."),
+            (.permissionNotAsked, "Watching this bill. Billboard needs your permission before it can send notifications. Turn them on in Profile, under Settings."),
+            (.notificationsOff, "Watching this bill. Notifications are off in Billboard. Turn them on in Profile, under Settings, to get notified when Congress acts on it."),
             (
                 .actionsInCongressOff,
-                "Watching this bill. Actions in Congress notifications are off in Profile. Turn them on there to get notified when Congress acts on it."
+                "Watching this bill. Actions in Congress notifications are off in Billboard. Turn them on in Profile, under Settings, to get notified when Congress acts on it."
             )
         ]
         for (block, line) in expected {

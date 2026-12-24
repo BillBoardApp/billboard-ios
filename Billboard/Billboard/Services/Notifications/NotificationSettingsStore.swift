@@ -3,7 +3,7 @@ import Combine
 
 @MainActor
 final class NotificationSettingsStore: ObservableObject {
-    /// Shown when the server's copy could not be read (Profile can be pulled down to load again).
+    /// Shown when the server's copy could not be read (the Notifications page can be pulled down to load again).
     static let loadFailedMessage = "Couldn't load your notification settings. Pull down to try again."
     /// Shown when a change could not be saved; the switch goes back to its previous position.
     static let saveFailedMessage = "Couldn't save that change. Check your connection and try again."
@@ -47,8 +47,8 @@ final class NotificationSettingsStore: ObservableObject {
     }
 
     /// Reads the server's copy. A failure shows "Couldn't load your notification settings. Pull down to try again.",
-    /// which Profile says to VoiceOver when it appears (UX-45). The section loads again each time Profile shows (back
-    /// from a page, or from another tab): a line already up stays up through that load, and goes only when a load
+    /// which the Notifications page says to VoiceOver when it appears (UX-45). A load while the line is up (the page
+    /// showing again) keeps it through that load, and it goes only when a load
     /// works, so it is not said again each time. A pull to refresh (`isRefresh`) clears it first, so a failure that
     /// repeats there is said again.
     func load(isRefresh: Bool = false) async {
@@ -185,7 +185,8 @@ final class NotificationSettingsStore: ObservableObject {
 
     /// Sign-out: forgets the switches this device saved, the master switch and the types' snapshot, so the next
     /// account to sign in here starts from every switch on (`savedSettings`), not from the last account's. The
-    /// server keeps each account's own copy, which Profile loads. Profile and the bill page's Watch row read this
+    /// server keeps each account's own copy, which Profile and the Notifications page load. They and the bill page's
+    /// Watch row read this
     /// copy until then (UX-47, UX-50).
     static func clearSavedSettings(defaults: UserDefaults = .standard) {
         defaults.removeObject(forKey: AppNotificationStorage.notificationsEnabledKey)

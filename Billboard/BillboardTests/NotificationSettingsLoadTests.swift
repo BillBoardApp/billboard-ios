@@ -2,7 +2,7 @@ import Combine
 import XCTest
 @testable import Billboard
 
-/// Profile > Notifications before the server's copy has loaded (UX-50). The switches used to start all On, and after
+/// Settings > Notifications before the server's copy has loaded (UX-50). The switches used to start all On, and after
 /// a failed load they stayed On and enabled. A flip saves all six values, so it turned back on the types the person had
 /// turned off. They now start from the copy this device last saved, and stay disabled until the server's copy has
 /// loaded once.
@@ -64,7 +64,7 @@ final class NotificationSettingsLoadTests: XCTestCase {
 
     /// Sign-out forgets the switches this device saved, the master switch too. The next account to sign in here then
     /// starts from every switch on, and its bill pages' Watch row makes its promise, instead of reading the last
-    /// account's "Notifications are off in Profile." The server keeps each account's own copy, which Profile loads.
+    /// account's "Notifications are off in Billboard." line. The server keeps each account's own copy, which Profile loads.
     func testSignOutForgetsTheSavedSwitchesForTheNextAccount() {
         var saved = Self.someTypesOff
         saved.notificationsEnabled = false
@@ -111,7 +111,7 @@ final class NotificationSettingsLoadTests: XCTestCase {
         XCTAssertTrue(service.updateCalls.isEmpty)
     }
 
-    /// Profile's section loads again each time Profile shows (back from a page, or from another tab). A load failure
+    /// The settings load again when the page or Profile shows again. A load failure
     /// already up stays up through that load, so the line, which is said to VoiceOver when it appears (UX-45), is not
     /// said again each time. A pull to refresh clears it first, so a failure that repeats there is said again; a load
     /// that works clears it.

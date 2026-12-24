@@ -60,7 +60,7 @@ enum AppSettingsCopy {
 
 /// App settings (spec D 2.5.7; Civic Record spec 4.69): Appearance and the app icon, Bill types, how far back the
 /// Bills tab goes, and the tour, as a settings list on paper (spec 3.25). Switches in `controlOn`; "Replay the tour"
-/// is an ink text row. Notifications moved to Profile.
+/// is an ink text row. Notifications have their own page in Settings.
 struct AppSettingsView: View {
     @EnvironmentObject private var userStore: UserStore
     @AppStorage(ProductTutorialStorage.replayRequestedKey) private var replayTutorialRequested = false

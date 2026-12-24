@@ -11,9 +11,9 @@ enum BillWatchNotificationBlock: Equatable {
     /// iOS hasn't asked, and turning Watch on won't ask now: the bill is watched already, or the app has asked
     /// before.
     case permissionNotAsked
-    /// Profile's Notifications switch is off.
+    /// Billboard's Notifications switch (Settings > Notifications) is off.
     case notificationsOff
-    /// Profile's Actions in Congress switch is off: Congress acting on a watched bill comes as that type.
+    /// The Actions in Congress switch is off: Congress acting on a watched bill comes as that type.
     case actionsInCongressOff
 
     /// - Parameters:
@@ -27,7 +27,7 @@ enum BillWatchNotificationBlock: Equatable {
         isWatching: Bool,
         hasAskedPermission: Bool
     ) -> BillWatchNotificationBlock? {
-        // Profile's rules for what iOS allows.
+        // The Notifications page's rules for what iOS allows.
         let notifications = NotificationsSectionModel(permission: permission, settings: settings)
         if notifications.isPermissionDenied { return .permissionOff }
         // Not asked yet, with Watch off: turning it on asks (`asksPermission`), so the promise stands until then.
@@ -38,7 +38,7 @@ enum BillWatchNotificationBlock: Equatable {
     }
 
     /// Whether turning Watch on shows iOS's notification prompt: only when the app has never asked (UX-47). It is
-    /// the prompt Profile's Notifications switch and the Updates card show, with the same once-only flag.
+    /// the prompt the Notifications switch and the Updates card show, with the same once-only flag.
     static func asksPermission(permission: UNAuthorizationStatus?, hasAskedPermission: Bool) -> Bool {
         permission == .notDetermined && !hasAskedPermission
     }
@@ -46,7 +46,7 @@ enum BillWatchNotificationBlock: Equatable {
 
 extension BillWatchCopy {
     /// The Watch row's caption: its promise, or why the watch can't notify on this device (UX-47). The permission
-    /// lines start with Profile's words (`NotificationsSectionModel`).
+    /// lines start with the Notifications page's words (`NotificationsSectionModel`).
     static func rowSubtitle(blockedBy block: BillWatchNotificationBlock?) -> String {
         switch block {
         case nil:
@@ -54,11 +54,11 @@ extension BillWatchCopy {
         case .permissionOff:
             return "Notifications are off in iOS Settings. Turn them on there to get notified when Congress acts on it."
         case .permissionNotAsked:
-            return "Billboard needs your permission before it can send notifications. Turn them on in Profile."
+            return "Billboard needs your permission before it can send notifications. Turn them on in Profile, under Settings."
         case .notificationsOff:
-            return "Notifications are off in Profile. Turn them on there to get notified when Congress acts on it."
+            return "Notifications are off in Billboard. Turn them on in Profile, under Settings, to get notified when Congress acts on it."
         case .actionsInCongressOff:
-            return "\(NotificationKind.actionsInCongress.title) notifications are off in Profile. Turn them on there to get notified when Congress acts on it."
+            return "\(NotificationKind.actionsInCongress.title) notifications are off in Billboard. Turn them on in Profile, under Settings, to get notified when Congress acts on it."
         }
     }
 

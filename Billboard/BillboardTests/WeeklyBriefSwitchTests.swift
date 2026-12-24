@@ -15,7 +15,7 @@ import XCTest
 /// that `deleteCurrentAccount` and `setSignedOutLocally` call `forgetAtAccountDeletion`, that
 /// `recoverFromInvalidSession` calls `prepareForSignOutWithoutSession` and then `finishSignOut` the same way, and that
 /// `RootView`'s bootstrap reads `signOutCount` when it starts and passes it to `syncAtSignIn` are checked in review:
-/// they call Amplify. Profile's switch calls `saveFromProfile`, tested here.
+/// they call Amplify. The switch in Settings calls `saveFromProfile`, tested here.
 @MainActor
 final class WeeklyBriefSwitchTests: XCTestCase {
     private nonisolated static let device = "sample-device-1"
