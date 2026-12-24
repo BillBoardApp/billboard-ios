@@ -1,7 +1,7 @@
 import Foundation
 
 /// The public bill files this phone has downloaded, as they came, so each is downloaded again only when the index names
-/// another. They are public and the same for everyone: which bills someone opened is never here, or anywhere.
+/// another. They are public and the same for everyone: which bills someone read is never here, or anywhere.
 ///
 /// In Caches, which iOS leaves out of backups and may empty. Signing in empties it too (`AuthManager.signedIn()`), as an
 /// account has a list of its own.

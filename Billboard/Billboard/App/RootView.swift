@@ -180,14 +180,12 @@ struct RootView: View {
                 }
 
             case .signedOut, .error:
-                NavigationStack {
-                    LoginView()
-                }
-                .onAppear {
-                    userScope = nil
-                    adultAnswerRetry = .notStarted
-                    userStore.clearForSignOut()
-                }
+                SignedOutView()
+                    .onAppear {
+                        userScope = nil
+                        adultAnswerRetry = .notStarted
+                        userStore.clearForSignOut()
+                    }
             }
             }
         }

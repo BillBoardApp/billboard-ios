@@ -6,7 +6,8 @@ import StoreKit
 /// and what kept either from loading.
 ///
 /// It asks only the public bills address (`PublicBillsService`), never the signed-in API, and knows no account, vote,
-/// watch or place. Which bills someone opens is kept nowhere: not here, not on the phone, not in a log.
+/// watch or place. Which bills someone reads is kept nowhere: not here, not on the phone, not in a log. (The one bill they
+/// make an account for waits in `PendingAppDeepLink`.)
 @MainActor
 final class BrowseStore: ObservableObject {
     /// The bills of the last 4 weeks; nil until they load.
@@ -272,7 +273,8 @@ nonisolated enum BrowseSwitch {
     }
 }
 
-/// The words of Browse, approved word for word (project decision, 2026-12-24): a change needs a new approval.
+/// The words of Browse, approved word for word (project decisions, 2026-12-23 and 2026-12-24): a change needs a new
+/// approval.
 enum BrowseCopy {
     static let title = "Browse bills"
     /// Under the title.
@@ -280,6 +282,9 @@ enum BrowseCopy {
     /// Where Results are on the signed-in bill page.
     static let resultsClosed = "Results open after you vote. You need a free account to vote."
     static let closed = "Browsing is off right now. Please try again later."
+    /// The sheet for what needs an account.
+    static let accountTitle = "Create a free account to vote"
+    static let accountText = "You can read every bill without an account. To vote, see results and follow bills, create a free account."
     static let tooManyRequests = "A lot of people are reading right now. Try again in a minute."
 
     /// "Bills as of Nov 20, 2026 at 11:40 AM".

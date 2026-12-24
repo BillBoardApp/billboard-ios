@@ -1879,7 +1879,7 @@ extension BillDetailContent {
 /// above the screen's edge, 10 pt into the 34 pt area (`BillDetail.panelBottomPadding`): measured on the iOS 27
 /// simulator, a tap on the panel's bottom 10 pt went to the scroll view. Only the panel's glass rim is there (its
 /// buttons end 10 pt above its edge), so a tap there does nothing, as on the rest of the rim. Nothing is drawn.
-private struct PanelRimTapGuard: View {
+struct PanelRimTapGuard: View {
     let safeAreaBottom: CGFloat
 
     var body: some View {

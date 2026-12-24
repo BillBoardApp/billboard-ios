@@ -52,7 +52,7 @@ extension AppState {
 
 enum ProductTutorialStorage {
     /// Set by "Where do you vote?" for a new account, when its district is saved or skipped; the tour starts once the
-    /// tabs are usable.
+    /// tabs are usable. Not for someone who came from a bill in Browse, which opens in its place.
     static let pendingAutoShowKey = "BillBoard.tutorial.pendingAutoShow.v1"
     /// Set by App Settings' "Replay the tour".
     static let replayRequestedKey = "BillBoard.tutorial.replayRequested.v1"

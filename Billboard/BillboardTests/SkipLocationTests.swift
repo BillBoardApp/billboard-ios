@@ -464,7 +464,7 @@ final class SkipLocationTests: XCTestCase {
                     .opacity(screen == .tabs ? 1 : 0)
                     .accessibilityHidden(screen != .tabs)
                 if screen == .locationSetup {
-                    NavigationStack { LocationSetupView() }
+                    NavigationStack { LocationSetupView(waitingBill: PendingAppDeepLink(directory: nil)) }
                 }
             }
         }

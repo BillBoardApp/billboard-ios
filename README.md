@@ -90,9 +90,11 @@ default branch of `billboard-backend`.
 - `PUBLIC_BILLS_BASE_URL` in `Billboard/Info.plist` is where the public bill files and single bills come from, for reading
   without an account. `Services/API/PublicBillsClient.swift` asks for them with a `URLSession` of its own, and a request
   carries no token, cookie, install ID, app version or anything else about the phone or the person. The files are kept in
-  Caches until their names change or someone signs in. Which bills someone opened is never saved or logged. The index
-  there can switch Browse off for everyone (`browseEnabled`); debug builds and TestFlight installs ignore that, so Browse
-  can be tried first (`BrowseSwitch` in `Features/Browse/BrowseStore.swift`).
+  Caches until their names change or someone signs in. Which bills someone reads is never saved or logged. One bill can
+  wait on the phone, in a file left out of backups (`PendingAppDeepLink`): the one someone tapped Yea, Nay, Abstain, Watch
+  or Follow on, until they have an account, read on or sign out, and for a day at most; or a shared link that has not
+  opened yet. The index there can switch Browse off for everyone (`browseEnabled`); debug builds and TestFlight installs
+  ignore that, so Browse can be tried first (`BrowseSwitch` in `Features/Browse/BrowseStore.swift`).
 - `SHARE_SITE_BASE_URL` in `Billboard/Info.plist` builds share links: `<SHARE_SITE_BASE_URL>/b/{guid}`. The app's deep
   link is `billboard://bill?guid={guid}`, and it accepts only that scheme and the share host, with a validated guid.
   A link or push to a bill the app has not loaded fetches it from `GET /processed-bill`; the screen says "Bill not

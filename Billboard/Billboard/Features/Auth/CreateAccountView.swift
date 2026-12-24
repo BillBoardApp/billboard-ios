@@ -76,6 +76,10 @@ struct CreateAccountView: View {
     private let phoneAgeMark: PhoneAgeMarkStore
     /// Opens reading without an account, for "Read bills" after Under 13; nil hides the button.
     private let onReadBills: (() -> Void)?
+    /// Under 13 shows, so nobody makes an account here now.
+    private let onUnderThirteen: () -> Void
+    /// Goes to Sign in, for "Back to sign in"; nil goes one screen back, which is Sign in unless someone came from a bill.
+    private let onBackToSignIn: (() -> Void)?
 
     /// Starts on `step` with these values (render tests); the app opens the age question with nothing picked.
     /// `signUpExpired` opens the form as `restartSignUp` leaves it: the expired line, scrolled into view.
@@ -91,7 +95,9 @@ struct CreateAccountView: View {
         signUpExpired: Bool = false,
         errorMessage: String? = nil,
         phoneAgeMark: PhoneAgeMarkStore = PhoneAgeMarkStore(),
-        onReadBills: (() -> Void)? = nil
+        onReadBills: (() -> Void)? = nil,
+        onUnderThirteen: @escaping () -> Void = {},
+        onBackToSignIn: (() -> Void)? = nil
     ) {
         _step = State(initialValue: step)
         self.origin = origin
@@ -101,6 +107,8 @@ struct CreateAccountView: View {
         _ageChoice = State(initialValue: ageChoice)
         self.phoneAgeMark = phoneAgeMark
         self.onReadBills = onReadBills
+        self.onUnderThirteen = onUnderThirteen
+        self.onBackToSignIn = onBackToSignIn
         _confirmationCode = State(initialValue: code)
         _errorMessage = State(initialValue: signUpExpired ? AuthErrorMessages.signUpExpired : errorMessage)
         _expiredSignUpRestarts = State(initialValue: signUpExpired ? 1 : 0)
@@ -113,8 +121,21 @@ struct CreateAccountView: View {
 
     /// The code step for an account sign-in found unconfirmed (UX-39): Confirm, then sign in with the password
     /// just typed; Resend code; Back to sign in.
-    init(confirming pending: PendingSignUpConfirmation) {
-        self.init(step: .confirmCode(details: nil), origin: .signIn, email: pending.email, password: pending.password)
+    init(
+        confirming pending: PendingSignUpConfirmation,
+        phoneAgeMark: PhoneAgeMarkStore = PhoneAgeMarkStore(),
+        onReadBills: (() -> Void)? = nil,
+        onUnderThirteen: @escaping () -> Void = {}
+    ) {
+        self.init(
+            step: .confirmCode(details: nil),
+            origin: .signIn,
+            email: pending.email,
+            password: pending.password,
+            phoneAgeMark: phoneAgeMark,
+            onReadBills: onReadBills,
+            onUnderThirteen: onUnderThirteen
+        )
     }
 
     private var trimmedEmail: String {
@@ -178,6 +199,7 @@ struct CreateAccountView: View {
 
                     case .underThirteen:
                         UnderThirteenSection(titleFocus: $ageFocus, onReadBills: onReadBills)
+                            .onAppear(perform: onUnderThirteen)
 
                     case .enterDetails:
                         AgeScreenTitle("Create your account", focus: $ageFocus)
@@ -323,9 +345,7 @@ struct CreateAccountView: View {
                             .disabled(isBusy)
                             .frame(maxWidth: .infinity, minHeight: 44)
 
-                            Button("Back to sign in") {
-                                dismiss()
-                            }
+                            Button("Back to sign in", action: backToSignIn)
                             .buttonStyle(BillboardButtonStyle(kind: .textLink))
                             .disabled(isBusy)
                             .frame(maxWidth: .infinity, minHeight: 44)
@@ -378,9 +398,7 @@ struct CreateAccountView: View {
                             state: signInButton
                         )
 
-                        Button("Back to sign in") {
-                            dismiss()
-                        }
+                        Button("Back to sign in", action: backToSignIn)
                         .buttonStyle(BillboardButtonStyle(kind: .textLink))
                         .frame(maxWidth: .infinity)
                         .disabled(isBusy)
@@ -450,6 +468,10 @@ struct CreateAccountView: View {
             try? await Task.sleep(for: AgeScreenFocus.delay)
             ageFocus = .title
         }
+    }
+
+    private func backToSignIn() {
+        if let onBackToSignIn { onBackToSignIn() } else { dismiss() }
     }
 
     private func submitDetailsFromKeyboard() {

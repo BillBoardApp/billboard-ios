@@ -26,6 +26,8 @@ struct PushDeepLinkRouter: ViewModifier {
     let onCacheRestoreReady: @MainActor () -> Void
     /// A tapped Weekly Brief push opens Updates (UX-28): the tabs read the brief once with `trigger=push`.
     let onOpenWeeklyBriefFromPush: @MainActor () -> Void
+    /// The bill that waits; tests give their own.
+    var waitingBill = PendingAppDeepLink()
 
     @State private var hasRestoredCachedState = false
     /// Set when a deep link is left pending because navigation was not allowed yet.
@@ -185,7 +187,7 @@ struct PushDeepLinkRouter: ViewModifier {
                 billBoardPath.append(TabsBar.AppRoute.billDetail(routeTarget))
             } else if let guid, !guid.isEmpty {
                 // Not allowed to navigate yet: open the bill once onboarding and the tour are done.
-                PendingAppDeepLink.saveBillGuid(guid)
+                waitingBill.save(guid)
                 hasDeferredDeepLink = true
             }
         }
@@ -299,7 +301,7 @@ struct PushDeepLinkRouter: ViewModifier {
             hasDeferredDeepLink = true
             return
         }
-        PendingAppDeepLink.clear()
+        waitingBill.clear()
         navigateToBillDetail(guid: guid)
     }
 
@@ -314,7 +316,7 @@ struct PushDeepLinkRouter: ViewModifier {
     }
 
     private func consumePendingAppDeepLinkIfAny() {
-        guard let guid = PendingAppDeepLink.consumeBillGuid() else { return }
+        guard let guid = waitingBill.consume() else { return }
         navigateToBillDetail(guid: guid)
     }
 

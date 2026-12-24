@@ -12,7 +12,8 @@ nonisolated enum FirstRunStorage {
     /// App Settings > Appearance (`AppearancePreference` raw value).
     static let appearanceKey = "BillBoard.appearance.v1"
 
-    /// True after the tour's "Open this bill" until a vote is saved or the user taps Not now.
+    /// True after the tour's "Open this bill", or for a new account that came from a bill in Browse, until a vote is saved
+    /// or the user taps Not now.
     static let voteCoachMarkPendingKey = "BillBoard.firstRun.voteCoachMarkPending.v1"
 
     /// Prefix of the sign-up age answer kept until the server confirms it; the suffix is

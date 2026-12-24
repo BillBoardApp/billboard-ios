@@ -1,19 +1,20 @@
 import SwiftUI
 
+/// Sign in, the first screen of the signed-out app. What opens from it goes on `path`, whose screens `SignedOutView` has.
 struct LoginView: View {
     @EnvironmentObject private var auth: AuthManager
     @Environment(\.announceToVoiceOver) private var announceToVoiceOver
 
     @State private var email: String
     @State private var password: String
-    /// Set when sign-in finds the account's email unconfirmed: pushes the code step for it (UX-39).
-    @State private var pendingConfirmation: PendingSignUpConfirmation?
+    @Binding private var path: [SignedOutRoute]
     @FocusState private var focusedField: Field?
     /// Sign in is the screen showing, not under a pushed one (Create account, Forgot password).
     @State private var isOnScreen = true
 
     /// Starts the form with these values (render tests); the app opens it empty.
-    init(email: String = "", password: String = "") {
+    init(path: Binding<[SignedOutRoute]> = .constant([]), email: String = "", password: String = "") {
+        _path = path
         _email = State(initialValue: email)
         _password = State(initialValue: password)
     }
@@ -45,7 +46,8 @@ struct LoginView: View {
         let password = password
         Task {
             if await auth.signIn(username: username, password: password) == .needsEmailConfirmation {
-                pendingConfirmation = PendingSignUpConfirmation(email: username, password: password)
+                // The code step for it (UX-39).
+                path.append(.confirmEmail(PendingSignUpConfirmation(email: username, password: password)))
             }
         }
     }
@@ -120,9 +122,7 @@ struct LoginView: View {
                 BBActionButton(title: "Sign in", action: signIn, loadingTitle: "Signing in…", state: signInButton)
                 .accessibilityIdentifier("login.submit")
 
-                NavigationLink("Forgot password?") {
-                    ForgotPasswordView()
-                }
+                NavigationLink("Forgot password?", value: SignedOutRoute.forgotPassword)
                 .buttonStyle(BillboardButtonStyle(kind: .textLink))
                 .frame(maxWidth: .infinity)
                 .accessibilityIdentifier("login.forgotPassword")
@@ -130,15 +130,11 @@ struct LoginView: View {
                 HairlineRule()
                     .padding(.vertical, BillboardStyle.Space.xs)
 
-                NavigationLink("Create account") {
-                    CreateAccountView()
-                }
+                NavigationLink("Create account", value: SignedOutRoute.createAccount)
                 .buttonStyle(BillboardButtonStyle(kind: .secondary, fullWidth: true))
                 .accessibilityIdentifier("login.createAccount")
 
-                NavigationLink(BrowseCopy.title) {
-                    BrowseBillsView()
-                }
+                NavigationLink(BrowseCopy.title, value: SignedOutRoute.browse)
                 .buttonStyle(BillboardButtonStyle(kind: .secondary, fullWidth: true))
                 .accessibilityIdentifier("login.browseBills")
             }
@@ -149,9 +145,6 @@ struct LoginView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .billboardBackground()
-        .navigationDestination(item: $pendingConfirmation) { pending in
-            CreateAccountView(confirming: pending)
-        }
         .task {
             // If we land here due to signOut or cold start, keep status in sync.
             if case .loading = auth.status {
