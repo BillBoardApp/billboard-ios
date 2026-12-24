@@ -382,6 +382,8 @@ private struct BillDetailContent: View {
     /// Try again on that strip is sending the vote: the strip stays, its Try again disabled, until the result, so
     /// VoiceOver's focus on it is not lost (UX-49).
     @State private var isRetryingVote = false
+    /// The account's age answer is being sent or read, for a vote that waits for it (`voteWaitsForAge(_:isRetry:)`).
+    @State private var isRetryingAgeAnswer = false
     /// The vote store is sending the shown vote not saved yet on its own, once the phone is back online (APPF-30 step
     /// 2), which hides its mark until the result: the strip stays with its Try again disabled, as for Try again here,
     /// and Results offer no Try again, so the vote is not sent twice (`followShownVoteMark()`).
@@ -569,15 +571,23 @@ private struct BillDetailContent: View {
         isStoreResendingVote && voteCasts.latest == nil
     }
 
-    /// The strip's Try again, only for a vote not saved yet: sends the shown vote again (UX-49).
+    /// The strip's Try again: for a vote not saved yet, sends the shown vote again (UX-49); for a vote that waits for the
+    /// account's age answer, sends that answer.
     private var voteStripTryAgain: (() -> Void)? {
+        if stripAsksForAge { return retryAgeAnswer }
         guard refusalText == nil, showsNotSavedStrip else { return nil }
         return retryUnsavedVote
     }
 
-    /// The strip's Try again is disabled: it is sending the vote, or the vote store is (APPF-30 step 2).
+    /// The strip's Try again is disabled: it is sending the vote or the age answer, or the vote store is sending the vote
+    /// (APPF-30 step 2).
     private var isTryingAgainVote: Bool {
-        isRetryingVote || isShownVoteResentByStore
+        isRetryingVote || isShownVoteResentByStore || isRetryingAgeAnswer
+    }
+
+    /// The strip says that the account's age isn't saved yet (`voteWaitsForAge(_:isRetry:)`).
+    private var stripAsksForAge: Bool {
+        refusalText == AgeQuestionCopy.notSavedYet
     }
 
     /// When the shown vote was cast, for the stamp's date: the held row's time, else the bill's.
@@ -764,7 +774,13 @@ private struct BillDetailContent: View {
     /// tap, as before (APPF-11); Abstain also takes the bill off the Bills list but keeps the screen
     /// open, showing "You abstained" with Change. An Abstain held from elsewhere on a bill not dismissed
     /// here is recorded again when tapped (`BillVoteBarModel.recordsHeldAbstain`).
+    ///
+    /// Nothing is cast while the account's age answer waits for the server (`voteWaitsForAge(_:isRetry:)`).
     private func castVote(_ choice: VoteChoice, isRetry: Bool = false) {
+        guard !userStore.savesWaitForAge else {
+            voteWaitsForAge(choice, isRetry: isRetry)
+            return
+        }
         let vote = UserVote(choice.voteType)
         let scrollsToYourVote = BillDetail.scrollsToYourVote(afterAVoteHere: didJustVote, isRetry: isRetry)
         let isChange = barChoice != nil
@@ -937,6 +953,57 @@ private struct BillDetailContent: View {
         }
     }
 
+    /// A vote was tapped while the account's age answer waits for the server (project decision, 2026-12-23): no vote is
+    /// cast, so none can be counted for someone under 18. The strip says so, as a refusal does, with Try again.
+    ///
+    /// When the answer was only never read (`UserStore.isAgeNotRead`) it is read now, and the vote then goes as tapped.
+    private func voteWaitsForAge(_ choice: VoteChoice, isRetry: Bool) {
+        guard userStore.isAgeNotRead else {
+            showAgeNotSaved()
+            return
+        }
+        guard !isRetryingAgeAnswer else { return }
+        isRetryingAgeAnswer = true
+        Task {
+            let isKnown = await userStore.saveWaitingAgeAnswer()
+            isRetryingAgeAnswer = false
+            guard isKnown else {
+                showAgeNotSaved()
+                return
+            }
+            castVote(choice, isRetry: isRetry)
+        }
+    }
+
+    private func showAgeNotSaved() {
+        withAnimation(BallotMoment.rollback) {
+            refusalText = AgeQuestionCopy.notSavedYet
+        }
+        voteStripShown()
+    }
+
+    /// Try again on that strip: sends the age answer. Saved, the strip goes and VoiceOver's focus moves to the vote
+    /// buttons; not saved, it is shown and said again.
+    private func retryAgeAnswer() {
+        guard !isRetryingAgeAnswer else { return }
+        isRetryingAgeAnswer = true
+        Task {
+            let isSaved = await userStore.saveWaitingAgeAnswer()
+            isRetryingAgeAnswer = false
+            guard stripAsksForAge else { return }
+            guard isSaved else {
+                voteStripShown()
+                return
+            }
+            withAnimation(reduceMotion ? nil : BallotMoment.rollback) {
+                refusalText = nil
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + BillDetail.refusalFocusDelay) {
+                voteFocus = .voteButtons
+            }
+        }
+    }
+
     /// The refusal strip has just come up (a refusal, or a vote not saved yet): the error haptic, the page scrolls
     /// to it where it is the first row of Your vote (from xxxLarge up), and VoiceOver focus moves to it (spec 3.10.2).
     private func voteStripShown() {
@@ -1002,7 +1069,7 @@ private struct BillDetailContent: View {
         Task {
             guard await !save.value, latestWatchToggle == toggle else { return }
             watchOverride = nil
-            watchSaveError = BillWatchCopy.saveFailedText(isWatching: watch)
+            watchSaveError = userStore.saveFailure(BillWatchCopy.saveFailedText(isWatching: watch))
         }
     }
 

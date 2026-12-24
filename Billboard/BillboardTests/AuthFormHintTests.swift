@@ -214,7 +214,6 @@ final class AuthFormHintTests: XCTestCase {
                 email: "you@example.com",
                 password: combining,
                 confirmPassword: combining,
-                isAdultConfirmed: true,
                 isBusy: false
             ).isEnabled
         )
@@ -241,8 +240,7 @@ final class AuthFormHintTests: XCTestCase {
             NewPasswordForm.missingPassword, NewPasswordForm.missingConfirmation,
             NewPasswordHints.unmetRequirements, NewPasswordHints.mismatch,
             CreateAccountForm.missingEmailAndPassword, CreateAccountForm.missingEmail, CreateAccountForm.incompleteEmail,
-            CreateAccountForm.missingPassword, CreateAccountForm.missingConfirmation, CreateAccountForm.adultRequiredHint,
-            CreateAccountForm.missingCode
+            CreateAccountForm.missingPassword, CreateAccountForm.missingConfirmation, CreateAccountForm.missingCode
         ]
         for line in lines {
             XCTAssertTrue(["Add ", "Use ", "Confirm ", "Make "].contains { line.hasPrefix($0) }, line)

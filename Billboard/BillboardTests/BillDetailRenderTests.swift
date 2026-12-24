@@ -3796,11 +3796,7 @@ final class BillDetailRenderTests: XCTestCase {
         let offline = APIClient(transport: { _ in throw URLError(.notConnectedToInternet) })
         let bill = Self.billWithBothChambers()
         let (billsStore, voteStore) = stores([bill])
-        let profile = UserProfile.placeholder().updating(id: "after-vote-tests-\(UUID().uuidString)", state: "TX", district: "7")
-        UserProfileDiskCache.store(try JSONEncoder().encode(profile), userId: profile.id)
-        addTeardownBlock { @MainActor in UserStore.clearCachedProfile(userId: profile.id) }
-        let user = UserStore(preferencesService: StaticPreferencesService(items: []), congressService: FakeCongressService())
-        user.hydrateCachedProfileIfAvailable(userId: profile.id)
+        let user = try loadedUser(state: "TX", district: "7")
         let congress = FakeCongressService()
         congress.cachedManifest = try Self.yourMembersManifest()
         let suite = "after-vote-tests-\(UUID().uuidString)"

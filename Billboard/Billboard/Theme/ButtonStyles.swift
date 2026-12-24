@@ -401,7 +401,7 @@ enum BillboardButtonKind: CaseIterable {
     case textButton
     /// A text button in `danger`: Sign out in Settings.
     case destructive
-    /// A `danger` capsule with the label in `onFill`: Delete account and data, I'm under 18.
+    /// A `danger` capsule with the label in `onFill`: Delete account and data.
     case destructiveFill
 
     /// Capsule kinds already have a shape; text kinds draw one under Button Shapes.

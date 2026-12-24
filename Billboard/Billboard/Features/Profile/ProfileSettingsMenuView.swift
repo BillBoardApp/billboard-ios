@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Settings, from the gear on Profile (spec D 2.5.7; Civic Record spec 4.68): App settings, About Billboard,
-/// Download my votes (UX-40 L7), Delete account and data, Sign out, as a settings list on paper (spec 3.25). The
+/// Your age, Download my votes (UX-40 L7), Delete account and data, Sign out, as a settings list on paper (spec 3.25). The
 /// header row carries the user's 34 pt monogram, name and email; the rows have no leading symbols, and the two
 /// destructive rows are in `danger`. What R1 kept under Personal Info and Subscriptions is edited in place on
 /// Profile now, and the in-app roadmap is replaced by a link in About (spec D 2.7).
@@ -34,6 +34,19 @@ struct ProfileSettingsMenuView: View {
                 .accessibilityIdentifier("settings.about")
             }
             .recordListRows()
+
+            // The privacy policy and Help give this path (Profile → Settings → Your age), so the row keeps that title.
+            if let ageGroup = userStore.ageGroup {
+                Section {
+                    NavigationLink {
+                        YourAgeView()
+                    } label: {
+                        YourAgeRow(ageGroup: ageGroup)
+                    }
+                    .accessibilityIdentifier("settings.yourAge")
+                }
+                .recordListRows()
+            }
 
             // UX-40 L7: the privacy policy gives this path (Profile → Settings → Download my votes), so the row keeps
             // that title.

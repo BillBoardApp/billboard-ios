@@ -242,41 +242,48 @@ final class BillboardUITests: XCTestCase {
 
     // MARK: - Signed out (no account, nothing sent)
 
-    /// Spec D 2.5.2: Create account stays disabled until "I'm 18 or older" is on. Types placeholder
-    /// values into the local form and never taps Create account while it is enabled.
-    func testSignedOutCreateAccountNeedsAdultToggle() throws {
+    /// The age question comes before the sign-up form, with nothing picked, and Create account waits for the form. Types
+    /// placeholder values into the local form and never taps Create account while it is enabled. It never answers Under
+    /// 13, which the phone would remember for 30 days.
+    func testSignedOutCreateAccountAsksTheAgeFirst() throws {
         let app = makeApp()
         app.launch()
         try requireSignedOut(app)
 
         tap(app.buttons["login.createAccount"])
 
+        let next = app.buttons["age.continue"]
+        XCTAssertTrue(next.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.textFields["signup.email"].exists, "The age comes before the email.")
+        XCTAssertFalse(next.isEnabled, "Continue waits for a choice.")
+        passAgeQuestion(in: app)
+
         let email = app.textFields["signup.email"]
-        XCTAssertTrue(email.waitForExistence(timeout: 10))
         email.tap()
         email.typeText("signed-out-ui-test@example.invalid")
 
+        let submit = app.buttons["signup.submit"]
         typeNewPassword("Placeholder-Only-1", into: app.secureTextFields["signup.password"], in: app)
+        XCTAssertFalse(submit.isEnabled, "Create account is disabled until the form is filled in.")
         typeNewPassword("Placeholder-Only-1", into: app.secureTextFields["signup.confirmPassword"], in: app)
         dismissKeyboardIfPresent(in: app)
-
-        let submit = app.buttons["signup.submit"]
-        let adult = app.switches["signup.adult"]
-        scrollIntoView(adult, in: app)
-        XCTAssertEqual(adult.value as? String, "0", "The age toggle starts off.")
-        XCTAssertFalse(submit.isEnabled, "Create account is disabled until the age toggle is on.")
-
-        flip(adult)
-        XCTAssertEqual(adult.value as? String, "1")
+        scrollIntoView(submit, in: app)
         XCTAssertTrue(submit.isEnabled)
+    }
 
-        flip(adult)
-        XCTAssertFalse(submit.isEnabled)
+    /// Answers "18 or older" on Create account's first step and waits for the form.
+    private func passAgeQuestion(in app: XCUIApplication) {
+        tap(app.buttons["age.adult"])
+        let next = app.buttons["age.continue"]
+        scrollIntoView(next, in: app)
+        XCTAssertTrue(next.isEnabled)
+        tap(next)
+        XCTAssertTrue(app.textFields["signup.email"].waitForExistence(timeout: 10))
     }
 
     /// Spec D 5.3: walks the signed-out screens (Login, Create account, Forgot password) and attaches
     /// a screenshot of each. Run it once per appearance and text size (`xcrun simctl ui`). Taps only
-    /// navigation links; types nothing.
+    /// navigation links and the age question; types nothing.
     func testSignedOutScreensForReview() throws {
         let app = makeApp()
         app.launch()
@@ -291,7 +298,9 @@ final class BillboardUITests: XCTestCase {
         let createAccount = app.buttons["login.createAccount"]
         scrollIntoView(createAccount, in: app)
         tap(createAccount)
-        XCTAssertTrue(app.textFields["signup.email"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["age.continue"].waitForExistence(timeout: 10))
+        attachScreenshot(named: "age-question", in: app)
+        passAgeQuestion(in: app)
         attachScreenshot(named: "create-account", in: app)
         app.swipeUp()
         app.swipeUp()
@@ -319,8 +328,9 @@ final class BillboardUITests: XCTestCase {
         let createAccount = app.buttons["login.createAccount"]
         scrollIntoView(createAccount, in: app)
         tap(createAccount)
-        let signupEmail = app.textFields["signup.email"]
-        XCTAssertTrue(signupEmail.waitForExistence(timeout: 10))
+        // The age question, Create account's first step.
+        let ageChoice = app.buttons["age.adult"]
+        XCTAssertTrue(ageChoice.waitForExistence(timeout: 10))
         RunLoop.current.run(until: Date().addingTimeInterval(1))
 
         let window = app.windows.firstMatch
@@ -333,10 +343,10 @@ final class BillboardUITests: XCTestCase {
         // Part way, held, then let go: the swipe is cancelled and Create account stays.
         edge.press(forDuration: 0.05, thenDragTo: partWay, withVelocity: XCUIGestureVelocity(300), thenHoldForDuration: 1.5)
         // The cancel animates back; on a slow machine give it up to 5 s.
-        for _ in 0..<10 where !signupEmail.isHittable {
+        for _ in 0..<10 where !ageChoice.isHittable {
             RunLoop.current.run(until: Date().addingTimeInterval(0.5))
         }
-        XCTAssertTrue(signupEmail.isHittable, "A cancelled half swipe stays on Create account.")
+        XCTAssertTrue(ageChoice.isHittable, "A cancelled half swipe stays on Create account.")
         attachScreenshot(named: "swipe-back-cancelled", in: app)
 
         // All the way: back to sign in.
@@ -345,7 +355,7 @@ final class BillboardUITests: XCTestCase {
         XCTAssertTrue(loginEmail.waitForExistence(timeout: 10))
         RunLoop.current.run(until: Date().addingTimeInterval(1))
         XCTAssertTrue(loginEmail.isHittable, "A full swipe goes back to sign in.")
-        XCTAssertFalse(signupEmail.exists, "Create account was popped.")
+        XCTAssertFalse(ageChoice.exists, "Create account was popped.")
         attachScreenshot(named: "swipe-back-done", in: app)
     }
 
@@ -1003,16 +1013,6 @@ final class BillboardUITests: XCTestCase {
             app.swipeDown()
         }
         XCTAssertTrue(isReachable(element, in: app), "Could not scroll \(element) into view.", file: file, line: line)
-    }
-
-    /// Flips a SwiftUI Toggle: its inner switch when exposed, else the trailing edge of the row.
-    private func flip(_ toggle: XCUIElement) {
-        let inner = toggle.switches.firstMatch
-        if inner.exists {
-            inner.tap()
-        } else {
-            toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
-        }
     }
 
     private func attachScreenshot(named name: String, in app: XCUIApplication) {

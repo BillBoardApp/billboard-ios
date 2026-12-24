@@ -3,9 +3,9 @@ import XCTest
 @testable import Billboard
 
 /// What a signed-in launch shows before the tabs (spec D 2.5.1-2.5.3): "Where do you vote?" only
-/// while the profile has no state or district (topics no longer count), the age gate only for an
-/// account with no answer on the server and none stored on the device, and the loading screen while a
-/// stored sign-up answer is resent. No network: `GET /me` and the preferences come from fakes.
+/// while the profile has no state or district (topics no longer count), the age question only for an
+/// account with no answer on the server, or one marked as under 18, and none stored on the device, and the
+/// loading screen while a stored answer is resent. No network: `GET /me` and the preferences come from fakes.
 @MainActor
 final class OnboardingGateTests: XCTestCase {
     // MARK: - needsLocationSetup
@@ -44,6 +44,9 @@ final class OnboardingGateTests: XCTestCase {
         stored: Bool = false,
         retry: SignedInGate.AdultAnswerRetryState = .notStarted,
         underage: Bool = false,
+        reading: Bool = false,
+        deleted: Bool = false,
+        votesCountNow: Bool = false,
         setup: Bool = false,
         completing: Bool = false,
         noLocation: Bool = false
@@ -54,6 +57,9 @@ final class OnboardingGateTests: XCTestCase {
             hasStoredAdultAnswer: stored,
             adultAnswerRetry: retry,
             isUnderageBlocked: underage,
+            isReadingAge: reading,
+            isClosedByDeletion: deleted,
+            showsNewVotesCount: votesCountNow,
             shouldShowLocationSetup: setup,
             isCompletingLocationSetup: completing,
             lacksLocation: noLocation,
@@ -89,7 +95,7 @@ final class OnboardingGateTests: XCTestCase {
         XCTAssertEqual(gate(requiresAdult: true, stored: true, retry: .finished, noLocation: true), .locationSetup)
         XCTAssertEqual(gate(requiresAdult: true, stored: true, retry: .running, noLocation: true), .loading, "still waits for the resend")
         XCTAssertEqual(gate(requiresAdult: true, stored: false, noLocation: true), .ageGate, "no stored answer: the age comes first")
-        XCTAssertEqual(gate(requiresAdult: true, stored: true, retry: .finished, underage: true, noLocation: true), .ineligible)
+        XCTAssertEqual(gate(stored: true, retry: .finished, underage: true, noLocation: true), .locationSetup, "an account marked as under 18 whose new answer waits")
         XCTAssertEqual(gate(noLocation: true), .tabs, "an answered account follows shouldShowOnboarding")
     }
 
@@ -113,8 +119,17 @@ final class OnboardingGateTests: XCTestCase {
     }
 
     func testUnderageAndLocationSetup() {
-        XCTAssertEqual(gate(underage: true), .ineligible)
-        XCTAssertEqual(gate(underage: true, setup: true), .ineligible)
+        // An account an older app marked as under 18 is asked the question once more. An answer that can't be saved now
+        // opens the tabs, to read: nobody who may have an account is kept out by our server.
+        XCTAssertEqual(gate(underage: true), .ageGate)
+        XCTAssertEqual(gate(underage: true, setup: true), .ageGate)
+        XCTAssertEqual(gate(underage: true, reading: true), .loading, "only the phone's copy says so, and the server may know better")
+        XCTAssertEqual(gate(reading: true), .tabs, "an adult's copy opens the app at once")
+        XCTAssertEqual(gate(stored: true, retry: .running, underage: true), .loading)
+        XCTAssertEqual(gate(stored: true, retry: .finished, underage: true), .tabs)
+        XCTAssertEqual(gate(underage: true, deleted: true), .ineligible)
+        XCTAssertEqual(gate(deleted: true), .ineligible)
+        XCTAssertEqual(gate(votesCountNow: true, setup: true), .newVotesCount, "said before anything else is asked")
         XCTAssertEqual(gate(setup: true), .locationSetup)
         XCTAssertEqual(gate(completing: true), .locationSetup, "setup holds itself through its success panel")
         XCTAssertEqual(gate(setup: false, completing: false), .tabs)

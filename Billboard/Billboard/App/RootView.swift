@@ -10,7 +10,7 @@ struct RootView: View {
     @State private var userScope: String?
     /// Bumped by the loading screen's Try Again to rerun the signed-in bootstrap.
     @State private var bootstrapAttempt = 0
-    /// Where this launch's resubmission of a stored sign-up age answer stands (spec D 2.5.2).
+    /// Where this launch's resubmission of a stored age answer stands (spec D 2.5.2).
     @State private var adultAnswerRetry: SignedInGate.AdultAnswerRetryState = .notStarted
 
     private var signedInGate: SignedInGate {
@@ -57,11 +57,15 @@ struct RootView: View {
                                 LaunchLoadingView { bootstrapAttempt += 1 }
                             case .ageGate:
                                 NavigationStack {
-                                    AdultAttestationGateView()
+                                    AgeQuestionGateView()
                                 }
                             case .ineligible:
                                 NavigationStack {
-                                    AccountIneligibleView()
+                                    AccountIneligibleView(deletionStatus: userStore.compliance.deletionStatus)
+                                }
+                            case .newVotesCount:
+                                NavigationStack {
+                                    NewVotesCountView { userStore.dismissNewVotesCount() }
                                 }
                             case .locationSetup:
                                 NavigationStack {
@@ -113,7 +117,7 @@ struct RootView: View {
                     }
                     await userStore.refresh(userId: userId, attributes: attributes)
 
-                    // 3. A sign-up age answer the server has not recorded yet: resubmit it
+                    // 3. An age answer the server has not recorded yet: resubmit it
                     //    instead of asking again (spec D 2.5.2).
                     await resubmitStoredAdultAnswerIfNeeded()
 
@@ -166,8 +170,8 @@ struct RootView: View {
                 }
                 .onChange(of: userStore.compliance) {
                     // The server has an answer now (from sign-up, a retry or the gate): the stored
-                    // sign-up answer is no longer needed.
-                    userStore.clearSavedSignUpAnswer()
+                    // one is no longer needed.
+                    userStore.clearSavedAgeAnswer()
                 }
 
             case .newPasswordRequired:
@@ -206,16 +210,15 @@ struct RootView: View {
         .appUpdateRequiredAlert()
     }
 
-    /// Resubmits the age answer given at sign-up when the server still has none for this account:
-    /// up to three attempts this launch (`AdultAnswerRetry`). The root shows the loading screen
-    /// meanwhile, never the age gate. A failure keeps the answer for the next launch. 13 to 17 is also
-    /// sent again when an older server left its group out; the tabs are open meanwhile.
+    /// Resubmits the age answer kept on this device when the server still does not have it: up to three
+    /// attempts this launch (`AdultAnswerRetry`). The root shows the loading screen meanwhile, never the
+    /// age question. A failure keeps the answer for the next launch. 13 to 17 is also sent again when an
+    /// older server left its group out; the tabs are open meanwhile.
     private func resubmitStoredAdultAnswerIfNeeded() async {
         guard !Task.isCancelled else { return }
 
-        guard userStore.requiresAdultAttestation || userStore.isAgeGroupMissingOnServer,
-              let answer = userStore.unsavedAgeAnswer else {
-            userStore.clearSavedSignUpAnswer()
+        guard userStore.hasLoadedCompliance, let answer = userStore.unsavedAgeAnswer else {
+            userStore.clearSavedAgeAnswer()
             adultAnswerRetry = .finished
             return
         }
@@ -229,10 +232,10 @@ struct RootView: View {
 
         switch outcome {
         case .confirmed, .noLongerNeeded:
-            userStore.clearSavedSignUpAnswer()
+            userStore.clearSavedAgeAnswer()
             adultAnswerRetry = .finished
         case .failed(let attempts):
-            AppLog.auth.error("Stored sign-up age answer not accepted after \(attempts, privacy: .public) attempts; retrying next launch")
+            AppLog.auth.error("Stored age answer not accepted after \(attempts, privacy: .public) attempts; retrying next launch")
             adultAnswerRetry = .finished
         case .cancelled:
             // A restarted bootstrap runs it again.
@@ -270,14 +273,16 @@ struct RootView: View {
 /// `OnboardingGateTests`.
 struct SignedInGate: Equatable {
     enum Screen: Equatable {
-        /// The first profile refresh has not finished, or a stored sign-up age answer is being
-        /// resubmitted.
+        /// The first profile refresh has not finished, a stored age answer is being resubmitted, or only this phone's copy
+        /// says that the account is marked as under 18 and the server has not answered yet.
         case loading
-        /// "Confirm your age": only for an account with no answer on the server and none stored on
-        /// this device (accounts created before R2, or on another device).
+        /// "How old are you?": only for an account with no answer on the server, or one marked as under 18
+        /// with no age group, and no other answer stored on this device.
         case ageGate
-        /// The account is recorded as under 18 with no age group, or deleted.
+        /// The account is deleted, or being deleted.
         case ineligible
+        /// "Your new votes count in results", after 18 or older on an account marked as under 18.
+        case newVotesCount
         /// "Where do you vote?"
         case locationSetup
         case tabs
@@ -293,10 +298,17 @@ struct SignedInGate: Equatable {
     var hasRefreshedOnce: Bool
     /// `UserStore.requiresAdultAttestation`: the server reported no age answer.
     var requiresAdultAnswer: Bool
-    /// An answer given at sign-up on this device waits for the server (`AdultAnswerStore`).
+    /// An answer given on this device waits for the server (`UserStore.unsavedAgeAnswer`).
     var hasStoredAdultAnswer: Bool
     var adultAnswerRetry: AdultAnswerRetryState
+    /// `UserStore.isUnderageBlocked`: marked as under 18 with no age group.
     var isUnderageBlocked: Bool
+    /// `UserStore.isReadingAge`: the server's answer is still on its way.
+    var isReadingAge: Bool = false
+    /// `UserStore.isClosedByDeletion`.
+    var isClosedByDeletion: Bool = false
+    /// `UserStore.showsNewVotesCount`.
+    var showsNewVotesCount: Bool = false
     /// `UserStore.shouldShowOnboarding`: no state or district.
     var shouldShowLocationSetup: Bool
     /// `UserStore.isCompletingOnboarding`: the setup screen holds itself until its Continue or Skip for now.
@@ -310,9 +322,14 @@ struct SignedInGate: Equatable {
     var screen: Screen {
         guard hasRefreshedOnce else { return .loading }
 
-        if requiresAdultAnswer {
+        if isClosedByDeletion {
+            return .ineligible
+        }
+        let needsAgeAnswer = requiresAdultAnswer || isUnderageBlocked
+        if needsAgeAnswer {
             if !hasStoredAdultAnswer {
-                return .ageGate
+                // This phone's copy alone asks nobody while the server may still have a newer answer.
+                return isReadingAge ? .loading : .ageGate
             }
             // Never ask twice: wait for the stored answer to be resubmitted. If that fails the
             // account carries on without writes and the next launch tries again.
@@ -321,17 +338,16 @@ struct SignedInGate: Equatable {
             }
         }
 
-        if isUnderageBlocked {
-            return .ineligible
+        if showsNewVotesCount {
+            return .newVotesCount
         }
         if (shouldShowLocationSetup && !hasSkippedLocation) || isCompletingLocationSetup {
             return .locationSetup
         }
-        // The stored sign-up answer could not be resent this launch, so writes look disallowed
-        // (`shouldShowLocationSetup` is false). The server still accepts this account's writes (it
-        // refuses only under-18 and deleted accounts), so a new account still gets "Where do you
-        // vote?" and then the tour, instead of tabs with no district (unless it skipped that).
-        if requiresAdultAnswer && hasStoredAdultAnswer && lacksLocation && !hasSkippedLocation {
+        // The stored answer could not be resent this launch, so writes look disallowed
+        // (`shouldShowLocationSetup` is false). A new account still gets "Where do you vote?" and then
+        // the tour, instead of tabs with no district (unless it skipped that).
+        if needsAgeAnswer && hasStoredAdultAnswer && lacksLocation && !hasSkippedLocation {
             return .locationSetup
         }
         return .tabs
@@ -347,6 +363,9 @@ extension SignedInGate {
             hasStoredAdultAnswer: hasStoredAdultAnswer,
             adultAnswerRetry: adultAnswerRetry,
             isUnderageBlocked: userStore.isUnderageBlocked,
+            isReadingAge: userStore.isReadingAge,
+            isClosedByDeletion: userStore.isClosedByDeletion,
+            showsNewVotesCount: userStore.showsNewVotesCount,
             shouldShowLocationSetup: userStore.shouldShowOnboarding,
             isCompletingLocationSetup: userStore.isCompletingOnboarding,
             lacksLocation: userStore.lacksLocationAfterRefresh,

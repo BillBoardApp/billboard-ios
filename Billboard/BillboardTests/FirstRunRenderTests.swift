@@ -4,7 +4,7 @@ import UIKit
 import XCTest
 @testable import Billboard
 
-/// Renders the first-run screens (spec D 2.5: sign in, create account, the age gate, "Where do you
+/// Renders the first-run screens (spec D 2.5: sign in, the age question, create account, "Where do you
 /// vote?" and its success panels, the topic picker, the tour and the tab bar) in light and dark, at
 /// the default text size and at AX3, and attaches each image to the result bundle for review
 /// (spec D 5.3). No network: the auth manager is signed out, the members manifest is a fake.
@@ -46,46 +46,28 @@ final class FirstRunRenderTests: XCTestCase {
         let auth = AuthManager()
         auth.cancelSignIn()
         for variant in Self.variants {
-            let view = CreateAccountView()
-                .environmentObject(auth)
-                .environmentObject(UserStore(preferencesService: StaticPreferencesService(items: []), congressService: FakeCongressService()))
-            let image = try renderHosted(view, variant: variant)
-            attach(image, name: "create-account-\(variant.name)")
-            assertScreenSized(image, variant: variant)
+            // The form, as it is for 18 or older and with what 13 to 17 adds at its top.
+            for age in [AgeChoice.adult, .ages13To17] {
+                let view = CreateAccountView(step: .enterDetails, ageChoice: age)
+                    .environmentObject(auth)
+                    .environmentObject(UserStore(preferencesService: StaticPreferencesService(items: []), congressService: FakeCongressService()))
+                let image = try renderHosted(view, variant: variant)
+                attach(image, name: "create-account-\(age)-\(variant.name)")
+                assertScreenSized(image, variant: variant)
+            }
         }
     }
 
-    func testAgeGateRenders() throws {
+    func testAgeScreensRender() throws {
         let auth = AuthManager()
         auth.cancelSignIn()
         let store = UserStore(preferencesService: StaticPreferencesService(items: []), congressService: FakeCongressService())
         for variant in Self.variants {
-            let gate = try render(AdultAttestationGateView().environmentObject(auth).environmentObject(store), variant: variant)
-            attach(gate, name: "age-gate-\(variant.name)")
-            assertScreenSized(gate, variant: variant)
-
-            let ineligible = try render(AccountIneligibleView().environmentObject(auth), variant: variant)
-            attach(ineligible, name: "account-ineligible-\(variant.name)")
-        }
-    }
-
-    /// The age gate's two text buttons, "I'm under 18" (an answer that can't be changed) and "Sign out", each
-    /// stand on a 44 pt row (spec 2.8, 3.16), so their 44 pt targets do not overlap and the two read apart.
-    func testAgeGateTextButtonsStandOnTheirOwn44PointRows() throws {
-        let auth = AuthManager()
-        auth.cancelSignIn()
-        let store = UserStore(preferencesService: StaticPreferencesService(items: []), congressService: FakeCongressService())
-        for size in [DynamicTypeSize.large, .accessibility3] {
-            let host = AccessibilityTreeText.Host(
-                AdultAttestationGateView().environmentObject(auth).environmentObject(store).environment(\.dynamicTypeSize, size),
-                size: CGSize(width: 390, height: 1400),
-                settle: 0.3
-            )
-            defer { host.close() }
-            let under18 = try XCTUnwrap(host.frame(of: "I'm under 18"), host.text())
-            let signOut = try XCTUnwrap(host.frame(of: "Sign out"), host.text())
-            XCTAssertGreaterThanOrEqual(signOut.midY - under18.midY, 44, "\(size): the two 44 pt targets overlap")
-            XCTAssertEqual(host.identifier(of: "I'm under 18"), "ageGate.under18")
+            for (name, view) in AgeQuestionTests.screens {
+                let image = try renderHosted(view.environmentObject(auth).environmentObject(store), variant: variant)
+                attach(image, name: "\(name)-\(variant.name)")
+                assertScreenSized(image, variant: variant)
+            }
         }
     }
 
@@ -304,23 +286,22 @@ final class FirstRunRenderTests: XCTestCase {
         XCTAssertEqual(host.identifier(of: "Sign in"), "login.submit")
     }
 
-    /// Create account (spec 3.16, 4.11): the disabled button names the first thing still missing, the age line
-    /// first while "I'm 18 or older" is off, so the empty form shows it from the start (project decision, 2026-10-21; the
-    /// field lines once it is on, in `CreateAccountFormTests`), and VoiceOver reads it as the hint; the AI line
-    /// and INT-11's line stay word for word.
+    /// Create account's form (spec 3.16, 4.11): the disabled button names the first thing still missing (every line, in
+    /// `CreateAccountFormTests`), and VoiceOver reads it as the hint; the AI line and INT-11's line stay word for word.
     func testCreateAccountExplainsTheDisabledButton() throws {
         let auth = AuthManager()
         auth.cancelSignIn()
         let store = UserStore(preferencesService: StaticPreferencesService(items: []), congressService: FakeCongressService())
         let host = AccessibilityTreeText.Host(
-            NavigationStack { CreateAccountView() }.environmentObject(auth).environmentObject(store),
+            NavigationStack { CreateAccountView(step: .enterDetails, ageChoice: .adult) }.environmentObject(auth).environmentObject(store),
             size: CGSize(width: 390, height: 1400),
             settle: 0.3
         )
         defer { host.close() }
         let text = host.text()
-        XCTAssertTrue(text.contains(CreateAccountForm.adultRequiredHint), text)
-        XCTAssertFalse(text.contains("Add your email and a password to continue."), "one line at a time: \(text)")
+        XCTAssertEqual(host.hint(of: "Create account"), CreateAccountForm.missingEmailAndPassword)
+        XCTAssertFalse(text.contains(AgeQuestionCopy.ages13To17Note), "nothing extra for 18 or older: \(text)")
+        XCTAssertFalse(text.contains("18"), "no switch: \(text)")
         for line in CreateAccountView.valueBullets {
             XCTAssertTrue(text.contains(line), "\(line): \(text)")
         }
@@ -404,14 +385,14 @@ final class FirstRunRenderTests: XCTestCase {
                 line: NewPasswordForm.hint(newPassword: password, confirmPassword: confirmation)
             )
         }
-        func createAccount(_ email: String, _ password: String, _ confirmation: String, adult: Bool) -> Case {
+        func createAccount(_ email: String, _ password: String, _ confirmation: String) -> Case {
             Case(
-                name: "create account \(email.debugDescription) \(password.debugDescription) \(confirmation.debugDescription) \(adult)",
+                name: "create account \(email.debugDescription) \(password.debugDescription) \(confirmation.debugDescription)",
                 view: AnyView(
-                    CreateAccountView(email: email, password: password, confirmPassword: confirmation, isAdultConfirmed: adult)
+                    CreateAccountView(step: .enterDetails, ageChoice: .adult, email: email, password: password, confirmPassword: confirmation)
                 ),
                 button: "Create account",
-                line: CreateAccountForm.hint(email: email, password: password, confirmPassword: confirmation, isAdultConfirmed: adult)
+                line: CreateAccountForm.hint(email: email, password: password, confirmPassword: confirmation)
             )
         }
         func confirmCode(_ code: String) -> Case {
@@ -436,8 +417,7 @@ final class FirstRunRenderTests: XCTestCase {
             sendCode(" "), sendCode(email),
             enterCode("", met, ""), enterCode("123456", "placeholder", "placeholder"), enterCode("123456", met, met),
             newPassword("placeholder", "placeholder"), newPassword(met, "Placeholder-2"), newPassword(met, met),
-            createAccount("you@example", met, met, adult: true), createAccount(email, met, "", adult: true),
-            createAccount(email, met, met, adult: false), createAccount(email, met, met, adult: true),
+            createAccount("you@example", met, met), createAccount(email, met, ""), createAccount(email, met, met),
             confirmCode(" "), confirmCode("123456"),
             accountReady(""), accountReady("x")
         ]

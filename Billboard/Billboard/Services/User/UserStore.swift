@@ -59,23 +59,34 @@ final class UserStore: ObservableObject {
     /// "Skip for now" on "Where do you vote?", as this account left it on this device (UX-40); nil when it never skipped
     /// here, and while signed out. Read again whenever the account changes, so two accounts never share it.
     @Published private(set) var locationSkip: LocationSkip?
+    /// "Your new votes count in results" waits for its OK: an account an older app marked as under 18 is one for people 18
+    /// or older now, by an answer given on this device.
+    @Published private(set) var showsNewVotesCount: Bool = false
     private var suppressProfileCacheWrite = false
 
     private let preferencesService: any PreferencesServicing
     private let congressService: any CongressServicing
-    /// The sign-up age answer kept on this device until the server records it (spec D 2.5.2).
+    /// The age answer kept on this device until the server records it (spec D 2.5.2).
     private let adultAnswerStore: AdultAnswerStore
     /// The email this session signed in with (`accountEmail`).
     private var signInEmail: String?
+    /// Whether someone answered Under 13 on this phone.
+    private let phoneAgeMark: PhoneAgeMarkStore
+    /// The answer `submitAgeAnswer` is sending.
+    private var ageAnswerBeingSent: AgeAnswer?
 
     init(
         preferencesService: any PreferencesServicing = PreferencesService.Live(),
         congressService: any CongressServicing = CongressService.Live(),
-        adultAnswerStore: AdultAnswerStore = AdultAnswerStore()
+        adultAnswerStore: AdultAnswerStore = AdultAnswerStore(),
+        phoneAgeMark: PhoneAgeMarkStore = PhoneAgeMarkStore()
     ) {
         self.preferencesService = preferencesService
         self.congressService = congressService
         self.adultAnswerStore = adultAnswerStore
+        self.phoneAgeMark = phoneAgeMark
+        // Deletes a mark that is over.
+        phoneAgeMark.load()
     }
 
     #if DEBUG
@@ -95,7 +106,7 @@ final class UserStore: ObservableObject {
     }
 
     /// The server has no age answer for this account (as far as this session has heard from it).
-    /// The root shows the age gate only when no sign-up answer is stored either (spec D 2.5.2).
+    /// The root asks the age question only when no answer waits on this device either (spec D 2.5.2).
     var requiresAdultAttestation: Bool {
         hasRefreshedOnce
             && hasLoadedCompliance
@@ -103,10 +114,37 @@ final class UserStore: ObservableObject {
             && !compliance.isDeletingOrDeleted
     }
 
-    /// Under 18 with no age group, which closes the account. 13 to 17 is not blocked.
+    /// The launch's refresh is still to hear from the server, so all that is known of the account's age is this phone's
+    /// copy. The question may have been answered on another phone since.
+    var isReadingAge: Bool {
+        isLoading && !hasLoadedCompliance
+    }
+
+    /// The launch has ended and nothing says who the account is for: `GET /me` failed, on a phone with no copy of the
+    /// answer (sign-out deletes it). It is read again before anything that depends on it, so it is never taken for an
+    /// account for people 18 or older.
+    var isAgeNotRead: Bool {
+        hasRefreshedOnce && !hasLoadedCompliance && effectiveAnswer == nil && unsavedAgeAnswer == nil
+    }
+
+    /// Under 18 with no age group: an app before 1.4 marked the account so, or Under 13 was chosen in this one. The root
+    /// asks the age question. 13 to 17 is not blocked.
     var isUnderageBlocked: Bool {
-        (effectiveAdultStatus == .selfReportedUnder18 && effectiveAnswer?.ageGroup != .ages13To17)
-            || compliance.deletionStatus == .completed
+        isMarkedUnder18 && !compliance.isDeletingOrDeleted
+    }
+
+    /// The account was deleted, or is being deleted while it is marked as under 18: nothing here can open it.
+    var isClosedByDeletion: Bool {
+        compliance.deletionStatus == .completed || (compliance.deletionStatus == .inProgress && isMarkedUnder18)
+    }
+
+    private var isMarkedUnder18: Bool {
+        effectiveAdultStatus == .selfReportedUnder18 && effectiveAnswer?.ageGroup != .ages13To17
+    }
+
+    /// The account's under-18 answer was Under 13, given on this phone.
+    var answeredUnderThirteen: Bool {
+        isUnderageBlocked && phoneAgeMark.isUnderThirteen(answer: compliance.adultStatusSetAt)
     }
 
     /// Who the account is for: the server's answer, else the one given on this device that the server does not have yet.
@@ -135,36 +173,47 @@ final class UserStore: ObservableObject {
         profile.email.trimmedNonEmpty ?? signInEmail.trimmedNonEmpty
     }
 
-    /// The answer kept since sign-up while the server does not have it: no answer there, or 13 to 17 without its group. It
-    /// is sent again, never asked again. A group the server once confirmed and now leaves out is not sent again: an older
-    /// server gives each answer a new date, which would read as a new "under 18" on the person's other phone
-    /// (`keepingAgeGroup`).
+    /// The answer kept on this device while the server does not have it: no answer there, still the under-18 answer it was
+    /// given over, or 13 to 17 without its group. It is sent again, never asked again. A group the server once confirmed
+    /// and now leaves out is not sent again: an older server gives each answer a new date, which would read as a new
+    /// "under 18" on the person's other phone (`keepingAgeGroup`).
     var unsavedAgeAnswer: AgeGroup? {
-        guard compliance.adultStatus == .unknown || isAgeGroupMissingOnServer, !compliance.isDeletingOrDeleted else { return nil }
-        return adultAnswerStore.waitingAnswer(email: accountEmail)
+        // An answered account, nearly every one, has nothing to look up.
+        guard compliance.adultStatus == .unknown || isUnderageBlocked || isAgeGroupMissingOnServer,
+              !compliance.isDeletingOrDeleted,
+              let waiting = adultAnswerStore.waitingAnswer(email: accountEmail) else { return nil }
+        if isAgeGroupMissingOnServer { return waiting.group == .ages13To17 ? waiting.group : nil }
+        if compliance.adultStatus == .unknown { return waiting.replacing == nil ? waiting.group : nil }
+        // An answer given before the server's date was known holds over any under-18 answer.
+        guard let replacing = waiting.replacing,
+              replacing.isEmpty || replacing == compliance.adultStatusSetAt else { return nil }
+        return waiting.group
     }
 
-    /// Deletes the answer kept since sign-up once the server has said it holds one. The copy a launch starts from is not
-    /// that yet.
-    func clearSavedSignUpAnswer() {
-        guard hasLoadedCompliance, compliance.adultStatus != .unknown, !isAgeGroupMissingOnServer else { return }
+    /// Deletes the answer kept on this device once the server has said it holds one that ends the wait. The copy a launch
+    /// starts from is not that yet.
+    func clearSavedAgeAnswer() {
+        guard hasLoadedCompliance, compliance.adultStatus != .unknown, !isAgeGroupMissingOnServer,
+              unsavedAgeAnswer == nil else { return }
         adultAnswerStore.clear(email: accountEmail)
     }
 
-    var canPerformUserWrites: Bool {
-        guard !compliance.isDeletingOrDeleted, let answer = effectiveAnswer else { return false }
-        return answer.status == .attestedAdult || (answer.ageGroup == .ages13To17 && !isAgeGroupMissingOnServer)
+    /// The account's age answer is not on the server, or not read yet: reading works, and voting and other saves wait
+    /// (project decision, 2026-12-23). Trying either sends or reads it first, and says so when that fails
+    /// (`saveFailure(_:)`).
+    var savesWaitForAge: Bool {
+        requiresAdultAttestation || isAgeNotRead || isAgeGroupMissingOnServer || unsavedAgeAnswer != nil
     }
 
-    /// The topic picker's Save (`setInitialPreferences`, `updateFollowedTopics`): every account
-    /// `canPerformUserWrites` allows, and also one whose age status is still unknown while the answer it
-    /// gave at sign-up waits on this device to be resent (spec D 2.5.2). The server refuses writes only
-    /// for under-18 and deleted accounts, and that account is never asked its age again, so it goes
-    /// through "Where do you vote?", the tour and the first-vote topic prompt (`SignedInGate`).
-    var canSaveFollowedTopics: Bool {
-        if canPerformUserWrites { return true }
-        guard effectiveAdultStatus == .unknown, !compliance.isDeletingOrDeleted else { return false }
-        return adultAnswerStore.hasPendingAnswer(email: accountEmail)
+    /// What the control that started a failed save says: that the account's age isn't saved while saves wait for it, else
+    /// `message`. Trying again also sends the age answer again.
+    func saveFailure(_ message: String) -> String {
+        savesWaitForAge ? AgeQuestionCopy.notSavedYet : message
+    }
+
+    var canPerformUserWrites: Bool {
+        guard !compliance.isDeletingOrDeleted, !savesWaitForAge, let answer = effectiveAnswer else { return false }
+        return answer.status == .attestedAdult || answer.ageGroup == .ages13To17
     }
 
     func refresh() async {
@@ -305,7 +354,7 @@ final class UserStore: ObservableObject {
             isProfileLoaded = false
             isLocationKnown = attributes != nil
         }
-        await refreshComplianceStatus()
+        await readComplianceAtLaunch()
 
         let preferences: [PreferencesItem]
         do {
@@ -365,6 +414,7 @@ final class UserStore: ObservableObject {
         isLocationKnown = false
         hasLoadedPreferences = false
         isCompletingOnboarding = false
+        showsNewVotesCount = false
         signInEmail = nil
     }
 
@@ -401,7 +451,9 @@ final class UserStore: ObservableObject {
         }
     }
 
-    func refreshComplianceStatus() async {
+    /// Reads `GET /me`. False when it could not be read.
+    @discardableResult
+    func refreshComplianceStatus() async -> Bool {
         do {
             try await loadCompliance()
             #if DEBUG
@@ -411,10 +463,21 @@ final class UserStore: ObservableObject {
                 "canWrite=\(compliance.canWrite)"
             )
             #endif
+            return true
         } catch {
             #if DEBUG
             print("[UserStore] refreshComplianceStatus() failed: \(error.localizedDescription)")
             #endif
+            return false
+        }
+    }
+
+    /// The launch's read of `GET /me`. Without this phone's copy of the age answer the app would open not knowing who the
+    /// account is for (`isAgeNotRead`), so a read that fails is tried again, as the attributes' is (`LaunchAttributes`).
+    private func readComplianceAtLaunch() async {
+        for delay in effectiveAnswer == nil ? LaunchAttributes.delays : [0] {
+            guard (try? await AdultAnswerRetry.taskSleep(delay)) != nil else { return }
+            if await refreshComplianceStatus() { return }
         }
     }
 
@@ -423,14 +486,78 @@ final class UserStore: ObservableObject {
     private func loadCompliance() async throws -> ComplianceSnapshot {
         let snapshot = try await AccountComplianceService.fetchMe()
         let userId = await resolveCachedAdultStatusUserID()
+        if ageAnswerBeingSent == .group(.adult), snapshot.adultStatus == .attestedAdult, isUnderageBlocked {
+            // Before the answer opens the account, so the tabs do not show first.
+            showsNewVotesCount = true
+        }
         compliance = keepingAgeGroup(snapshot, userId: userId)
         hasLoadedCompliance = true
         saveAgeAnswer(SavedAgeAnswer(compliance), userId: userId)
         return snapshot
     }
 
+    /// The age question's Continue on an account that exists.
+    ///
+    /// Under 13 is sent as under 18 with no group, and throws when that is not saved: the screen says that voting has
+    /// stopped, so it must have. The other two throw only when the server holds a different answer by now. When theirs
+    /// just can't be saved it waits on this device, and the app opens to read (`savesWaitForAge`).
+    func answerAgeQuestion(_ choice: AgeChoice) async throws {
+        let replacing = compliance.adultStatus == .unknown ? nil : compliance.adultStatusSetAt ?? ""
+        guard let group = choice.group else {
+            try await submitAgeAnswer(.under18)
+            phoneAgeMark.rememberUnderThirteen(answer: compliance.adultStatusSetAt)
+            return
+        }
+        do {
+            try await submitAgeAnswer(.group(group))
+        } catch {
+            adultAnswerStore.save(group, email: accountEmail, replacing: replacing)
+            guard unsavedAgeAnswer != nil else {
+                adultAnswerStore.clear(email: accountEmail)
+                throw error
+            }
+            // The waiting answer is not published, and it opens the app.
+            objectWillChange.send()
+        }
+        phoneAgeMark.forgetUnderThirteen(answer: replacing)
+    }
+
+    /// Try again where someone votes or saves while the age answer waits: sends it once more. True once nothing waits.
+    ///
+    /// What the server holds is read first: the answer may have been given on another phone since, and a later one stays.
+    @discardableResult
+    func saveWaitingAgeAnswer() async -> Bool {
+        guard await refreshComplianceStatus() else { return !savesWaitForAge }
+        if let group = unsavedAgeAnswer {
+            try? await submitAgeAnswer(.group(group))
+        }
+        clearSavedAgeAnswer()
+        return !savesWaitForAge
+    }
+
+    /// The first sign-in after Create account, with `email`: sends the answer given there, unless the account has one by
+    /// now. True once nothing waits.
+    func saveSignUpAgeAnswer(email: String) async -> Bool {
+        guard adultAnswerStore.waitingAnswer(email: email) != nil else { return true }
+        signInEmail = email
+        return await saveWaitingAgeAnswer()
+    }
+
+    /// The account was deleted on this phone, so its Under 13 needs no telling from another answer any more. No account can
+    /// be made here for the rest of the 30 days all the same.
+    func forgetDeletedAccountsAge() {
+        phoneAgeMark.forgetAccount(answer: compliance.adultStatusSetAt)
+    }
+
+    /// OK on "Your new votes count in results".
+    func dismissNewVotesCount() {
+        showsNewVotesCount = false
+    }
+
     /// Sends the account's age answer and waits until the server has exactly that one. Throws when it does not.
     func submitAgeAnswer(_ answer: AgeAnswer) async throws {
+        ageAnswerBeingSent = answer
+        defer { ageAnswerBeingSent = nil }
         let reply: ComplianceSnapshot
         do {
             reply = try await AccountComplianceService.submitAgeAnswer(answer)
@@ -448,10 +575,16 @@ final class UserStore: ObservableObject {
             saveAgeAnswer(given, userId: await resolveCachedAdultStatusUserID())
         }
         guard answer != .group(.ages13To17) || reply.isAges13To17 else {
+            // Kept until a server has the group, wherever it was given.
+            adultAnswerStore.save(.ages13To17, email: accountEmail)
             await refreshComplianceStatus()
             throw AccountComplianceService.ServiceError.attestationNotApplied
         }
         try await confirmComplianceAfterAnswer(answer)
+        if !answer.isAdult {
+            // No home address for ages 13 to 17, here either.
+            VerificationAddressStore.clear(userId: profile.id)
+        }
     }
 
     private func confirmComplianceAfterAnswer(_ answer: AgeAnswer) async throws {
@@ -759,10 +892,7 @@ final class UserStore: ObservableObject {
 
     /// Sets initial preferences in bulk. Intended for the first-run onboarding flow.
     func setInitialPreferences(subCategories: [String], lifeAreas: [String]) async throws {
-        guard canSaveFollowedTopics else {
-            await refreshComplianceStatus()
-            throw ValidationError.userWritesNotAllowed
-        }
+        guard await canSaveFollowedTopics() else { throw ValidationError.ageNotSaved }
 
         // Current topic names only (LLM-10): the picker never offers an old name, and this keeps it so.
         let cleanedSubCategories = SubscriptionsConfig.canonicalTopics(subCategories.compactMap { $0.trimmedNonEmpty })
@@ -780,7 +910,7 @@ final class UserStore: ObservableObject {
 
         do {
             if !items.isEmpty {
-                try await preferencesService.putPreferences(items)
+                try await putPreferences(items)
             }
         } catch {
             if APIErrorDebug.httpStatusCode(from: error) == 403 {
@@ -815,7 +945,7 @@ final class UserStore: ObservableObject {
         let items = PreferencesMutations.congressMemberItems(values: cleaned)
 
         do {
-            try await preferencesService.putPreferences(items)
+            try await putPreferences(items)
         } catch {
             setProfile(profile.updating(subscribedMemberIDs: profile.subscribedMemberIDs.filter { !added.contains($0) }))
             if reportsFailure {
@@ -829,6 +959,30 @@ final class UserStore: ObservableObject {
         archiveFollowedMembersFromCachedManifest()
     }
 
+    /// Before the topic picker's Save. An age answer that waits goes first, so tapping Save again is also its Try again.
+    private func canSaveFollowedTopics() async -> Bool {
+        if !canPerformUserWrites { await saveWaitingAgeAnswer() }
+        return canPerformUserWrites
+    }
+
+    /// `PUT /preferences`, once the age answer is saved (`savesWaitForAge`).
+    private func putPreferences(_ items: [PreferencesItem]) async throws {
+        try await waitForAge()
+        try await preferencesService.putPreferences(items)
+    }
+
+    /// `DELETE /preferences`, as `putPreferences`.
+    private func deletePreferences(_ items: [PreferencesItem]) async throws {
+        try await waitForAge()
+        try await preferencesService.deletePreferences(items)
+    }
+
+    /// Sends the age answer that waits, if any, and throws while it still does.
+    private func waitForAge() async throws {
+        guard savesWaitForAge else { return }
+        guard await saveWaitingAgeAnswer() else { throw ValidationError.ageNotSaved }
+    }
+
     // MARK: - Follow mutations (optimistic + backend sync)
 
     /// Replaces the followed topics and life areas (the topic picker's Save, spec D 2.5.7): adds,
@@ -838,10 +992,7 @@ final class UserStore: ObservableObject {
     /// sent in a DELETE: the server deletes the old and the new row for either name, which would
     /// remove the topic just followed.
     func updateFollowedTopics(topics: [String], lifeAreas: [String]) async throws {
-        guard canSaveFollowedTopics else {
-            await refreshComplianceStatus()
-            throw ValidationError.userWritesNotAllowed
-        }
+        guard await canSaveFollowedTopics() else { throw ValidationError.ageNotSaved }
 
         let byName: (String, String) -> Bool = { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
         let previousTopics = SubscriptionsConfig.canonicalTopics(profile.subscribedSubCategories)
@@ -860,10 +1011,10 @@ final class UserStore: ObservableObject {
 
         do {
             if !addItems.isEmpty {
-                try await preferencesService.putPreferences(addItems)
+                try await putPreferences(addItems)
             }
             if !removeItems.isEmpty {
-                try await preferencesService.deletePreferences(removeItems)
+                try await deletePreferences(removeItems)
             }
         } catch {
             if APIErrorDebug.httpStatusCode(from: error) == 403 {
@@ -914,14 +1065,14 @@ final class UserStore: ObservableObject {
                 #if DEBUG
                 print("[UserStore] calling PreferencesService.putPreferences(addItems.count=\(addItems.count))")
                 #endif
-                try await preferencesService.putPreferences(addItems)
+                try await putPreferences(addItems)
             }
 
             if !removeItems.isEmpty {
                 #if DEBUG
                 print("[UserStore] calling PreferencesService.deletePreferences(removeItems.count=\(removeItems.count))")
                 #endif
-                try await preferencesService.deletePreferences(removeItems)
+                try await deletePreferences(removeItems)
             }
         } catch {
             // rollback on any failure
@@ -964,14 +1115,14 @@ final class UserStore: ObservableObject {
                 #if DEBUG
                 print("[UserStore] calling PreferencesService.putPreferences(addItems.count=\(addItems.count))")
                 #endif
-                try await preferencesService.putPreferences(addItems)
+                try await putPreferences(addItems)
             }
 
             if !removeItems.isEmpty {
                 #if DEBUG
                 print("[UserStore] calling PreferencesService.deletePreferences(removeItems.count=\(removeItems.count))")
                 #endif
-                try await preferencesService.deletePreferences(removeItems)
+                try await deletePreferences(removeItems)
             }
         } catch {
             // rollback on any failure
@@ -1017,11 +1168,11 @@ final class UserStore: ObservableObject {
 
         do {
             if !addItems.isEmpty {
-                try await preferencesService.putPreferences(addItems)
+                try await putPreferences(addItems)
             }
 
             if !removeItems.isEmpty {
-                try await preferencesService.deletePreferences(removeItems)
+                try await deletePreferences(removeItems)
             }
         } catch {
             setProfile(profile.updating(selectedBillContentTypes: previous))
@@ -1084,9 +1235,9 @@ final class UserStore: ObservableObject {
 
         do {
             if subscribed {
-                try await preferencesService.putPreferences(items)
+                try await putPreferences(items)
             } else {
-                try await preferencesService.deletePreferences(items)
+                try await deletePreferences(items)
             }
         } catch {
             setProfile(profile.updating(subscribedMemberIDs: previous))
@@ -1142,6 +1293,7 @@ final class UserStore: ObservableObject {
         setProfile(profile.updating(watchedBillGUIDs: updated))
 
         return Task {
+            if savesWaitForAge { await saveWaitingAgeAnswer() }
             guard canPerformUserWrites else {
                 if rollbackOnFailure {
                     onRollback?()
@@ -1155,7 +1307,7 @@ final class UserStore: ObservableObject {
 
             do {
                 let items = PreferencesMutations.watchItems(for: toAdd)
-                try await preferencesService.putPreferences(items)
+                try await putPreferences(items)
                 return true
             } catch {
                 if APIErrorDebug.httpStatusCode(from: error) == 403 {
@@ -1190,7 +1342,7 @@ final class UserStore: ObservableObject {
         return Task {
             do {
                 let items = PreferencesMutations.watchItems(for: [cleaned])
-                try await preferencesService.deletePreferences(items)
+                try await deletePreferences(items)
                 return true
             } catch {
                 setProfile(profile.updating(watchedBillGUIDs: previous))
@@ -1203,12 +1355,11 @@ final class UserStore: ObservableObject {
     }
 
     private enum ValidationError: UserFacingError {
-        case userWritesNotAllowed
+        case ageNotSaved
 
         nonisolated var errorDescription: String? {
             switch self {
-            case .userWritesNotAllowed:
-                return "Confirm your age before changing what you follow."
+            case .ageNotSaved: return AgeQuestionCopy.notSavedYet
             }
         }
     }
@@ -1240,7 +1391,7 @@ extension UserStore {
         setProfile(profile.updating(subscribedMemberIDs: profile.subscribedMemberIDs.filter { !removed.contains($0) }))
 
         do {
-            try await preferencesService.deletePreferences(PreferencesMutations.congressMemberItems(values: values))
+            try await deletePreferences(PreferencesMutations.congressMemberItems(values: values))
         } catch {
             // Only these members come back, so a follow saved meanwhile stays.
             let restored = Set(profile.subscribedMemberIDs).union(removed).sorted { $0.uuidString < $1.uuidString }

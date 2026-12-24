@@ -152,6 +152,7 @@ struct DeleteAccountDataView: View {
             // usually finds the user already gone; AuthManager treats that as
             // success and clears the local session.
             try await auth.deleteCurrentAccount()
+            userStore.forgetDeletedAccountsAge()
             auth.setSignedOutLocally(userId: userStore.profile.id)
             userStore.clearForSignOut()
             dismiss()

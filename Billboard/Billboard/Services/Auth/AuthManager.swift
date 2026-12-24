@@ -12,30 +12,20 @@ final class AuthManager: ObservableObject {
         case signedIn
         case newPasswordRequired(username: String)
         case error(String)
-
-        /// Signed in or out (or mid sign-in): the session state is known. `.loading` and `.error` are not.
-        var isKnownAuthState: Bool {
-            switch self {
-            case .signedIn, .signedOut, .newPasswordRequired:
-                return true
-            case .loading, .error:
-                return false
-            }
-        }
     }
 
     @Published private(set) var status: Status = .loading {
-        didSet { prepareAppAttestOnFirstKnownState() }
+        didSet { if status == .signedIn { prepareAppAttest() } }
     }
     @Published private(set) var username: String?
     @Published var isBusy: Bool = false
 
-    /// App Attest for sign-up metadata and the first-launch attestation; nil uses `AppAttestManager.current`.
+    /// App Attest for sign-up metadata and this install's attestation; nil uses `AppAttestManager.current`.
     private let appAttestOverride: (any AppAttestManaging)?
     /// Posts the blocking update alert when a sign-up is refused with `APP_UPDATE_REQUIRED`.
     private let updateSignal: AppUpdateRequiredSignal
     private var didStartAppAttestPrepare = false
-    /// The first-launch attestation started when the auth state was first known (C3 3.10). Tests await it.
+    /// The attestation `prepareAppAttest()` started. Tests await it.
     private(set) var appAttestPrepareTask: Task<Void, Never>?
     /// The Weekly Brief push steps at sign-out and account deletion (UX-28 B).
     private let weeklyBriefSwitch: WeeklyBriefPushSwitch
@@ -57,11 +47,12 @@ final class AuthManager: ObservableObject {
         appAttestOverride ?? AppAttestManager.current
     }
 
-    /// Attests this install's key in the background once the auth state is first known (signed in or out),
-    /// so the first vote or sign-up does not wait for it (spec D 2.8.1). Never blocks and never fails; the
-    /// manager backs off on its own. Sign-up asks again through `signUpMetadata(email:)`.
-    private func prepareAppAttestOnFirstKnownState() {
-        guard !didStartAppAttestPrepare, status.isKnownAuthState else { return }
+    /// Attests this install's key in the background, once a launch, so the first vote or sign-up does not wait for it
+    /// (spec D 2.8.1). Runs when someone is signed in, or has passed the age question on Create account, never before:
+    /// the install of someone who only reads, or is under 13, is not registered (project decision, 2026-12-23). Never
+    /// blocks and never fails; the manager backs off on its own. Sign-up asks again through `signUpMetadata(email:)`.
+    func prepareAppAttest() {
+        guard !didStartAppAttestPrepare else { return }
         didStartAppAttestPrepare = true
         let manager = appAttest
         appAttestPrepareTask = Task(priority: .utility) {

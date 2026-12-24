@@ -160,6 +160,7 @@ final class CongressFollowsRenderTests: XCTestCase {
         follows: [String],
         manifest: [CongressMemberManifestItem],
         archived: [CongressMemberManifestItem]? = nil,
+        adultStatus: String = "attested_adult",
         spoken: SpokenLines
     ) -> Tab {
         let preferences = FakePreferencesService()
@@ -173,7 +174,7 @@ final class CongressFollowsRenderTests: XCTestCase {
         let userCongress = FakeCongressService()
         userCongress.cachedManifest = archived ?? manifest
         let user = UserStore(preferencesService: preferences, congressService: userCongress)
-        let me = Data(#"{"userId":"\#(userId)","adultStatus":"attested_adult","deletionStatus":"not_requested","canWrite":true}"#.utf8)
+        let me = Data(#"{"userId":"\#(userId)","adultStatus":"\#(adultStatus)","deletionStatus":"not_requested","canWrite":true}"#.utf8)
         let transport = RecordingTransport()
         transport.responses = [me, me]
         APIClient.$current.withValue(transport.client) {
@@ -389,6 +390,36 @@ final class CongressFollowsRenderTests: XCTestCase {
         XCTAssertNil(host.label(ofIdentifier: CongressDepartedFollowsNotice.followIdentifier), "nobody left to follow")
         XCTAssertNil(host.label(ofIdentifier: CongressDepartedFollowsNotice.errorIdentifier))
         XCTAssertTrue(host.strings().contains("Not found. 1 member you follow left Congress. Avery Quinn is no longer in Congress."), "the notice stays until Unfollow")
+    }
+
+    /// While the account's age answer waits for the server, each of the tab's saves says that instead: trying again also
+    /// sends the answer.
+    func testTheTabsSavesSayThatTheAgeIsNotSaved() throws {
+        let gone = try departing()
+        let tab = congressTab(
+            follows: ["K000384", "S000033", gone.id],
+            manifest: try roster(),
+            archived: try roster(plus: [gone]),
+            adultStatus: "unknown",
+            spoken: SpokenLines()
+        )
+        XCTAssertTrue(tab.user.savesWaitForAge, "precondition")
+        APIClient.$current.withValue(APIClient(transport: { _ in throw URLError(.notConnectedToInternet) })) {
+            let host = host(tab)
+            defer { host.close() }
+            for (button, error) in [
+                (CongressDepartedFollowsNotice.followIdentifier, CongressDepartedFollowsNotice.errorIdentifier),
+                (CongressDepartedFollowsNotice.unfollowIdentifier, CongressDepartedFollowsNotice.errorIdentifier),
+                ("congress.followed.unfollow.0", CongressFollowedMembersSection.errorIdentifier)
+            ] {
+                XCTAssertTrue(host.run(until: { host.label(ofIdentifier: button) != nil }), "\(button): \(host.text())")
+                XCTAssertTrue(host.activate(identifier: button), "\(button): \(host.text())")
+                XCTAssertTrue(host.run(until: { host.label(ofIdentifier: error) != nil }), "\(button): \(host.text())")
+                XCTAssertEqual(host.label(ofIdentifier: error), AgeQuestionCopy.notSavedYet, button)
+            }
+        }
+        XCTAssertEqual(tab.preferences.putCalls.count, 0)
+        XCTAssertEqual(tab.preferences.deleteCalls.count, 0)
     }
 
     /// The UX-48 Unfollow failure still works for a member who is not a representative.

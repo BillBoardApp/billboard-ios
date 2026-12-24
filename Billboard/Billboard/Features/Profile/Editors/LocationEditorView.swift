@@ -163,6 +163,7 @@ struct LocationEditorView: View {
                         result: savedResult,
                         context: context,
                         followState: followState,
+                        followFailure: userStore.saveFailure,
                         unfollowedRepresentativeCount: unfollowedRepresentativeIDs(savedResult).count,
                         followFailureCount: followFailureCount,
                         onContinue: { following in Task { await finishSetup(savedResult, following: following) } },
@@ -665,6 +666,8 @@ struct LocationSavedPanel: View {
     let result: LocationEditorResult
     let context: LocationEditorView.Context
     let followState: LocationEditorView.FollowState
+    /// The words for a failed follow while the account's age answer waits (`UserStore.saveFailure(_:)`).
+    var followFailure: (String) -> String = { $0 }
     /// Representatives on the panel the profile does not follow yet.
     let unfollowedRepresentativeCount: Int
     /// Failed follows so far, so each failure's line is said, even one that comes before the screen redraws.
@@ -785,7 +788,7 @@ struct LocationSavedPanel: View {
         .accessibilityIdentifier("location.continue")
 
         if followState == .failed {
-            RecordErrorText(Self.setupFollowFailedMessage, announces: true)
+            RecordErrorText(followFailure(Self.setupFollowFailedMessage), announces: true)
                 .id(followFailureCount)
 
             Button("Continue without following") {
@@ -820,7 +823,7 @@ struct LocationSavedPanel: View {
             .accessibilityIdentifier("location.followRepresentatives")
 
             if followState == .failed {
-                RecordErrorText(Self.profileFollowFailedMessage, announces: true)
+                RecordErrorText(followFailure(Self.profileFollowFailedMessage), announces: true)
                     .id(followFailureCount)
             }
         } else if !result.representatives.isEmpty {

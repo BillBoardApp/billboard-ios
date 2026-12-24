@@ -49,7 +49,7 @@ enum AuthErrorMessages {
     /// (REL-53), so the email is free to sign up again. The form opens again with the email kept.
     static let signUpExpired = "This sign-up has expired. Create your account again with this email."
     /// `wrongCredentials` when this iPhone signed up with the email and never finished the first sign-in
-    /// (`AdultAnswerStore` still holds its answer). Device-local, so it says nothing about the account.
+    /// (`AdultAnswerStore` still holds its age answer). Device-local, so it says nothing about the account.
     /// The password comes first: while the unconfirmed account exists, the right password opens the code step,
     /// and Create account fails for that email. Only once the server's cleanup has deleted the unconfirmed account
     /// (REL-53) does Cognito answer like a wrong password for any password, and creating the account again works.
@@ -156,9 +156,10 @@ enum AuthErrorMessages {
     static func message(forBackendCode code: String) -> String? {
         switch code {
         case "ADULT_STATUS_LOCKED":
-            return "This account is recorded as under 18, and that can't be changed in the app."
+            // Only a server that predates ages 13 to 17 refuses the change, so it can be made once it is up to date.
+            return serviceUnavailable
         case "ADULT_REQUIRED":
-            return "Confirm your age before doing that."
+            return AgeQuestionCopy.notSavedYet
         case "ACCOUNT_INELIGIBLE":
             return "This account isn't eligible to do that."
         case "ACCOUNT_DELETION_IN_PROGRESS":
