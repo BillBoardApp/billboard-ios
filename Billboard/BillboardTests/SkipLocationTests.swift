@@ -52,7 +52,7 @@ final class SkipLocationTests: XCTestCase {
         XCTAssertEqual(gate(skipped: true, requiresAdult: true, setup: false), .tabs)
 
         XCTAssertEqual(gate(skipped: true, refreshed: false), .loading)
-        XCTAssertEqual(gate(skipped: true, underage: true), .ineligible)
+        XCTAssertEqual(gate(skipped: true, underage: true), .ageGate)
         XCTAssertEqual(gate(skipped: true, completing: true), .locationSetup, "a setup on screen holds itself until it says it is done")
     }
 

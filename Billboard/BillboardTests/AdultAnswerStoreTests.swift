@@ -1,3 +1,5 @@
+import Amplify
+import AWSCognitoAuthPlugin
 import CryptoKit
 import XCTest
 @testable import Billboard
@@ -55,6 +57,41 @@ final class AdultAnswerStoreTests: XCTestCase {
         XCTAssertFalse(store.hasPendingAnswer(email: "a@example.com"))
         XCTAssertTrue(store.hasPendingAnswer(email: "b@example.com"))
         XCTAssertNil(defaults.object(forKey: FirstRunStorage.pendingAdultAnswerKey(email: "a@example.com")), "removed, not set to false")
+    }
+
+    /// The email is one an earlier try signed up with, and nobody has confirmed yet: this sign-up is refused, and the
+    /// answer given then waits for that account's first sign-in. With none from before, nothing is left. Without a reply
+    /// the account may have been made, so the answer stays.
+    @MainActor
+    func testARefusedSignUpLeavesTheAnswerFromBefore() async throws {
+        let (store, defaults, suite) = try makeStore()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let email = "a sign-up"
+        func signUp(_ group: AgeGroup, failing error: Error?) async {
+            do {
+                try await store.save(group, email: email) {
+                    XCTAssertEqual(store.waitingAnswer(email: email), WaitingAgeAnswer(group: group), "kept before anything is sent")
+                    if let error { throw error }
+                }
+                XCTAssertNil(error)
+            } catch let thrown {
+                XCTAssertNotNil(error, "\(thrown)")
+            }
+        }
+        let refused = AuthError.service("", "", AWSCognitoAuthError.usernameExists)
+
+        await signUp(.adult, failing: refused)
+        XCTAssertNil(store.waitingAnswer(email: email))
+
+        await signUp(.ages13To17, failing: nil)
+        await signUp(.adult, failing: refused)
+        XCTAssertEqual(store.waitingAnswer(email: email), WaitingAgeAnswer(group: .ages13To17))
+
+        store.clear(email: email)
+        for lost in [URLError(.timedOut), AuthError.service("", "", AWSCognitoAuthError.network)] as [Error] {
+            await signUp(.ages13To17, failing: lost)
+            XCTAssertEqual(store.waitingAnswer(email: email), WaitingAgeAnswer(group: .ages13To17), "\(lost)")
+        }
     }
 
     func testBlankEmailIsIgnored() throws {

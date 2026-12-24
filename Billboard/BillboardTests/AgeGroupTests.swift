@@ -75,8 +75,8 @@ final class AgeGroupTests: XCTestCase {
         answers.save(.ages13To17, email: "first sign-up")
         answers.save(.adult, email: "second sign-up")
 
-        XCTAssertEqual(answers.waitingAnswer(email: " First sign-up"), .ages13To17)
-        XCTAssertEqual(answers.waitingAnswer(email: "second sign-up"), .adult)
+        XCTAssertEqual(answers.waitingAnswer(email: " First sign-up"), WaitingAgeAnswer(group: .ages13To17))
+        XCTAssertEqual(answers.waitingAnswer(email: "second sign-up"), WaitingAgeAnswer(group: .adult))
         XCTAssertNil(answers.waitingAnswer(email: "another sign-up"))
         // Apps 1.2 and 1.3 read this place as a yes or no: 13 to 17 must not be a yes there.
         XCTAssertFalse(defaults.bool(forKey: FirstRunStorage.pendingAdultAnswerKey(email: "first sign-up")))
@@ -88,7 +88,7 @@ final class AgeGroupTests: XCTestCase {
     func testAYesLeftByAnOlderAppIsEighteenOrOlder() {
         let (answers, defaults) = makeAnswers()
         defaults.set(true, forKey: FirstRunStorage.pendingAdultAnswerKey(email: "first sign-up"))
-        XCTAssertEqual(answers.waitingAnswer(email: "first sign-up"), .adult)
+        XCTAssertEqual(answers.waitingAnswer(email: "first sign-up"), WaitingAgeAnswer(group: .adult))
     }
 
     // MARK: - Which accounts are open
@@ -98,7 +98,6 @@ final class AgeGroupTests: XCTestCase {
         XCTAssertEqual(store.ageGroup, .ages13To17)
         XCTAssertFalse(store.isUnderageBlocked)
         XCTAssertTrue(store.canPerformUserWrites)
-        XCTAssertTrue(store.canSaveFollowedTopics)
         XCTAssertFalse(store.requiresAdultAttestation)
         XCTAssertTrue(store.shouldShowOnboarding, "it is asked where it votes")
         XCTAssertNil(store.unsavedAgeAnswer)
@@ -183,7 +182,7 @@ final class AgeGroupTests: XCTestCase {
         XCTAssertTrue(store.isAges13To17)
         XCTAssertTrue(store.isAgeGroupMissingOnServer)
         XCTAssertFalse(store.canPerformUserWrites)
-        XCTAssertFalse(store.canSaveFollowedTopics)
+        XCTAssertTrue(store.savesWaitForAge)
         XCTAssertNil(store.unsavedAgeAnswer)
 
         // It holds at the launch after that, and ends when the server knows the group again.
@@ -218,16 +217,16 @@ final class AgeGroupTests: XCTestCase {
         XCTAssertFalse(store.isUnderageBlocked)
         XCTAssertFalse(store.requiresAdultAttestation)
         XCTAssertFalse(store.canPerformUserWrites)
-        store.clearSavedSignUpAnswer()
+        store.clearSavedAgeAnswer()
         XCTAssertEqual(store.unsavedAgeAnswer, .ages13To17, "sent again until the server has it")
 
         let offline = await relaunch(userId: userId, me: nil, email: email, answers: answers)
         XCTAssertFalse(offline.isUnderageBlocked)
-        offline.clearSavedSignUpAnswer()
-        XCTAssertEqual(answers.waitingAnswer(email: email), .ages13To17, "the copy a launch starts from proves nothing")
+        offline.clearSavedAgeAnswer()
+        XCTAssertEqual(answers.waitingAnswer(email: email)?.group, .ages13To17, "the copy a launch starts from proves nothing")
 
         let saved = await relaunch(userId: userId, me: Self.me("self_reported_under18", group: "13_17", canWrite: true), email: email, answers: answers)
-        saved.clearSavedSignUpAnswer()
+        saved.clearSavedAgeAnswer()
         XCTAssertNil(answers.waitingAnswer(email: email))
     }
 

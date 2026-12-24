@@ -1,11 +1,20 @@
 import Foundation
 
-/// The sign-up age answer, kept on this device until the server confirms it (spec D 2.5.2).
+/// An age answer the server does not have yet, kept on this device until it does (spec D 2.5.2).
+nonisolated struct WaitingAgeAnswer: Equatable, Sendable {
+    let group: AgeGroup
+    /// The server's answer this one was given over, by its date ("" when that had none): an account an older app marked
+    /// as under 18. Nil for the answer given at sign-up, or on an account without one. A waiting answer is worth
+    /// something only while the server still holds that one: a later answer from another phone wins.
+    var replacing: String?
+}
+
+/// Where a `WaitingAgeAnswer` is kept.
 ///
 /// Create account stores the age group under `FirstRunStorage.pendingAdultAnswerKey(email:)` (a SHA-256 of the email, so
 /// no email is stored in clear). The first sign-in submits it (`POST /adult-attestation`); if that fails, the signed-in
-/// bootstrap retries it (`AdultAnswerRetry`) instead of asking again. The answer is deleted once the server reports an
-/// answer for the account.
+/// bootstrap retries it (`AdultAnswerRetry`) instead of asking again. The age question for an account that exists does the
+/// same when its answer can't be saved. The answer is deleted once the server reports an answer for the account.
 nonisolated struct AdultAnswerStore {
     let defaults: UserDefaults
 
@@ -17,25 +26,53 @@ nonisolated struct AdultAnswerStore {
         self.defaults = defaults
     }
 
-    /// Records the age group chosen while signing up with `email`.
-    func save(_ group: AgeGroup, email: String) {
+    /// An answer given over another one is kept as these two fields, which those apps read as no answer too.
+    private static let groupField = "ageGroup"
+    private static let replacingField = "replacing"
+
+    /// Keeps the age group chosen for the account of `email`; `replacing` as in `WaitingAgeAnswer`.
+    func save(_ group: AgeGroup, email: String?, replacing: String? = nil) {
         guard let key = key(for: email) else { return }
-        switch group {
-        case .adult: defaults.set(true, forKey: key)
-        case .ages13To17: defaults.set(Self.ages13To17Value, forKey: key)
+        switch (replacing, group) {
+        case (let replacing?, _): defaults.set([Self.groupField: group.rawValue, Self.replacingField: replacing], forKey: key)
+        case (nil, .adult): defaults.set(true, forKey: key)
+        case (nil, .ages13To17): defaults.set(Self.ages13To17Value, forKey: key)
         }
     }
 
-    /// The answer given at sign-up with `email` that waits for the server, or nil.
-    func waitingAnswer(email: String?) -> AgeGroup? {
-        guard let key = key(for: email) else { return nil }
-        if defaults.string(forKey: key) == Self.ages13To17Value { return .ages13To17 }
-        return defaults.bool(forKey: key) ? .adult : nil
+    /// Keeps `group` for the account of `email` while `signUp` makes it, and past it. When the sign-up is refused, no
+    /// account came of this answer: the one that waited before is put back, for the account an earlier try made and nobody
+    /// confirmed yet, so its first sign-in does not ask again. A sign-up with no reply may have made the account.
+    @MainActor
+    func save<Result>(_ group: AgeGroup, email: String?, while signUp: () async throws -> Result) async throws -> Result {
+        let earlier = waitingAnswer(email: email)
+        save(group, email: email)
+        do {
+            return try await signUp()
+        } catch {
+            if AuthErrorMessages.message(for: error, context: .signUp) != AuthErrorMessages.network {
+                clear(email: email)
+                if let earlier { save(earlier.group, email: email, replacing: earlier.replacing) }
+            }
+            throw error
+        }
     }
 
-    /// True while an answer given at sign-up with `email` waits for the server.
+    /// The answer for the account of `email` that waits for the server, or nil.
+    func waitingAnswer(email: String?) -> WaitingAgeAnswer? {
+        guard let key = key(for: email) else { return nil }
+        if let fields = defaults.dictionary(forKey: key) as? [String: String] {
+            guard let group = fields[Self.groupField].flatMap(AgeGroup.init(rawValue:)) else { return nil }
+            return WaitingAgeAnswer(group: group, replacing: fields[Self.replacingField])
+        }
+        if defaults.string(forKey: key) == Self.ages13To17Value { return WaitingAgeAnswer(group: .ages13To17) }
+        return defaults.bool(forKey: key) ? WaitingAgeAnswer(group: .adult) : nil
+    }
+
+    /// True while an answer given at sign-up with `email` waits for the server: that sign-up never finished here.
     func hasPendingAnswer(email: String?) -> Bool {
-        waitingAnswer(email: email) != nil
+        guard let answer = waitingAnswer(email: email) else { return false }
+        return answer.replacing == nil
     }
 
     /// Deletes the stored answer for `email`, if any.

@@ -405,7 +405,7 @@ struct CongressMemberProfileLoaderView: View {
         let save = userStore.toggleMemberSubscription(manifestId: manifest.id)
         Task {
             guard await !save.value, latestFollowTap == tap else { return }
-            let failure = CongressFollowToolbarButton.saveFailedText(isFollowing: following)
+            let failure = userStore.saveFailure(CongressFollowToolbarButton.saveFailedText(isFollowing: following))
             followError = failure
             followBannerError = failure
         }

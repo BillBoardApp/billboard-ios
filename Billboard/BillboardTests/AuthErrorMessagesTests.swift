@@ -167,7 +167,7 @@ final class AuthErrorMessagesTests: XCTestCase {
             ("APP_ATTEST_UNAVAILABLE", nil),
             ("SOMETHING_NEW", nil),
             // Unchanged.
-            ("ADULT_REQUIRED", "Confirm your age before doing that."),
+            ("ADULT_REQUIRED", "Your age isn't saved yet. Check your connection and try again. You can vote once it's saved."),
             ("ACCOUNT_DELETED", "This account has been deleted.")
         ]
         for (code, copy) in cases {
@@ -257,27 +257,19 @@ final class AuthManagerAppAttestTests: XCTestCase {
     }
 
     @MainActor
-    func testTheFirstKnownAuthStateStartsTheAttestationOnce() async {
+    func testThisInstallIsRegisteredAtSignInAndNotBefore() async {
         let appAttest = FakeAppAttestManager()
         let auth = AuthManager(appAttest: appAttest, updateSignal: AppUpdateRequiredSignal(center: NotificationCenter()))
-        XCTAssertNil(auth.appAttestPrepareTask, "nothing while the auth state is loading")
+        auth.cancelSignIn() // signed out: someone who only reads, or whose age is not known yet
+        XCTAssertNil(auth.appAttestPrepareTask, "nobody has signed in or answered the age question")
+        XCTAssertEqual(appAttest.prepareCount, 0)
 
-        auth.cancelSignIn() // signed out: the login screen, where a sign-up may follow
+        // The age question on Create account, passed twice (Change goes back to it).
+        auth.prepareAppAttest()
+        auth.prepareAppAttest()
         await auth.appAttestPrepareTask?.value
-        auth.cancelSignIn()
-        await auth.appAttestPrepareTask?.value
-
-        XCTAssertEqual(appAttest.prepareCount, 1)
+        XCTAssertEqual(appAttest.prepareCount, 1, "once a launch")
         XCTAssertTrue(appAttest.signUpEmails.isEmpty)
-    }
-
-    @MainActor
-    func testOnlySignedInOrOutCountsAsKnown() {
-        XCTAssertTrue(AuthManager.Status.signedIn.isKnownAuthState)
-        XCTAssertTrue(AuthManager.Status.signedOut.isKnownAuthState)
-        XCTAssertTrue(AuthManager.Status.newPasswordRequired(username: "voter@example.com").isKnownAuthState)
-        XCTAssertFalse(AuthManager.Status.loading.isKnownAuthState)
-        XCTAssertFalse(AuthManager.Status.error("Offline").isKnownAuthState)
     }
 
     @MainActor

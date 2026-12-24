@@ -2,8 +2,12 @@ import Amplify
 import os
 import SwiftUI
 
-/// Create account (spec D 2.5.2): what Billboard is, the sign-up form with the age asked once (a
-/// required "I'm 18 or older" toggle), the email code, then the first sign-in.
+/// Create account (spec D 2.5.2): the age question, asked once, before anything else; then what Billboard is and
+/// the sign-up form, the email code, and the first sign-in.
+///
+/// Until the question is answered nothing is asked, nothing is sent and this install is not registered (project
+/// decision, 2026-12-23). Under 13 ends here: no account, and Create account stays closed on this phone for 30 days
+/// (`PhoneAgeMark`).
 ///
 /// The age answer is stored on the device (`AdultAnswerStore`) when the form is submitted and sent
 /// after the first sign-in. If that send fails, the signed-in bootstrap (`RootView`) resends it on
@@ -16,7 +20,8 @@ struct CreateAccountView: View {
     @State private var email: String
     @State private var password: String
     @State private var confirmPassword: String
-    @State private var isAdultConfirmed: Bool
+    /// The age question's choice: 13 to 17 or 18 or older once past it.
+    @State private var ageChoice: AgeChoice?
 
     @State private var confirmationCode: String
 
@@ -26,6 +31,7 @@ struct CreateAccountView: View {
     /// scrolls the form down to the expired line under Create account (`restartSignUp`).
     @State private var expiredSignUpRestarts: Int
     @FocusState private var focusedField: Field?
+    @AccessibilityFocusState private var ageFocus: AgeScreenFocus?
 
     private enum Field: Hashable {
         case email
@@ -35,6 +41,10 @@ struct CreateAccountView: View {
     }
 
     enum Step: Equatable {
+        /// "How old are you?"
+        case age
+        /// Under 13: no account.
+        case underThirteen
         case enterDetails
         case confirmCode(details: AuthCodeDeliveryDetails?)
         case done
@@ -63,32 +73,41 @@ struct CreateAccountView: View {
 
     @State private var step: Step
     private let origin: Origin
+    private let phoneAgeMark: PhoneAgeMarkStore
+    /// Opens reading without an account, for "Read bills" after Under 13; nil hides the button.
+    private let onReadBills: (() -> Void)?
 
-    /// Starts on `step` with these values (render tests); the app opens the empty form with the switch off.
+    /// Starts on `step` with these values (render tests); the app opens the age question with nothing picked.
     /// `signUpExpired` opens the form as `restartSignUp` leaves it: the expired line, scrolled into view.
     /// `errorMessage` starts the step with that line under it.
     init(
-        step: Step = .enterDetails,
+        step: Step = .age,
         origin: Origin = .signUp,
+        ageChoice: AgeChoice? = nil,
         email: String = "",
         password: String = "",
         confirmPassword: String = "",
-        isAdultConfirmed: Bool = false,
         code: String = "",
         signUpExpired: Bool = false,
-        errorMessage: String? = nil
+        errorMessage: String? = nil,
+        phoneAgeMark: PhoneAgeMarkStore = PhoneAgeMarkStore(),
+        onReadBills: (() -> Void)? = nil
     ) {
         _step = State(initialValue: step)
         self.origin = origin
         _email = State(initialValue: email)
         _password = State(initialValue: password)
         _confirmPassword = State(initialValue: confirmPassword)
-        _isAdultConfirmed = State(initialValue: isAdultConfirmed)
+        _ageChoice = State(initialValue: ageChoice)
+        self.phoneAgeMark = phoneAgeMark
+        self.onReadBills = onReadBills
         _confirmationCode = State(initialValue: code)
         _errorMessage = State(initialValue: signUpExpired ? AuthErrorMessages.signUpExpired : errorMessage)
         _expiredSignUpRestarts = State(initialValue: signUpExpired ? 1 : 0)
     }
 
+    /// The top of the screen, where the age question and the form after it start.
+    private static let topID = "signup.top"
     /// The error line's scroll target.
     private static let errorLineID = "signup.error"
 
@@ -120,7 +139,6 @@ struct CreateAccountView: View {
             email: email,
             password: password,
             confirmPassword: confirmPassword,
-            isAdultConfirmed: isAdultConfirmed,
             isBusy: isBusy
         )
     }
@@ -149,12 +167,34 @@ struct CreateAccountView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: BillboardStyle.Space.l) {
                     switch step {
+                    case .age:
+                        AgeQuestionSection(
+                            note: AgeQuestionCopy.signUpNote,
+                            choice: $ageChoice,
+                            titleFocus: $ageFocus
+                        ) {
+                            continueFromAge(proxy)
+                        }
+
+                    case .underThirteen:
+                        UnderThirteenSection(titleFocus: $ageFocus, onReadBills: onReadBills)
+
                     case .enterDetails:
-                        Text("Create your account")
-                            .textRole(.title)
-                            .foregroundStyle(BillboardColors.primaryText)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .accessibilityAddTraits(.isHeader)
+                        AgeScreenTitle("Create your account", focus: $ageFocus)
+
+                        if ageChoice == .ages13To17 {
+                            VStack(alignment: .leading, spacing: 0) {
+                                AgeScreenText(AgeQuestionCopy.ages13To17Note)
+                                Button(AgeQuestionCopy.changeTitle) {
+                                    show(.age, proxy)
+                                }
+                                .buttonStyle(BillboardButtonStyle(kind: .textLink))
+                                .disabled(isBusy)
+                                .frame(minHeight: 44)
+                                .accessibilityLabel("Change your age")
+                                .accessibilityIdentifier("signup.changeAge")
+                            }
+                        }
 
                         // A plain list with dotted rules between the lines (spec 4.11); no check glyphs. The
                         // first line is the approved AI line and the last INT-11's, both word for word.
@@ -217,8 +257,6 @@ struct CreateAccountView: View {
                         .textContentType(.newPassword)
                         .submitLabel(.go)
                         .onSubmit(submitDetailsFromKeyboard)
-
-                        AdultConfirmationToggle(isOn: $isAdultConfirmed, isDisabled: isBusy)
 
                         // The hint line names the first thing still missing, top to bottom.
                         BBActionButton(
@@ -358,10 +396,15 @@ struct CreateAccountView: View {
                 .padding(.horizontal, BillboardStyle.Space.xl)
                 .padding(.vertical, BillboardStyle.Space.xl)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .id(Self.topID)
             }
             .scrollDismissesKeyboard(.interactively)
             .billboardBackground()
             .preTabBar()
+            .onAppear {
+                // Under 13 was the answer here less than 30 days ago.
+                if step == .age { step = firstStep }
+            }
             // The form opened again after an expired sign-up: down to the expired line under Create account,
             // which is below the fold on every phone (on an iPhone SE, Create account ends at 775 pt of 667).
             .task(id: expiredSignUpRestarts) {
@@ -381,6 +424,34 @@ struct CreateAccountView: View {
         }
     }
 
+    /// The age question's Continue.
+    private func continueFromAge(_ proxy: ScrollViewProxy) {
+        guard let ageChoice else { return }
+        guard ageChoice.group != nil else {
+            // Nothing is sent, and no email is asked.
+            phoneAgeMark.rememberUnderThirteen()
+            show(.underThirteen, proxy)
+            return
+        }
+        auth.prepareAppAttest()
+        show(.enterDetails, proxy)
+    }
+
+    /// Goes to `next` from its top, with VoiceOver on its title.
+    private func show(_ next: Step, _ proxy: ScrollViewProxy) {
+        errorMessage = nil
+        focusedField = nil
+        ageFocus = nil
+        step = next
+        Task {
+            // Once the new step is laid out.
+            await Task.yield()
+            proxy.scrollTo(Self.topID, anchor: .top)
+            try? await Task.sleep(for: AgeScreenFocus.delay)
+            ageFocus = .title
+        }
+    }
+
     private func submitDetailsFromKeyboard() {
         focusedField = nil
         guard createAccountButton.isEnabled else { return }
@@ -393,17 +464,16 @@ struct CreateAccountView: View {
         isBusy = true
         defer { isBusy = false }
 
-        guard isAdultConfirmed else {
-            errorMessage = CreateAccountForm.adultRequiredHint
+        guard let ageGroup = ageChoice?.group else {
+            step = .age
             return
         }
 
-        // Asked once: kept on the device until the server records it after the first sign-in.
-        let answers = AdultAnswerStore()
-        answers.save(.adult, email: trimmedEmail)
-
         do {
-            let result = try await auth.signUp(username: trimmedEmail, password: password)
+            // Asked once: kept on the device until the server records it after the first sign-in.
+            let result = try await AdultAnswerStore().save(ageGroup, email: trimmedEmail) {
+                try await auth.signUp(username: trimmedEmail, password: password)
+            }
             switch result.nextStep {
             case .confirmUser(let details, _, _):
                 step = .confirmCode(details: details)
@@ -412,8 +482,6 @@ struct CreateAccountView: View {
                 await finalizeNewAccountSignIn()
             }
         } catch {
-            // No account was created for this submission.
-            answers.clear(email: trimmedEmail)
             errorMessage = AuthErrorMessages.message(for: error, context: .signUp)
         }
     }
@@ -444,13 +512,23 @@ struct CreateAccountView: View {
     /// back to the form with the email and password kept, so the person can sign up again. The form scrolls
     /// down to the expired line under Create account, and VoiceOver says it, as it says every error line here
     /// (UX-45): otherwise the long form opened at its top with no reason given.
+    ///
+    /// A code step opened from Sign in knows the age only when that sign-up was made on this phone; otherwise the
+    /// question comes first, with the same line under it.
     @MainActor
     private func restartSignUp() {
         AppLog.auth.info("Code step: the unconfirmed sign-up no longer exists; back to the form")
         confirmationCode = ""
-        step = .enterDetails
+        ageChoice = ageChoice ?? AdultAnswerStore().waitingAnswer(email: trimmedEmail).map { AgeChoice($0.group) }
+        step = ageChoice == nil ? firstStep : .enterDetails
+        guard step != .underThirteen else { return }
         errorMessage = AuthErrorMessages.signUpExpired
         expiredSignUpRestarts += 1
+    }
+
+    /// The age question, or its end on a phone where Under 13 was the answer less than 30 days ago.
+    private var firstStep: Step {
+        phoneAgeMark.blocksNewAccounts() ? .underThirteen : .age
     }
 
     /// Sign-in from the "Account ready" step, keeping the email from sign-up.
@@ -484,16 +562,7 @@ struct CreateAccountView: View {
 
         // Send the answer given on the form. On failure the signed-in bootstrap resends the stored
         // answer (up to three times per launch) instead of asking again (spec D 2.5.2).
-        let answers = AdultAnswerStore()
-        guard let answer = answers.waitingAnswer(email: trimmedEmail) else {
-            dismiss()
-            return
-        }
-        do {
-            try await userStore.submitAgeAnswer(.group(answer))
-            answers.clear(email: trimmedEmail)
-            await userStore.refreshComplianceStatus()
-        } catch {
+        if await !userStore.saveSignUpAgeAnswer(email: trimmedEmail) {
             AppLog.auth.error("Sign-up age answer not sent yet; the signed-in bootstrap retries it")
         }
         dismiss()
@@ -529,7 +598,6 @@ enum CreateAccountForm {
     static let missingPassword = "Add a password to continue."
     /// "Confirm password" is the field's label.
     static let missingConfirmation = "Confirm your password to continue."
-    static let adultRequiredHint = "Confirm you're 18 or older to continue."
     static let missingCode = "Add the code to continue."
 
     /// An address with an "@" and a dot after it; Cognito checks the rest.
@@ -539,11 +607,9 @@ enum CreateAccountForm {
         return e[e.index(after: atIndex)...].contains(".")
     }
 
-    /// One line naming the first thing still missing. The age line comes first, whatever else is missing, so it is
-    /// visible from the start while "I'm 18 or older" is off (project decision, 2026-10-21; spec 4.11). Then, in the order of
-    /// the form: the email, the password, its requirements and the confirmation. Nil when the form is complete.
-    static func hint(email: String, password: String, confirmPassword: String, isAdultConfirmed: Bool) -> String? {
-        guard isAdultConfirmed else { return adultRequiredHint }
+    /// One line naming the first thing still missing, in the order of the form: the email, the password, its
+    /// requirements and the confirmation. Nil when the form is complete. The age question comes before the form.
+    static func hint(email: String, password: String, confirmPassword: String) -> String? {
         let hasEmail = !email.trimmed.isEmpty
         if !hasEmail, password.isEmpty { return missingEmailAndPassword }
         if !hasEmail { return missingEmail }
@@ -561,11 +627,10 @@ enum CreateAccountForm {
         email: String,
         password: String,
         confirmPassword: String,
-        isAdultConfirmed: Bool,
         isBusy: Bool
     ) -> FormButtonState {
         FormButtonState(
-            missing: hint(email: email, password: password, confirmPassword: confirmPassword, isAdultConfirmed: isAdultConfirmed),
+            missing: hint(email: email, password: password, confirmPassword: confirmPassword),
             isBusy: isBusy
         )
     }
@@ -577,37 +642,5 @@ enum CreateAccountForm {
 
     static func confirmButton(code: String, isBusy: Bool) -> FormButtonState {
         FormButtonState(missing: codeHint(code: code), isBusy: isBusy)
-    }
-}
-
-/// The required "I'm 18 or older" row (off by default; spec 4.11). Billboard asks it once, here: a slip with
-/// the switch in `controlOn` and the line under it in `caption` `ink2`.
-struct AdultConfirmationToggle: View {
-    @Binding var isOn: Bool
-    var isDisabled = false
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: BillboardStyle.Radius.slip, style: .continuous)
-        VStack(alignment: .leading, spacing: 2) {
-            Toggle(isOn: $isOn) {
-                Text("I'm 18 or older")
-                    .textRole(.body)
-                    .foregroundStyle(BillboardColors.primaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .billboardToggle()
-            .frame(minHeight: 44)
-            .disabled(isDisabled)
-            .accessibilityIdentifier("signup.adult")
-
-            Text("Billboard is for adults 18 and older.")
-                .textRole(.caption)
-                .foregroundStyle(BillboardColors.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.horizontal, BillboardStyle.Space.l)
-        .padding(.vertical, BillboardStyle.Space.m)
-        .background(shape.fill(BillboardColors.cardBackground))
-        .overlay(shape.strokeBorder(BillboardColors.separator, lineWidth: 1))
     }
 }

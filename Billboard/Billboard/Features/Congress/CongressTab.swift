@@ -33,7 +33,7 @@ struct CongressTab: View {
     }
 
     private var unfollowError: String? {
-        unfollowFailure.map { CongressFollowedMembersSection.unfollowFailedText(memberName: $0.name) }
+        unfollowFailure.map { userStore.saveFailure(CongressFollowedMembersSection.unfollowFailedText(memberName: $0.name)) }
     }
 
     /// The window the Bills tab is showing (it can be widened for the session), so "bills this
@@ -78,8 +78,8 @@ struct CongressTab: View {
         let toFollow = hasUserState ? split.unfollowedRepresentatives.map(\.name) : []
         let errorText: String?
         switch departedFailure {
-        case .unfollow?: errorText = CongressDepartedFollowsNotice.unfollowFailedText
-        case .followRepresentatives?: errorText = toFollow.isEmpty ? nil : CongressDepartedFollowsNotice.followFailedText
+        case .unfollow?: errorText = userStore.saveFailure(CongressDepartedFollowsNotice.unfollowFailedText)
+        case .followRepresentatives?: errorText = toFollow.isEmpty ? nil : userStore.saveFailure(CongressDepartedFollowsNotice.followFailedText)
         case nil: errorText = nil
         }
         return CongressDepartedFollowsNotice.Content(

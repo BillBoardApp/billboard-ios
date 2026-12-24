@@ -34,7 +34,8 @@ final class FirstRunSnapshotTests: XCTestCase {
         let userStore = store()
         let screens: [(String, AnyView)] = [
             ("login", AnyView(NavigationStack { LoginView() }.environmentObject(auth).environmentObject(userStore))),
-            ("create-account", AnyView(NavigationStack { CreateAccountView() }.environmentObject(auth).environmentObject(userStore))),
+            ("create-account", AnyView(NavigationStack { CreateAccountView(step: .enterDetails, ageChoice: .adult) }.environmentObject(auth).environmentObject(userStore))),
+            ("create-account-13-to-17", AnyView(NavigationStack { CreateAccountView(step: .enterDetails, ageChoice: .ages13To17) }.environmentObject(auth).environmentObject(userStore))),
             ("forgot-password", AnyView(NavigationStack { ForgotPasswordView() }.environmentObject(auth).environmentObject(userStore))),
             ("new-password", AnyView(NavigationStack { NewPasswordRequiredView() }.environmentObject(auth).environmentObject(userStore)))
         ]
@@ -49,16 +50,14 @@ final class FirstRunSnapshotTests: XCTestCase {
         let userStore = store()
         let screens: [(String, AnyView, Bool)] = [
             ("sign-in", AnyView(NavigationStack { LoginView() }.environmentObject(auth).environmentObject(userStore)), true),
-            ("create-account", AnyView(NavigationStack { CreateAccountView() }.environmentObject(auth).environmentObject(userStore)), true),
+            ("create-account", AnyView(NavigationStack { CreateAccountView(step: .enterDetails, ageChoice: .ages13To17) }.environmentObject(auth).environmentObject(userStore)), true),
             ("forgot-password", AnyView(NavigationStack { ForgotPasswordView() }.environmentObject(auth).environmentObject(userStore)), true),
             ("new-password", AnyView(NavigationStack { NewPasswordRequiredView() }.environmentObject(auth).environmentObject(userStore)), true),
-            ("age-gate", AnyView(NavigationStack { AdultAttestationGateView() }.environmentObject(auth).environmentObject(userStore)), false),
-            ("ineligible", AnyView(NavigationStack { AccountIneligibleView() }.environmentObject(auth).environmentObject(userStore)), false),
             ("location-setup", AnyView(NavigationStack {
                 LocationEditorView(context: .setup, congressService: FakeCongressService(), onSkip: {}, onSignOut: {}) { _ in }
                     .preTabBar()
             }.environmentObject(userStore)), true)
-        ]
+        ] + AgeQuestionTests.screens.map { ($0, AnyView($1.environmentObject(auth).environmentObject(userStore)), false) }
         let navy = BillboardPalette.navy.light
         let teal = BillboardPalette.brandTeal.light
         for (styleName, style) in Self.styles {
@@ -87,19 +86,17 @@ final class FirstRunSnapshotTests: XCTestCase {
 
     // MARK: - Signed in, before the tabs
 
-    func testAgeGateAndSetupScreens() throws {
+    func testAgeAndSetupScreens() throws {
         let auth = signedOutAuth()
         let userStore = store()
         let screens: [(String, AnyView)] = [
-            ("age-gate", AnyView(NavigationStack { AdultAttestationGateView() }.environmentObject(auth).environmentObject(userStore))),
-            ("account-ineligible", AnyView(NavigationStack { AccountIneligibleView() }.environmentObject(auth).environmentObject(userStore))),
             ("location-setup", AnyView(NavigationStack {
                 LocationEditorView(context: .setup, congressService: FakeCongressService()) { _ in }
             }.environmentObject(userStore))),
             ("location-profile", AnyView(NavigationStack {
                 LocationEditorView(context: .profile, congressService: FakeCongressService()) { _ in }
             }.environmentObject(userStore)))
-        ]
+        ] + AgeQuestionTests.screens.map { ($0, AnyView($1.environmentObject(auth).environmentObject(userStore))) }
         try snapshotAll(screens)
     }
 
@@ -158,7 +155,7 @@ final class FirstRunSnapshotTests: XCTestCase {
 
         let screens: [(name: String, view: AnyView)] = [
             ("sign-in", AnyView(NavigationStack { LoginView() }.environmentObject(auth).environmentObject(userStore))),
-            ("age-gate", AnyView(NavigationStack { AdultAttestationGateView() }.environmentObject(auth).environmentObject(userStore))),
+            ("age-gate", AnyView(NavigationStack { AgeQuestionGateView() }.environmentObject(auth).environmentObject(userStore))),
             ("tab-root", AnyView(NavigationStack {
                 ScrollView { PageTitle(title: "Updates").padding(.horizontal, 20) }
                     .billboardBackground()

@@ -160,10 +160,11 @@ final class FormErrorAnnouncementTests: XCTestCase {
         let spoken = SpokenLines()
         let view = NavigationStack {
             CreateAccountView(
+                step: .enterDetails,
+                ageChoice: .adult,
                 email: "voter@example.com",
                 password: "Secret-123",
                 confirmPassword: "Secret-124",
-                isAdultConfirmed: true,
                 errorMessage: AuthErrorMessages.signUpUnavailable
             )
         }
@@ -245,7 +246,7 @@ final class FormErrorAnnouncementTests: XCTestCase {
 
     func testTheAgeGateSaysItsError() {
         let spoken = SpokenLines()
-        let host = Self.host(Self.signedOut(AdultAttestationGateView(errorMessage: AuthErrorMessages.network)), spoken: spoken)
+        let host = Self.host(Self.signedOut(AgeQuestionGateView(errorMessage: AuthErrorMessages.network)), spoken: spoken)
         defer { host.close() }
         XCTAssertEqual(spoken.lines, [AuthErrorMessages.network])
     }

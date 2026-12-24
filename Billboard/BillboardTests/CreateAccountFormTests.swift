@@ -1,24 +1,21 @@
 import XCTest
 @testable import Billboard
 
-/// Create account asks the age question once, as a required "I'm 18 or older" toggle (spec D 2.5.2):
-/// the button stays disabled until the toggle is on, whatever else is filled in. While it is disabled, the
-/// line under it names the first thing still missing, top to bottom (spec 3.16, 4.11), and the button is
-/// enabled exactly when there is no such line.
+/// The sign-up form after the age question (`AgeQuestionTests`). While Create account is disabled, the line under it
+/// names the first thing still missing, top to bottom (spec 3.16, 4.11), and the button is enabled exactly when there is
+/// no such line.
 @MainActor
 final class CreateAccountFormTests: XCTestCase {
     private func canSubmit(
         email: String = "you@example.com",
         password: String = "Placeholder-1",
         confirmPassword: String = "Placeholder-1",
-        isAdultConfirmed: Bool = true,
         isBusy: Bool = false
     ) -> Bool {
         CreateAccountForm.createAccountButton(
             email: email,
             password: password,
             confirmPassword: confirmPassword,
-            isAdultConfirmed: isAdultConfirmed,
             isBusy: isBusy
         ).isEnabled
     }
@@ -26,23 +23,17 @@ final class CreateAccountFormTests: XCTestCase {
     private func hint(
         email: String = "you@example.com",
         password: String = "Placeholder-1",
-        confirmPassword: String = "Placeholder-1",
-        isAdultConfirmed: Bool = true
+        confirmPassword: String = "Placeholder-1"
     ) -> String? {
         CreateAccountForm.hint(
             email: email,
             password: password,
-            confirmPassword: confirmPassword,
-            isAdultConfirmed: isAdultConfirmed
+            confirmPassword: confirmPassword
         )
     }
 
-    func testEnabledOnlyWithTheAgeToggleOn() {
+    func testEveryFieldGates() {
         XCTAssertTrue(canSubmit())
-        XCTAssertFalse(canSubmit(isAdultConfirmed: false), "a complete form still needs the age toggle")
-    }
-
-    func testEveryOtherFieldStillGates() {
         XCTAssertFalse(canSubmit(email: ""))
         XCTAssertFalse(canSubmit(email: "you@example"))
         XCTAssertFalse(canSubmit(password: "", confirmPassword: ""))
@@ -51,27 +42,7 @@ final class CreateAccountFormTests: XCTestCase {
         XCTAssertFalse(canSubmit(isBusy: true))
     }
 
-    func testTheToggleAloneIsNotEnough() {
-        XCTAssertFalse(canSubmit(email: "", password: "", confirmPassword: "", isAdultConfirmed: true))
-    }
-
-    func testHintNamesTheMissingStep() {
-        XCTAssertEqual(CreateAccountForm.adultRequiredHint, "Confirm you're 18 or older to continue.")
-        XCTAssertEqual(hint(isAdultConfirmed: false), CreateAccountForm.adultRequiredHint)
-        XCTAssertNil(hint())
-    }
-
-    /// The age line first, from the empty form on, whatever else is missing (project decision, 2026-10-21; spec 4.11).
-    func testTheAgeLineComesFirstWhileTheSwitchIsOff() {
-        let age = "Confirm you're 18 or older to continue."
-        XCTAssertEqual(hint(email: "", password: "", confirmPassword: "", isAdultConfirmed: false), age)
-        XCTAssertEqual(hint(email: "you", password: "", isAdultConfirmed: false), age)
-        XCTAssertEqual(hint(password: "placeholder", confirmPassword: "placeholder", isAdultConfirmed: false), age)
-        XCTAssertEqual(hint(confirmPassword: "Placeholder-2", isAdultConfirmed: false), age)
-        XCTAssertEqual(hint(isAdultConfirmed: false), age)
-    }
-
-    /// With the switch on, the lines word for word, in the order the form asks for them.
+    /// The lines word for word, in the order the form asks for them.
     func testHintsWalkTheFormTopToBottom() {
         XCTAssertEqual(hint(email: "", password: "", confirmPassword: ""), "Add your email and a password to continue.")
         XCTAssertEqual(hint(email: " "), "Add your email to continue.")
@@ -94,7 +65,7 @@ final class CreateAccountFormTests: XCTestCase {
         let emails: [(String, Email)] = [
             ("", .missing), ("   ", .missing), ("\n", .missing),
             ("you", .incomplete), ("you@example", .incomplete), ("you@", .incomplete), ("@example", .incomplete),
-            ("you@example.com", .complete), ("  you@example.com  ", .complete), ("a@b.co", .complete)
+            ("you@example.com", .complete), ("  you@example.com  ", .complete), ("a@b.example", .complete)
         ]
         let passwords: [(String, Password)] = [
             ("", .missing),
@@ -108,70 +79,62 @@ final class CreateAccountFormTests: XCTestCase {
         for (email, emailState) in emails {
             for (password, passwordState) in passwords {
                 for confirmation in ["", password, password + "x", "Placeholder-1"] {
-                    for isAdultConfirmed in [false, true] {
-                        let expected: String?
-                        if !isAdultConfirmed {
-                            expected = "Confirm you're 18 or older to continue."
-                        } else if emailState == .missing, passwordState == .missing {
-                            expected = "Add your email and a password to continue."
-                        } else if emailState == .missing {
-                            expected = "Add your email to continue."
-                        } else if emailState == .incomplete {
-                            expected = "Add your full email, like you@example.com, to continue."
-                        } else if passwordState == .missing {
-                            expected = "Add a password to continue."
-                        } else if passwordState == .unmet {
-                            expected = "Use a password that meets the requirements above to continue."
-                        } else if confirmation.isEmpty {
-                            expected = "Confirm your password to continue."
-                        } else if confirmation != password {
-                            expected = "Make both passwords match to continue."
-                        } else {
-                            expected = nil
-                        }
-
-                        let state = "email \(email.debugDescription), password \(password.debugDescription), "
-                            + "confirmation \(confirmation.debugDescription), adult \(isAdultConfirmed)"
-                        let actual = hint(
-                            email: email,
-                            password: password,
-                            confirmPassword: confirmation,
-                            isAdultConfirmed: isAdultConfirmed
-                        )
-                        let enabled = canSubmit(
-                            email: email,
-                            password: password,
-                            confirmPassword: confirmation,
-                            isAdultConfirmed: isAdultConfirmed
-                        )
-                        let button = CreateAccountForm.createAccountButton(
-                            email: email,
-                            password: password,
-                            confirmPassword: confirmation,
-                            isAdultConfirmed: isAdultConfirmed,
-                            isBusy: false
-                        )
-                        XCTAssertEqual(actual, expected, state)
-                        XCTAssertEqual(button.missing, actual, state)
-                        XCTAssertEqual(actual == nil, enabled, "hint nil <=> enabled: \(state)")
-                        XCTAssertFalse(
-                            canSubmit(
-                                email: email,
-                                password: password,
-                                confirmPassword: confirmation,
-                                isAdultConfirmed: isAdultConfirmed,
-                                isBusy: true
-                            ),
-                            "busy: \(state)"
-                        )
-                        seen.insert(actual)
-                        count += 1
+                    let expected: String?
+                    if emailState == .missing, passwordState == .missing {
+                        expected = "Add your email and a password to continue."
+                    } else if emailState == .missing {
+                        expected = "Add your email to continue."
+                    } else if emailState == .incomplete {
+                        expected = "Add your full email, like you@example.com, to continue."
+                    } else if passwordState == .missing {
+                        expected = "Add a password to continue."
+                    } else if passwordState == .unmet {
+                        expected = "Use a password that meets the requirements above to continue."
+                    } else if confirmation.isEmpty {
+                        expected = "Confirm your password to continue."
+                    } else if confirmation != password {
+                        expected = "Make both passwords match to continue."
+                    } else {
+                        expected = nil
                     }
+
+                    let state = "email \(email.debugDescription), password \(password.debugDescription), "
+                        + "confirmation \(confirmation.debugDescription)"
+                    let actual = hint(
+                        email: email,
+                        password: password,
+                        confirmPassword: confirmation
+                    )
+                    let enabled = canSubmit(
+                        email: email,
+                        password: password,
+                        confirmPassword: confirmation
+                    )
+                    let button = CreateAccountForm.createAccountButton(
+                        email: email,
+                        password: password,
+                        confirmPassword: confirmation,
+                        isBusy: false
+                    )
+                    XCTAssertEqual(actual, expected, state)
+                    XCTAssertEqual(button.missing, actual, state)
+                    XCTAssertEqual(actual == nil, enabled, "hint nil <=> enabled: \(state)")
+                    XCTAssertFalse(
+                        canSubmit(
+                            email: email,
+                            password: password,
+                            confirmPassword: confirmation,
+                            isBusy: true
+                        ),
+                        "busy: \(state)"
+                    )
+                    seen.insert(actual)
+                    count += 1
                 }
             }
         }
-        XCTAssertEqual(count, emails.count * passwords.count * 4 * 2)
-        XCTAssertEqual(seen.count, 9, "every line and the enabled state are reached: \(seen)")
+        XCTAssertEqual(count, emails.count * passwords.count * 4)
+        XCTAssertEqual(seen.count, 8, "every line and the enabled state are reached: \(seen)")
     }
 
     /// The code step's Confirm says the code is missing until one is typed.

@@ -230,19 +230,32 @@ final class TopicPickerModelTests: XCTestCase {
         XCTAssertEqual(store.profile.subscribedSubCategories, [civilRights])
     }
 
-    /// Spec D 2.5.2: an account whose sign-up age answer could not be resent yet (server status
-    /// unknown, answer stored on this device) is never asked its age again and goes through setup,
-    /// the tour and the first-vote topic prompt. The server accepts its writes, so Save works.
-    func testTopicsSaveWhileTheSignUpAgeAnswerWaitsToBeResent() async throws {
+    /// An account whose age answer the server does not have yet (project decision, 2026-12-23): Save sends the answer
+    /// first. While that fails nothing is saved, and the picker says why; once the server has it, the same tap saves.
+    func testSavingTopicsSendsTheWaitingAgeAnswerFirst() async throws {
         let email = "pending-\(UUID().uuidString)@example.com"
         let answers = makeAdultAnswerStore()
         answers.save(.adult, email: email)
         let preferences = StaticPreferencesService(items: [])
         let store = await makeStore(preferences: preferences, adultStatus: "unknown", email: email, adultAnswers: answers)
         XCTAssertFalse(store.canPerformUserWrites, "precondition: the age answer has not reached the server")
-        XCTAssertTrue(store.canSaveFollowedTopics)
 
-        try await store.setInitialPreferences(subCategories: [civilRights], lifeAreas: [])
+        let offline = APIClient(transport: { _ in throw URLError(.notConnectedToInternet) })
+        for save in [store.setInitialPreferences(subCategories:lifeAreas:), store.updateFollowedTopics(topics:lifeAreas:)] {
+            do {
+                try await APIClient.$current.withValue(offline) { try await save([civilRights], []) }
+                XCTFail("nothing is saved while the answer waits")
+            } catch {
+                XCTAssertEqual(AuthErrorMessages.message(for: error, context: .general), "Your age isn't saved yet. Check your connection and try again. You can vote once it's saved.")
+            }
+        }
+        XCTAssertEqual(preferences.putCalls.count, 0)
+        XCTAssertEqual(store.profile.subscribedSubCategories, [])
+
+        let adult = Data(#"{"adultStatus":"attested_adult","adultStatusSetAt":"2027-03-01T15:00:00.000Z","deletionStatus":"not_requested","canWrite":true}"#.utf8)
+        try await APIClient.$current.withValue(APIClient(transport: { _ in adult })) {
+            try await store.setInitialPreferences(subCategories: [civilRights], lifeAreas: [])
+        }
         try await store.updateFollowedTopics(topics: [civilRights, SubscriptionsConfig.subHousing], lifeAreas: [])
         XCTAssertEqual(preferences.putCalls.count, 2)
         XCTAssertEqual(store.profile.subscribedSubCategories, [civilRights, SubscriptionsConfig.subHousing])
@@ -253,7 +266,7 @@ final class TopicPickerModelTests: XCTestCase {
         let answers = makeAdultAnswerStore()
         let preferences = StaticPreferencesService(items: [])
         let store = await makeStore(preferences: preferences, adultStatus: "unknown", email: email, adultAnswers: answers)
-        XCTAssertFalse(store.canSaveFollowedTopics)
+        XCTAssertFalse(store.canPerformUserWrites)
 
         let unknown = Data(#"{"adultStatus":"unknown","deletionStatus":"not_requested","canWrite":false}"#.utf8)
         let client = APIClient(transport: { _ in unknown })
@@ -268,7 +281,7 @@ final class TopicPickerModelTests: XCTestCase {
 
         let underage = await makeStore(preferences: preferences, adultStatus: "self_reported_under18", email: email, adultAnswers: answers)
         answers.save(.adult, email: email)
-        XCTAssertFalse(underage.canSaveFollowedTopics, "the server refuses an under-18 account")
+        XCTAssertFalse(underage.canPerformUserWrites, "a yes from sign-up does not undo a later under-18 answer")
     }
 
     // MARK: - Helpers

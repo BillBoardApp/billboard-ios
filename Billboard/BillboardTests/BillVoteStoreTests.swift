@@ -610,7 +610,7 @@ final class BillVoteStoreTests: XCTestCase {
             ("APP_UPDATE_REQUIRED", "This version of Billboard can't vote or create accounts any more. Update to continue."),
             // Rolled back, with the buttons back: not "Not saved yet", which is for a vote kept on screen (UX-49).
             ("APP_ATTEST_UNAVAILABLE", "This vote wasn't saved. Try again."),
-            ("ADULT_REQUIRED", "Confirm your age before doing that."),
+            ("ADULT_REQUIRED", "Your age isn't saved yet. Check your connection and try again. You can vote once it's saved."),
             ("ACCOUNT_INELIGIBLE", "This account isn't eligible to do that."),
             ("ACCOUNT_DELETION_IN_PROGRESS", "This account is being deleted.")
         ]

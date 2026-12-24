@@ -7,7 +7,7 @@ import os
 /// The client never blocks a vote or a sign-up: every failure still sends, with a `v1.e.<code>` marker,
 /// and the server records outcomes in watch mode and refuses in enforce mode.
 nonisolated protocol AppAttestManaging: Sendable {
-    /// Makes sure this install has an attested key. Called by `AuthManager` once the auth state is first known
+    /// Makes sure this install has an attested key. Called by `AuthManager` at sign-in or after the age question,
     /// and again before sign-up. Never throws; waits at most 8 s (the attestation carries on in the background).
     func prepareIfNeeded() async
 

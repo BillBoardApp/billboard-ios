@@ -99,7 +99,7 @@ struct AppSettingsView: View {
                 )
                 Task {
                     guard await !save.value else { return }
-                    billTypesError = AppSettingsCopy.billTypeSaveFailedText(contentType, isOn: newValue)
+                    billTypesError = userStore.saveFailure(AppSettingsCopy.billTypeSaveFailedText(contentType, isOn: newValue))
                 }
             }
         )
