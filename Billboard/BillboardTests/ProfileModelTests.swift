@@ -90,7 +90,7 @@ final class ProfileModelTests: XCTestCase {
             XCTAssertEqual(summary.verification, .addressCapped)
             XCTAssertEqual(summary.line, "VA-11 · Not verified")
             XCTAssertEqual(summary.note, LocationEditorView.addressCappedMessage)
-            XCTAssertEqual(summary.note, "This address already has the most verified accounts allowed. Your district is saved, but your votes count as not verified.")
+            XCTAssertEqual(summary.note, "We can't verify more accounts here right now. Your district is saved, but your votes count with all users, not as verified.")
         }
     }
 

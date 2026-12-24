@@ -92,7 +92,7 @@ enum DistrictVerificationService {
 
         AppLog.api.debug("[DistrictVerificationService] POST \(path, privacy: .public) address state=\(cleanedState, privacy: .private) zip=\(cleanedZip, privacy: .private)")
 
-        return try await submit(payload)
+        return try await submit(payload, withDeviceProof: true)
     }
 
     @discardableResult
@@ -100,16 +100,34 @@ enum DistrictVerificationService {
         try await submitManualSelection(state: state, district: district)
     }
 
-    private static func submit<T: Encodable>(_ payload: T) async throws -> DistrictVerificationStatus {
+    /// `withDeviceProof` sends the request as a vote is sent: through `AppAttestManager`, with an assertion over
+    /// the exact body bytes, or a marker when none can be made. The server uses it only to count accounts at an
+    /// address and never refuses the request for it.
+    private static func submit<T: Encodable>(
+        _ payload: T,
+        withDeviceProof: Bool = false
+    ) async throws -> DistrictVerificationStatus {
         let body = try JSONEncoder().encode(payload)
+        let label = "DistrictVerificationService \(path)"
+        let client = APIClient.current
         do {
-            return try await APIClient.current.response(
+            let data: Data
+            if withDeviceProof {
+                data = try await AppAttestManager.current.performProtected(
+                    method: APIRequest.Method.post.rawValue,
+                    path: path,
+                    body: body
+                ) { headers in
+                    try await client.payload(.post, path, body: body, label: label, headers: headers)
+                }
+            } else {
+                data = try await client.payload(.post, path, body: body, label: label)
+            }
+            return try APIDecoding.decode(
                 DistrictVerificationStatus.self,
-                .post,
-                path,
-                body: body,
-                label: "DistrictVerificationService \(path)",
-                decoder: .usingDefaultKeys()
+                from: data,
+                decoder: .usingDefaultKeys(),
+                label: label
             )
         } catch {
             throw mapServiceError(from: error)

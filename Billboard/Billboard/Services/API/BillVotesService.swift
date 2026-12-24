@@ -9,7 +9,7 @@ import Foundation
 ///
 /// Legacy paths (`/fetchFeedback`, `/setFeedback`) are tried as 404 fallbacks.
 ///
-/// `POST /feedback` is the one App Attest protected request (spec C3 3.4, 3.10): it is sent through
+/// `POST /feedback` is an App Attest protected request (spec C3 3.4, 3.10): it is sent through
 /// `AppAttestManager.current.performProtected`, which adds `X-Billboard-App-Attest` (an assertion over the
 /// exact body bytes, or a marker) and never holds the vote back for long. The legacy `/setFeedback`
 /// fallback is sent without it.
