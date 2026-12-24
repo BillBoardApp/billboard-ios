@@ -4,7 +4,7 @@ import Foundation
 ///
 /// - TTL: 90 days
 /// - Bounded: maxEntries (oldest cachedAt evicted)
-/// - Persistence: optional (UserDefaults)
+/// - Persistence: optional (`PrivateCacheStore`, out of backups; only the "dropped" mark below is in UserDefaults)
 ///
 /// INT-11: the cache 1.1 left holds every Updates Dismiss and Dismiss All of the last 90 days as an Abstain,
 /// and 1.2 shows a held Abstain as "You abstained" with Results open. The first time 1.2 opens a persisted
@@ -55,6 +55,7 @@ final class BillVoteCache {
 
     private let config: Config
     private let defaults: UserDefaults
+    private let storage: PrivateCacheStore
     private var entries: [String: Entry] = [:]
 
     /// The votes not saved yet, by the guid each was sent to (`UnsavedVote`). Persisted with the rows; cleared with
@@ -103,6 +104,8 @@ final class BillVoteCache {
 
         self.config = resolvedConfig
         self.defaults = defaults
+        let storage = PrivateCacheStore(defaults: defaults)
+        self.storage = storage
         self.clearCountAtInit = Self.clearCount(of: resolvedConfig.persistenceKey)
         self.clearAllCountAtInit = Self.clearAllCount
         if let key = resolvedConfig.persistenceKey {
@@ -112,19 +115,19 @@ final class BillVoteCache {
             let isRunningTests = NSClassFromString("XCTest") != nil
                 || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
             if isRunningTests && defaults === UserDefaults.standard {
-                defaults.removeObject(forKey: key)
+                storage.removeObject(forKey: key)
                 defaults.removeObject(forKey: Self.earlierAbstainsDroppedKey(for: key))
-                defaults.removeObject(forKey: Self.unsavedVotesKey(for: key))
-                defaults.removeObject(forKey: Self.askedAgainKey(for: key))
+                storage.removeObject(forKey: Self.unsavedVotesKey(for: key))
+                storage.removeObject(forKey: Self.askedAgainKey(for: key))
                 Self.clearLegacyPersistence(defaults: defaults)
             }
             #endif
             if key != Config.legacyPersistenceKey {
                 Self.clearLegacyPersistence(defaults: defaults)
             }
-            self.entries = Self.load(from: key, defaults: defaults)
-            self.unsavedVotes = Self.loadUnsavedVotes(from: Self.unsavedVotesKey(for: key), defaults: defaults)
-            self.askedAgain = defaults.dictionary(forKey: Self.askedAgainKey(for: key)) as? [String: Date] ?? [:]
+            self.entries = Self.load(from: key, storage: storage)
+            self.unsavedVotes = Self.loadUnsavedVotes(from: Self.unsavedVotesKey(for: key), storage: storage)
+            self.askedAgain = storage.dictionary(forKey: Self.askedAgainKey(for: key)) as? [String: Date] ?? [:]
             prune(now: Date())
             droppedAbstainIds = dropEarlierAbstains(key: key)
         }
@@ -181,7 +184,7 @@ final class BillVoteCache {
         askedAgain = askedAgain.filter { now.timeIntervalSince($0.value) <= config.ttl }
         askedAgain[Self.askedAgainID(billId)] = now
         guard let key = config.persistenceKey, isAccountStillHere else { return }
-        defaults.set(askedAgain, forKey: Self.askedAgainKey(for: key))
+        storage.set(askedAgain, forKey: Self.askedAgainKey(for: key))
     }
 
     /// Whether an "updated" push asked for a new vote on `billId`, a plain or a legacy text-version guid.
@@ -277,34 +280,34 @@ final class BillVoteCache {
 
     private func persistIfNeeded() {
         guard let key = config.persistenceKey, isAccountStillHere else { return }
-        Self.save(entries, to: key, defaults: defaults)
+        Self.save(entries, to: key, storage: storage)
     }
 
     private func persistUnsavedVotesIfNeeded() {
         guard let key = config.persistenceKey, isAccountStillHere else { return }
         let marksKey = Self.unsavedVotesKey(for: key)
         guard !unsavedVotes.isEmpty else {
-            defaults.removeObject(forKey: marksKey)
+            storage.removeObject(forKey: marksKey)
             return
         }
         if let data = try? JSONEncoder().encode(unsavedVotes) {
-            defaults.set(data, forKey: marksKey)
+            storage.set(data, forKey: marksKey)
         }
     }
 
-    private static func loadUnsavedVotes(from key: String, defaults: UserDefaults) -> [String: UnsavedVote] {
-        guard let data = defaults.data(forKey: key) else { return [:] }
+    private static func loadUnsavedVotes(from key: String, storage: PrivateCacheStore) -> [String: UnsavedVote] {
+        guard let data = storage.data(forKey: key) else { return [:] }
         return (try? JSONDecoder.usingDefaultKeys().decode([String: UnsavedVote].self, from: data)) ?? [:]
     }
 
-    private static func load(from key: String, defaults: UserDefaults) -> [String: Entry] {
-        guard let data = defaults.data(forKey: key) else { return [:] }
+    private static func load(from key: String, storage: PrivateCacheStore) -> [String: Entry] {
+        guard let data = storage.data(forKey: key) else { return [:] }
         return (try? JSONDecoder.usingDefaultKeys().decode([String: Entry].self, from: data)) ?? [:]
     }
 
-    private static func save(_ entries: [String: Entry], to key: String, defaults: UserDefaults) {
+    private static func save(_ entries: [String: Entry], to key: String, storage: PrivateCacheStore) {
         if let data = try? JSONEncoder().encode(entries) {
-            defaults.set(data, forKey: key)
+            storage.set(data, forKey: key)
         }
     }
 
@@ -332,19 +335,21 @@ final class BillVoteCache {
     static func clearPersistence(scope: String?, defaults: UserDefaults = .standard) {
         let key = persistenceKey(scope: scope)
         clearCounts[key, default: 0] += 1
-        defaults.removeObject(forKey: key)
+        let storage = PrivateCacheStore(defaults: defaults)
+        storage.removeObject(forKey: key)
         defaults.removeObject(forKey: earlierAbstainsDroppedKey(for: key))
-        defaults.removeObject(forKey: unsavedVotesKey(for: key))
-        defaults.removeObject(forKey: askedAgainKey(for: key))
+        storage.removeObject(forKey: unsavedVotesKey(for: key))
+        storage.removeObject(forKey: askedAgainKey(for: key))
         if ScopedStorageKey.normalizedScope(scope) != nil {
             clearLegacyPersistence(defaults: defaults)
         }
     }
 
     static func clearLegacyPersistence(defaults: UserDefaults = .standard) {
-        defaults.removeObject(forKey: Config.legacyPersistenceKey)
-        defaults.removeObject(forKey: unsavedVotesKey(for: Config.legacyPersistenceKey))
-        defaults.removeObject(forKey: askedAgainKey(for: Config.legacyPersistenceKey))
+        let storage = PrivateCacheStore(defaults: defaults)
+        storage.removeObject(forKey: Config.legacyPersistenceKey)
+        storage.removeObject(forKey: unsavedVotesKey(for: Config.legacyPersistenceKey))
+        storage.removeObject(forKey: askedAgainKey(for: Config.legacyPersistenceKey))
     }
 
     /// A sign-out that does not know the account: every account's votes not saved yet go (APPF-30 step 2), and no cache
@@ -353,8 +358,9 @@ final class BillVoteCache {
         clearAllCount += 1
         let prefix = Config.legacyPersistenceKey
         let suffix = unsavedVotesKey(for: "")
-        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(prefix) && key.hasSuffix(suffix) {
-            defaults.removeObject(forKey: key)
+        let storage = PrivateCacheStore(defaults: defaults)
+        for key in storage.keys(withPrefix: prefix) where key.hasSuffix(suffix) {
+            storage.removeObject(forKey: key)
         }
     }
 }

@@ -187,7 +187,7 @@ final class WeeklyBriefPushTests: XCTestCase {
         XCTAssertEqual(service.triggers, [nil, .push, .push])
         await cold.refresh(profile: profile)
         XCTAssertEqual(service.fetchCount, 3, "counted once; then the saved brief serves")
-        XCTAssertNotNil(defaults.data(forKey: "BillBoard.weeklyDigest.v1.digest.\(scope)"))
+        XCTAssertNotNil(PrivateCacheStore(defaults: defaults).data(forKey: "BillBoard.weeklyDigest.v1.digest.\(scope)"))
     }
 
     // MARK: - Helpers

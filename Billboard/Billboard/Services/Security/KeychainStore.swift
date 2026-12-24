@@ -13,6 +13,8 @@ struct KeychainStore: Sendable {
         /// Readable after the first unlock following a reboot (so background
         /// work can use it), never migrated to another device by a backup.
         case afterFirstUnlockThisDeviceOnly
+        /// Readable only while the device is unlocked, never migrated to another device by a backup.
+        case whenUnlockedThisDeviceOnly
 
         nonisolated var attributeValue: CFString? {
             switch self {
@@ -20,6 +22,8 @@ struct KeychainStore: Sendable {
                 return nil
             case .afterFirstUnlockThisDeviceOnly:
                 return kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            case .whenUnlockedThisDeviceOnly:
+                return kSecAttrAccessibleWhenUnlockedThisDeviceOnly
             }
         }
     }
@@ -102,6 +106,15 @@ struct KeychainStore: Sendable {
         return status == errSecSuccess
     }
 
+    /// `applyAccessibility(account:)` for every item under this service whose account name begins with
+    /// `accountPrefix` and that has another accessibility.
+    nonisolated func applyAccessibility(accountPrefix: String) {
+        guard let accessible = accessibility.attributeValue else { return }
+        for item in items(accountPrefix: accountPrefix) where item.accessible != accessible as String {
+            applyAccessibility(account: item.account)
+        }
+    }
+
     // MARK: - Delete
 
     nonisolated func delete(account: String) {
@@ -109,10 +122,18 @@ struct KeychainStore: Sendable {
     }
 
     /// Deletes every item under this service whose account name begins with
-    /// `accountPrefix`. The Keychain has no prefix query, so this enumerates the
-    /// service's items and deletes matches one by one; items owned by other
-    /// stores under the same service are left alone.
+    /// `accountPrefix`; items owned by other stores under the same service are
+    /// left alone.
     nonisolated func deleteAll(accountPrefix: String) {
+        for item in items(accountPrefix: accountPrefix) {
+            delete(account: item.account)
+        }
+    }
+
+    // MARK: - Helpers
+
+    /// The Keychain has no prefix query, so this enumerates the service's items.
+    nonisolated private func items(accountPrefix: String) -> [(account: String, accessible: String?)] {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -122,16 +143,14 @@ struct KeychainStore: Sendable {
 
         var result: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
-        guard status == errSecSuccess, let items = result as? [[String: Any]] else { return }
+        guard status == errSecSuccess, let items = result as? [[String: Any]] else { return [] }
 
-        for item in items {
+        return items.compactMap { item in
             guard let account = item[kSecAttrAccount as String] as? String,
-                  account.hasPrefix(accountPrefix) else { continue }
-            delete(account: account)
+                  account.hasPrefix(accountPrefix) else { return nil }
+            return (account, item[kSecAttrAccessible as String] as? String)
         }
     }
-
-    // MARK: - Helpers
 
     nonisolated private func baseQuery(account: String) -> [String: Any] {
         [

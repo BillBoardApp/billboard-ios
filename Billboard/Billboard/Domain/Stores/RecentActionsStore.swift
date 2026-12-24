@@ -49,7 +49,7 @@ final class RecentActionsStore: ObservableObject {
     static let pushLongestWait: Duration = .seconds(10)
 
     private let scope: String
-    private let defaults: UserDefaults
+    private let storage: PrivateCacheStore
     private let service: any RecentActionsServicing
     private let now: () -> Date
     /// Waits for a time to pass (`Task.sleep`; tests set it).
@@ -83,19 +83,20 @@ final class RecentActionsStore: ObservableObject {
         pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
         self.scope = scope
-        self.defaults = defaults
+        let storage = PrivateCacheStore(defaults: defaults)
+        self.storage = storage
         self.service = service
         self.now = now
         self.pause = pause
         self.clearCountAtInit = Self.clearCounts[scope, default: 0]
         self.clearAllCountAtInit = Self.clearAllCount
-        if let saved = Self.loadList(scope: scope, defaults: defaults) {
+        if let saved = Self.loadList(scope: scope, storage: storage) {
             rows = saved.rows
             hasList = true
             lastLoadedAt = saved.loadedAt
         }
-        clearedRowIDs = Self.loadIDs(Self.clearedStorageName(scope: scope), defaults: defaults)
-        let savedSeen = defaults.stringArray(forKey: Self.seenStorageName(scope: scope))
+        clearedRowIDs = Self.loadIDs(Self.clearedStorageName(scope: scope), storage: storage)
+        let savedSeen = storage.stringArray(forKey: Self.seenStorageName(scope: scope))
         seenRowIDs = Array((savedSeen ?? []).suffix(Self.rememberedRowLimit))
         seenRowsAreSaved = savedSeen != nil
         if !seenRowsAreSaved, hasList {
@@ -416,26 +417,26 @@ final class RecentActionsStore: ObservableObject {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         guard let data = try? encoder.encode(SavedList(rows: rows, loadedAt: loadedAt)) else { return }
-        defaults.set(data, forKey: Self.listStorageName(scope: scope))
+        storage.set(data, forKey: Self.listStorageName(scope: scope))
     }
 
     private func persistIDs(_ ids: [String], key: String) {
         guard isAccountStillHere else { return }
-        defaults.set(ids, forKey: key)
+        storage.set(ids, forKey: key)
     }
 
-    private static func loadList(scope: String, defaults: UserDefaults) -> SavedList? {
-        guard let data = defaults.data(forKey: listStorageName(scope: scope)) else { return nil }
+    private static func loadList(scope: String, storage: PrivateCacheStore) -> SavedList? {
+        guard let data = storage.data(forKey: listStorageName(scope: scope)) else { return nil }
         return try? JSONDecoder.usingDefaultKeys(dates: .iso8601).decode(SavedList.self, from: data)
     }
 
-    private static func loadIDs(_ key: String, defaults: UserDefaults) -> [String] {
-        Array((defaults.stringArray(forKey: key) ?? []).suffix(rememberedRowLimit))
+    private static func loadIDs(_ key: String, storage: PrivateCacheStore) -> [String] {
+        Array((storage.stringArray(forKey: key) ?? []).suffix(rememberedRowLimit))
     }
 
     private static let storagePrefix = "BillBoard.recentActions.v1."
 
-    /// Where an account's kept list, cleared rows and seen rows are stored in `UserDefaults` (tests read the list's and
+    /// Where an account's kept list, cleared rows and seen rows are stored in `PrivateCacheStore` (tests read the list's and
     /// the seen rows').
     static func listStorageName(scope: String) -> String { "\(storagePrefix)list.\(scope)" }
     private static func clearedStorageName(scope: String) -> String { "\(storagePrefix)cleared.\(scope)" }
@@ -446,17 +447,17 @@ final class RecentActionsStore: ObservableObject {
     static func clearCache(scope: String?, defaults: UserDefaults = .standard) {
         guard let scope = scope.trimmedNonEmpty else { return }
         clearCounts[scope, default: 0] += 1
-        defaults.removeObject(forKey: listStorageName(scope: scope))
-        defaults.removeObject(forKey: clearedStorageName(scope: scope))
-        defaults.removeObject(forKey: seenStorageName(scope: scope))
+        let storage = PrivateCacheStore(defaults: defaults)
+        storage.removeObject(forKey: listStorageName(scope: scope))
+        storage.removeObject(forKey: clearedStorageName(scope: scope))
+        storage.removeObject(forKey: seenStorageName(scope: scope))
     }
 
     /// `clearCache` for every account, at a sign-out that does not know the account (`UserLocalDataPurge`). No store
     /// made before this writes anything more.
     static func clearAllCaches(defaults: UserDefaults = .standard) {
         clearAllCount += 1
-        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(storagePrefix) {
-            defaults.removeObject(forKey: key)
-        }
+        let storage = PrivateCacheStore(defaults: defaults)
+        storage.keys(withPrefix: storagePrefix).forEach(storage.removeObject(forKey:))
     }
 }

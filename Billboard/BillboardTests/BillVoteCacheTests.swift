@@ -76,7 +76,9 @@ final class BillVoteCacheTests: XCTestCase {
         let now = Date()
         cache.setVoted(billId: "BILL-4", vote: .yea, votedAt: now, now: now)
 
-        XCTAssertNotNil(defaults.data(forKey: persistenceKey))
+        XCTAssertNotNil(PrivateCacheStore(defaults: defaults).data(forKey: persistenceKey))
+        XCTAssertNil(defaults.data(forKey: persistenceKey), "a vote never goes to UserDefaults, which backups hold")
+        XCTAssertNil(PrivateCacheStore().data(forKey: persistenceKey))
         XCTAssertNil(UserDefaults.standard.data(forKey: persistenceKey))
     }
 
@@ -109,7 +111,7 @@ final class BillVoteCacheTests: XCTestCase {
         cache.setUnsavedVote(unsaved(.yea, sentAt: sentAt, reasons: ["education"]), for: "BILL-1")
         cache.setVoted(billId: "BILL-2", vote: .nay, votedAt: sentAt, now: Date())
         cache.setUnsavedVote(unsaved(.nay, sentAt: sentAt, autoResent: true, replacedVotes: [.yea, .abstain]), for: "BILL-2")
-        XCTAssertNotNil(defaults.data(forKey: BillVoteCache.unsavedVotesKey(for: persistenceKey)))
+        XCTAssertNotNil(PrivateCacheStore(defaults: defaults).data(forKey: BillVoteCache.unsavedVotesKey(for: persistenceKey)))
 
         let next = BillVoteCache(config: BillVoteCache.Config(persistenceKey: persistenceKey), defaults: defaults)
 
@@ -121,7 +123,7 @@ final class BillVoteCacheTests: XCTestCase {
 
         next.setUnsavedVote(nil, for: "BILL-1")
         next.setUnsavedVote(nil, for: "BILL-2")
-        XCTAssertNil(defaults.data(forKey: BillVoteCache.unsavedVotesKey(for: persistenceKey)), "no map left once empty")
+        XCTAssertNil(PrivateCacheStore(defaults: defaults).data(forKey: BillVoteCache.unsavedVotesKey(for: persistenceKey)), "no map left once empty")
         XCTAssertEqual(BillVoteCache(config: BillVoteCache.Config(persistenceKey: persistenceKey), defaults: defaults).unsavedVotes, [:])
     }
 
@@ -146,7 +148,7 @@ final class BillVoteCacheTests: XCTestCase {
         let now = Date()
         cache.setVoted(billId: "BILL-1", vote: .yea, votedAt: now, now: now)
         cache.setNotVoted(billId: "BILL-2", now: now)
-        XCTAssertNil(defaults.data(forKey: BillVoteCache.unsavedVotesKey(for: persistenceKey)), "precondition: no map")
+        XCTAssertNil(PrivateCacheStore(defaults: defaults).data(forKey: BillVoteCache.unsavedVotesKey(for: persistenceKey)), "precondition: no map")
 
         let next = BillVoteCache(config: BillVoteCache.Config(persistenceKey: persistenceKey), defaults: defaults)
 
@@ -176,7 +178,7 @@ final class BillVoteCacheTests: XCTestCase {
         UserLocalDataPurge.purge(userId: nil, defaults: defaults)
 
         XCTAssertEqual(BillVoteCache(scope: "account-b", defaults: defaults).unsavedVotes, [:])
-        XCTAssertFalse(defaults.dictionaryRepresentation().keys.contains { $0.hasSuffix(".unconfirmed") })
+        XCTAssertFalse(PrivateCacheStore(defaults: defaults).keys(withPrefix: "").contains { $0.hasSuffix(".unconfirmed") })
     }
 
     /// A cache made before its account signed out saves nothing more (`isAccountStillHere`), so a read or a write that
@@ -196,8 +198,8 @@ final class BillVoteCacheTests: XCTestCase {
         theirs.setVoted(billId: "BILL-1", vote: .nay, votedAt: Date())
 
         XCTAssertFalse(mine.isAccountStillHere)
-        XCTAssertNil(defaults.data(forKey: mineKey), "no row saved after the purge")
-        XCTAssertNil(defaults.data(forKey: BillVoteCache.unsavedVotesKey(for: mineKey)), "no mark saved after the purge")
+        XCTAssertNil(PrivateCacheStore(defaults: defaults).data(forKey: mineKey), "no row saved after the purge")
+        XCTAssertNil(PrivateCacheStore(defaults: defaults).data(forKey: BillVoteCache.unsavedVotesKey(for: mineKey)), "no mark saved after the purge")
         XCTAssertEqual(mine.getState(for: "BILL-1"), .voted(.yea), "kept in memory only")
         XCTAssertTrue(theirs.isAccountStillHere)
         XCTAssertEqual(BillVoteCache(scope: "account-b", defaults: defaults).getState(for: "BILL-1"), .voted(.nay))
@@ -212,7 +214,7 @@ final class BillVoteCacheTests: XCTestCase {
         XCTAssertFalse(next.isAccountStillHere)
         XCTAssertFalse(theirs.isAccountStillHere)
         XCTAssertEqual(BillVoteCache(scope: "account-a", defaults: defaults).getState(for: "BILL-3"), .unknown)
-        XCTAssertNil(defaults.data(forKey: BillVoteCache.unsavedVotesKey(for: theirsKey)))
+        XCTAssertNil(PrivateCacheStore(defaults: defaults).data(forKey: BillVoteCache.unsavedVotesKey(for: theirsKey)))
     }
 
     /// The bills an "updated" push asked for a new vote on are known after a relaunch, under any text version of their

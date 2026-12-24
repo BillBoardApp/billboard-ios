@@ -12,7 +12,7 @@ final class CivicScoreStore: ObservableObject {
     }
 
     private let scope: String?
-    private let userDefaults: UserDefaults
+    private let storage: PrivateCacheStore
     private let service: any CivicServicing
 
     @Published private(set) var score: CivicScore = .empty
@@ -38,7 +38,7 @@ final class CivicScoreStore: ObservableObject {
         service: any CivicServicing = CivicService.Live()
     ) {
         self.scope = ScopedStorageKey.normalizedScope(scope)
-        self.userDefaults = userDefaults
+        self.storage = PrivateCacheStore(defaults: userDefaults)
         self.service = service
         if self.scope != nil {
             Self.clearLegacyCache(userDefaults: userDefaults)
@@ -88,7 +88,7 @@ final class CivicScoreStore: ObservableObject {
 
     private func restoreFromCache() {
         guard
-            let data = userDefaults.data(forKey: cacheKey),
+            let data = storage.data(forKey: cacheKey),
             let cached = try? JSONDecoder.usingDefaultKeys().decode(CivicScore.self, from: data)
         else {
             return
@@ -100,7 +100,7 @@ final class CivicScoreStore: ObservableObject {
 
     private func cache(_ latest: CivicScore) {
         guard let data = try? JSONEncoder().encode(latest) else { return }
-        userDefaults.set(data, forKey: cacheKey)
+        storage.set(data, forKey: cacheKey)
     }
 
     private var cacheKey: String {
@@ -112,13 +112,13 @@ final class CivicScoreStore: ObservableObject {
     }
 
     static func clearCache(scope: String?, userDefaults: UserDefaults = .standard) {
-        userDefaults.removeObject(forKey: cacheKey(scope: scope))
+        PrivateCacheStore(defaults: userDefaults).removeObject(forKey: cacheKey(scope: scope))
         if ScopedStorageKey.normalizedScope(scope) != nil {
             clearLegacyCache(userDefaults: userDefaults)
         }
     }
 
     static func clearLegacyCache(userDefaults: UserDefaults = .standard) {
-        userDefaults.removeObject(forKey: CacheKeys.legacyLatestCivicScore)
+        PrivateCacheStore(defaults: userDefaults).removeObject(forKey: CacheKeys.legacyLatestCivicScore)
     }
 }

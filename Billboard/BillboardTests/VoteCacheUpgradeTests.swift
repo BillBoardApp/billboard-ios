@@ -268,7 +268,7 @@ final class VoteCacheUpgradeTests: XCTestCase {
         let scope = "account-\(UUID().uuidString)"
         let cache = BillVoteCache(scope: scope, defaults: defaults)
         cache.setVoted(billId: Self.dismissed, vote: .abstain, votedAt: Date(), now: Date())
-        XCTAssertNotNil(defaults.data(forKey: "BillVoteCache.v1.\(scope)"), "1.2 reads the key 1.1 wrote")
+        XCTAssertNotNil(PrivateCacheStore(defaults: defaults).data(forKey: "BillVoteCache.v1.\(scope)"), "1.2 reads the key 1.1 wrote")
         defaults.removeObject(forKey: BillVoteCache.earlierAbstainsDroppedKey(for: "BillVoteCache.v1.\(scope)"))
 
         XCTAssertEqual(BillVoteCache(scope: scope, defaults: defaults).droppedAbstainIds, [Self.dismissed])
@@ -283,7 +283,7 @@ final class VoteCacheUpgradeTests: XCTestCase {
         BillVoteCache.clearPersistence(scope: scope, defaults: defaults)
 
         XCTAssertNil(defaults.object(forKey: markKey))
-        XCTAssertNil(defaults.data(forKey: "BillVoteCache.v1.\(scope)"))
+        XCTAssertNil(PrivateCacheStore(defaults: defaults).data(forKey: "BillVoteCache.v1.\(scope)"))
     }
 
     // MARK: - 1.3: votes not saved yet (APPF-30 step 2)
@@ -297,7 +297,7 @@ final class VoteCacheUpgradeTests: XCTestCase {
         cache.setVoted(billId: Self.yea, vote: .yea, votedAt: earlier, now: earlier)
         cache.setVoted(billId: Self.ownAbstain, vote: .abstain, votedAt: earlier, now: earlier)
         cache.setNotVoted(billId: Self.notVoted, now: earlier)
-        XCTAssertNil(defaults.object(forKey: BillVoteCache.unsavedVotesKey(for: key)), "precondition: 1.2 wrote no map")
+        XCTAssertNil(PrivateCacheStore(defaults: defaults).data(forKey: BillVoteCache.unsavedVotesKey(for: key)), "precondition: 1.2 wrote no map")
 
         let service = FakeBillVotesService()
         let store = voteStore(openCache(), service)

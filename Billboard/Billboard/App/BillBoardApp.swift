@@ -34,6 +34,7 @@ struct BillBoardApp: App {
         manifestCache.discardEarlierCachesInBackground()
         // Download my votes keeps its last export for a share sheet that reads it late; none can be reading one now.
         VoteExportFolder.standard.removeAll()
+        VerificationAddressStore.keepOnThisDevice()
 
         startupFailed = !StartupConfiguration.attempt { try AmplifyService.configureIfNeeded() }
         Self.configureUIKitAppearance()
