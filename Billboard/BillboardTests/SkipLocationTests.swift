@@ -566,14 +566,22 @@ final class LocationEditorRequests {
 extension XCTestCase {
     /// `GET /me` for an attested adult; every other request fails as offline.
     @MainActor
-    static var offlineButForMe: APIClient { offline(butForMeWith: "attested_adult") }
+    static var offlineButForMe: APIClient { offline() }
 
-    /// The same with another age status.
+    /// The same with another age status, or for an account for ages 13 to 17. `hold` keeps every answer until it opens.
     @MainActor
-    private static func offline(butForMeWith adultStatus: String) -> APIClient {
-        APIClient(transport: { request in
+    static func offline(
+        butForMeWith adultStatus: String = "attested_adult",
+        isAges13To17: Bool = false,
+        hold: CancellableGate? = nil
+    ) -> APIClient {
+        let me = isAges13To17
+            ? #"{"adultStatus":"self_reported_under18","adultStatusSetAt":"2027-03-02T15:00:00.000Z","ageGroup":"13_17","deletionStatus":"not_requested","canWrite":true}"#
+            : #"{"adultStatus":"\#(adultStatus)","deletionStatus":"not_requested","canWrite":\#(adultStatus == "attested_adult")}"#
+        return APIClient(transport: { request in
+            try await hold?.wait()
             guard await request.path == "me" else { throw URLError(.notConnectedToInternet) }
-            return Data(#"{"adultStatus":"\#(adultStatus)","deletionStatus":"not_requested","canWrite":\#(adultStatus == "attested_adult")}"#.utf8)
+            return Data(me.utf8)
         })
     }
 
@@ -589,25 +597,34 @@ extension XCTestCase {
         state: String? = nil,
         district: String? = nil,
         preferences: (any PreferencesServicing)? = nil,
-        adultStatus: String = "attested_adult"
+        adultStatus: String = "attested_adult",
+        isAges13To17: Bool = false
     ) throws -> UserStore {
         let userId = Self.newUserID()
         forget(userId)
         let store = UserStore(preferencesService: preferences ?? StaticPreferencesService(items: []), congressService: FakeCongressService())
-        try load(store, userId: userId, state: state, district: district, adultStatus: adultStatus)
+        try load(store, userId: userId, state: state, district: district, adultStatus: adultStatus, isAges13To17: isAges13To17)
         return store
     }
 
-    /// The account's refresh at launch, as the root runs it.
+    /// The account's refresh at launch, as the root runs it; `client` answers it in place of the account's own `GET /me`.
     @MainActor
-    func load(_ store: UserStore, userId: String, state: String? = nil, district: String? = nil, adultStatus: String = "attested_adult") throws {
+    func load(
+        _ store: UserStore,
+        userId: String,
+        state: String? = nil,
+        district: String? = nil,
+        adultStatus: String = "attested_adult",
+        isAges13To17: Bool = false,
+        client: APIClient? = nil
+    ) throws {
         let attributes = [
             state.map { AuthUserAttribute(.custom("state"), value: $0) },
             district.map { AuthUserAttribute(.custom("district"), value: $0) }
         ].compactMap { $0 }
         let loaded = expectation(description: "the refresh ended")
         Task { @MainActor in
-            await APIClient.$current.withValue(Self.offline(butForMeWith: adultStatus)) {
+            await APIClient.$current.withValue(client ?? Self.offline(butForMeWith: adultStatus, isAges13To17: isAges13To17)) {
                 await store.refresh(userId: userId, attributes: attributes)
             }
             loaded.fulfill()

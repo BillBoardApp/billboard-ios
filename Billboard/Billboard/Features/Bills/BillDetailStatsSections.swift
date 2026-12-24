@@ -173,6 +173,10 @@ struct BillResultsArea: View {
     var didVoteHere = false
     /// The user's vote, for the "You" marker and "You abstained." on the open sheet.
     var yourVote: VoteChoice? = nil
+    /// What Results' prompts for a location ask for.
+    var locationAsk: LocationAsk = .address
+    /// An account for ages 13 to 17: the line under Results, open or sealed.
+    var isAges13To17 = false
     /// Try again on the sealed sheet: reads the vote again, or sends the unsaved vote again.
     var onTryAgain: () -> Void = {}
     /// Try again when the open sheet's stats failed to load.
@@ -192,7 +196,14 @@ struct BillResultsArea: View {
         let sealed = sealedState
         VStack(alignment: .leading, spacing: 0) {
             if let sealed {
-                SealedTally(kind: .results, state: sealed, onTryAgain: onTryAgain, onGoToVoteButtons: onGoToVoteButtons, titleFocus: titleFocus)
+                SealedTally(
+                    kind: .results,
+                    state: sealed,
+                    isAges13To17: isAges13To17,
+                    onTryAgain: onTryAgain,
+                    onGoToVoteButtons: onGoToVoteButtons,
+                    titleFocus: titleFocus
+                )
                     .transition(.opacity)
                 SealedTally(kind: .reasons, state: sealed, onGoToVoteButtons: onGoToVoteButtons)
                     .transition(.opacity)
@@ -207,6 +218,8 @@ struct BillResultsArea: View {
                     yourVote: yourVote,
                     growsOnFirstStats: didVoteHere,
                     onRetry: onRetryStats,
+                    locationAsk: locationAsk,
+                    isAges13To17: isAges13To17,
                     titleFocus: titleFocus
                 )
                 .transition(.opacity)
@@ -247,6 +260,8 @@ struct SealedTally: View {
     let kind: Kind
     let state: SealedTallyState
     var showsRule = true
+    /// Ends Results with the line for an account for ages 13 to 17.
+    var isAges13To17 = false
     var onTryAgain: () -> Void = {}
     var onGoToVoteButtons: (() -> Void)? = nil
     /// Focus for the title (`.resultsHeader`, Results only); nil attaches none.
@@ -303,6 +318,10 @@ struct SealedTally: View {
                         .accessibilityIdentifier(Self.tryAgainIdentifier)
                         .padding(.top, BillboardStyle.Space.m)
                         .transition(.opacity)
+                }
+                if kind == .results, isAges13To17 {
+                    Ages13To17ResultsLine()
+                        .padding(.top, BillboardStyle.Space.m)
                 }
             }
             // The stamp and the spinner swap with a 0.2 s fade (spec 3.8.4); with Reduce Motion at once.

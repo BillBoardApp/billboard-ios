@@ -2,8 +2,8 @@ import SwiftUI
 
 /// "Your representatives" at the top of the Congress tab (spec D 2.5.8, Civic Record spec 4.55; R1
 /// showed it on the Bills tab as `YourRepresentativesCard`): the user's two senators and House member
-/// on a roll sheet, with how many of their bills changed in the Bills tab's window. Without an address
-/// it asks for one.
+/// on a roll sheet, with how many of their bills changed in the Bills tab's window. Without a location
+/// it asks for one (`LocationAsk`).
 struct YourRepresentativesSection: View {
     /// The Bills tab's window, so the counts match what the Bills tab shows.
     let historyWindow: BillboardHistoryWindow
@@ -66,6 +66,7 @@ struct YourRepresentativesSection: View {
             billCounts: hasBillCounts ? billCounts : nil,
             historyWindow: historyWindow,
             districtCode: YourRepresentativesContent.districtCode(state: userStore.profile.state, district: userStore.profile.district),
+            locationAsk: userStore.locationAsk,
             onAddAddress: {
                 NotificationCenter.default.post(name: .billboardRequestLocationEditor, object: nil)
             },
@@ -93,6 +94,7 @@ struct YourRepresentativesContent: View {
     /// The user's district as a code ("VA-11", "AK at-large", "VA" without a district); nil without a
     /// location.
     var districtCode: String? = nil
+    var locationAsk: LocationAsk = .address
     let onAddAddress: () -> Void
     /// "Try again" when the members could not be loaded.
     var onRetry: (() -> Void)? = nil
@@ -108,14 +110,14 @@ struct YourRepresentativesContent: View {
     static let needsLocationText = "Add your address to see who represents you."
     static let unavailableText = "Your representatives aren't available right now. Pull down to try again."
 
-    static func notFoundText(region: String) -> String {
-        "We couldn't find the members for \(region). Check your address."
+    static func notFoundText(region: String, ask: LocationAsk = .address) -> String {
+        ask.membersNotFound(for: region)
     }
 
     /// What VoiceOver reads for `notFoundText`: the region in the one spoken form (project decision of
     /// 2026-10-21), "We couldn't find the members for Virginia's 11th district. Check your address."
-    static func notFoundSpokenText(region: String) -> String {
-        notFoundText(region: SpokenForm.districtOrCode(region))
+    static func notFoundSpokenText(region: String, ask: LocationAsk = .address) -> String {
+        notFoundText(region: SpokenForm.districtOrCode(region), ask: ask)
     }
 
     /// The header's counter: "VA-11", "AK at-large", or the state code alone without a district (as
@@ -150,16 +152,16 @@ struct YourRepresentativesContent: View {
         case .needsLocation:
             RecordNotice(
                 .nothingYet,
-                title: Self.needsLocationText,
-                action: .init(title: "Add address", accessibilityIdentifier: "congress.representatives.addAddress", perform: onAddAddress)
+                title: locationAsk.toSeeWhoRepresentsYou,
+                action: .init(title: locationAsk.congressButtonTitle, accessibilityIdentifier: "congress.representatives.addAddress", perform: onAddAddress)
             )
 
         case .notFound(let region):
             RecordNotice(
                 .notFound,
-                title: Self.notFoundText(region: region),
-                spokenTitle: Self.notFoundSpokenText(region: region),
-                action: .init(title: "Check address", accessibilityIdentifier: "congress.representatives.checkAddress", perform: onAddAddress)
+                title: Self.notFoundText(region: region, ask: locationAsk),
+                spokenTitle: Self.notFoundSpokenText(region: region, ask: locationAsk),
+                action: .init(title: locationAsk.checkButtonTitle, accessibilityIdentifier: "congress.representatives.checkAddress", perform: onAddAddress)
             )
 
         case .membersUnavailable:

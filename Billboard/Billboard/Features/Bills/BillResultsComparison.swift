@@ -33,6 +33,10 @@ struct BillResultsSection: View {
     /// Try again after a failed load; nil draws none.
     var onRetry: (() -> Void)? = nil
     var showsRule = true
+    /// What the prompts for a location ask for.
+    var locationAsk: LocationAsk = .address
+    /// An account for ages 13 to 17: the line that its votes aren't in these numbers, under them.
+    var isAges13To17 = false
     /// The bill page's VoiceOver focus: the title is `.resultsHeader` ("Go to Results", spec 3.10.3).
     var titleFocus: AccessibilityFocusState<VoteFocusTarget?>.Binding? = nil
 
@@ -44,7 +48,7 @@ struct BillResultsSection: View {
 
     private var summary: VoteResultsFormatting.Summary? {
         billStats.map {
-            VoteResultsFormatting.summary(for: $0, userStateCode: userStateCode, userDistrictValue: userDistrictValue)
+            VoteResultsFormatting.summary(for: $0, userStateCode: userStateCode, userDistrictValue: userDistrictValue, ask: locationAsk)
         }
     }
 
@@ -61,6 +65,10 @@ struct BillResultsSection: View {
             if let summary, let belowFloor = summary.belowFloor {
                 VStack(alignment: .leading, spacing: 0) {
                     BillResultsBelowFloor(line: belowFloor, yourVote: yourVote)
+                    if isAges13To17 {
+                        Ages13To17ResultsLine()
+                            .padding(.top, BillboardStyle.Space.m)
+                    }
                     if let combinedVotesCaption {
                         BillCombinedVotesCaption(text: combinedVotesCaption)
                             .padding(.top, BillboardStyle.Space.m)
@@ -82,14 +90,20 @@ struct BillResultsSection: View {
                             isLoadingStats: isLoadingBillStats,
                             userStateCode: userStateCode,
                             userDistrictValue: userDistrictValue,
-                            congress: congress
+                            congress: congress,
+                            locationAsk: locationAsk
                         )
                     }
                 }
-            } else if let billStatsError {
-                unavailable(billStatsError)
             } else {
-                updating
+                if let billStatsError {
+                    unavailable(billStatsError)
+                } else {
+                    updating
+                }
+                if isAges13To17 {
+                    Ages13To17ResultsLine()
+                }
             }
         }
         .accessibilityElement(children: .contain)
@@ -172,9 +186,9 @@ struct BillResultsSection: View {
         }
     }
 
-    /// Under the rows: "The line marks 50%." under bars that have the tick, the abstained count, and "You
-    /// abstained." after the user did. (Everyone always has Yea or Nay votes here: under the floor the sheet is
-    /// `BillResultsBelowFloor`.)
+    /// Under the rows: "The line marks 50%." under bars that have the tick, the abstained count, "You abstained." after
+    /// the user did, and the line for ages 13 to 17, here and not at the section's end, which can be a map away. (Everyone
+    /// always has Yea or Nay votes here: under the floor the sheet is `BillResultsBelowFloor`.)
     @ViewBuilder
     private func notes(_ summary: VoteResultsFormatting.Summary) -> some View {
         let hasSplit = summary.national.contains { $0.value.percentages != nil }
@@ -194,6 +208,9 @@ struct BillResultsSection: View {
                 Text(VoteResultsFormatting.youAbstainedText)
                     .textRole(.body)
                     .foregroundStyle(BillboardColors.secondaryText)
+            }
+            if isAges13To17 {
+                Ages13To17ResultsLine()
             }
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -250,18 +267,33 @@ struct BillResultsSection: View {
     }
 
     private func addressPrompt(_ text: String) -> some View {
-        Text(VoteResultsFormatting.needsAddressPrompt(text))
+        Text(VoteResultsFormatting.needsAddressPrompt(text, ask: locationAsk))
             .textRole(.body)
             .foregroundStyle(BillboardColors.primaryText)
             .fixedSize(horizontal: false, vertical: true)
     }
 
     private var addAddressButton: some View {
-        Button(VoteResultsFormatting.addAddressTitle) {
+        Button(locationAsk.resultsButtonTitle) {
             NotificationCenter.default.post(name: .billboardRequestLocationEditor, object: nil)
         }
         .buttonStyle(BillboardButtonStyle(kind: .textLink))
         .accessibilityIdentifier("bill.results.addAddress")
+    }
+}
+
+/// "Your votes are saved for you. They aren't counted in these results.": under Results in an account for ages 13 to 17,
+/// open or sealed (project decision, 2026-12-23).
+struct Ages13To17ResultsLine: View {
+    static let identifier = "bill.results.ages13To17"
+
+    var body: some View {
+        Text(VoteResultsFormatting.ages13To17Text)
+            .textRole(.body)
+            .foregroundStyle(BillboardColors.secondaryText)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier(Self.identifier)
     }
 }
 

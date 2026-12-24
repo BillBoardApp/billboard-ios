@@ -151,6 +151,16 @@ final class VoteResultsFormattingTests: XCTestCase {
         XCTAssertFalse(VoteResultsFormatting.infoText.contains("home address"), "nothing confirms it is their home")
     }
 
+    /// The two lines that name who is counted, for everyone (project decision, 2026-12-23). Approved word for word.
+    func testTheInfoSheetSaysWhoIsCounted() {
+        XCTAssertTrue(
+            VoteResultsFormatting.infoText.hasPrefix("Everyone counts every Billboard user who voted, except under-18 accounts. "),
+            VoteResultsFormatting.infoText
+        )
+        XCTAssertTrue(VoteResultsFormatting.infoText.contains(" No vote counts more than once. "), VoteResultsFormatting.infoText)
+        XCTAssertFalse(VoteResultsFormatting.infoText.contains("Each person's vote counts once."))
+    }
+
     func testResultsCopyUsesTheGlossary() {
         let copy = [
             VoteResultsFormatting.sectionTitle,

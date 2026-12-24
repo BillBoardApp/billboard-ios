@@ -19,6 +19,8 @@ struct BillStatsHeatMapSection: View {
     /// lines for its bills in the states that redrew them, the 119th's otherwise (REL-46, approved 2026-11-23). Nil draws the
     /// base maps.
     let congress: Int?
+    /// What the state level asks for without a state.
+    var locationAsk: LocationAsk = .address
 
     @State private var level: VoterMapLevel = .national
     @State private var geometry: VoterMapGeometry?
@@ -133,7 +135,7 @@ struct BillStatsHeatMapSection: View {
             .padding(.top, BillboardStyle.Space.s + 2)
 
             if level == .state && normalizedUserState == nil {
-                AddAddressLink(text: VoteResultsFormatting.addressForStateText, identifier: "bill.results.mapAddAddress")
+                AddAddressLink(text: locationAsk.toSeeYourState, identifier: "bill.results.mapAddAddress")
                     .padding(.top, BillboardStyle.Space.s)
             } else if level == .state && !hasDistrictOverTheFloor {
                 Text(VoteResultsFormatting.districtsUnderFloorText(minDecisionVotes))

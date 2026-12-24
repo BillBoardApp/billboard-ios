@@ -136,14 +136,14 @@ final class VoteCountedMarkTests: XCTestCase {
     // MARK: - A new age answer
 
     /// A new answer can take votes out on the server, so the rows held here are read again. The first answer this app sees
-    /// changes nothing, nor does the same one again.
+    /// changes nothing when the rows were read after it, nor does the same one again.
     func testANewAgeAnswerReadsTheVotesAgain() async throws {
         let (defaults, key) = try savedDefaults()
         let store = makeStore(defaults: defaults, key: key)
         await store.setVote(billId: billId, vote: .yea)
         await store.followAgeAnswer(setAt: nil)
-        await store.followAgeAnswer(setAt: "2027-03-01T15:00:00.000Z")
-        await store.followAgeAnswer(setAt: "2027-03-01T15:00:00.000Z")
+        await store.followAgeAnswer(setAt: "2026-03-01T15:00:00.000Z")
+        await store.followAgeAnswer(setAt: "2026-03-01T15:00:00.000Z")
         XCTAssertEqual(service.batchRequests, [], "nothing to read again")
 
         // The next launch hears of a later answer, given on another phone. One vote is not saved yet.
@@ -159,6 +159,44 @@ final class VoteCountedMarkTests: XCTestCase {
         service.setFeedbackError = nil
         await relaunch.updateReasons(billId: billId, vote: .yea, reasons: [.education])
         XCTAssertEqual(sentMarks.last, false, "the row says it is not counted now")
+    }
+
+    /// Rows an older app left, read before the first answer this app hears of: an account marked as under 18 that said 18
+    /// or older in this app. Its votes may be out of results, and each bill says so, so they are read again.
+    func testRowsFromBeforeTheFirstAnswerAreReadAgain() async throws {
+        let (defaults, key) = try savedDefaults()
+        // From the clock, because the cache drops rows by their age.
+        let setAt = ISO8601DateFormatter().string(from: Date())
+        let answeredAt = try XCTUnwrap(FlexibleISO8601.parse(setAt))
+        let cache = BillVoteCache(config: .init(persistenceKey: key), defaults: defaults)
+        cache.setVoted(billId: billId, vote: .yea, votedAt: answeredAt, now: answeredAt.addingTimeInterval(-60))
+        cache.setVoted(billId: "BILLS-119hr2", vote: .nay, votedAt: answeredAt, now: answeredAt.addingTimeInterval(60))
+        let store = makeStore(defaults: defaults, key: key)
+        service.batchResult = .success([billId: .voted(.init(vote: .yea, votedAt: Date(), countedInResults: false))])
+        await store.followAgeAnswer(setAt: setAt)
+        XCTAssertEqual(service.batchRequests, [[billId]], "the one read since the answer stands")
+        await store.updateReasons(billId: billId, vote: .yea, reasons: [.education])
+        XCTAssertEqual(sentMarks, [false])
+    }
+
+    /// A vote that isn't counted may have been cast again on another phone, and count now: its bill page reads the row
+    /// again, once the account's votes may count.
+    func testAVoteThatIsNotCountedIsReadAgainWhenItsBillOpens() async {
+        let store = makeStore()
+        await read([billId: .voted(.init(vote: .yea, votedAt: Date(timeIntervalSince1970: 1_000), countedInResults: false))], in: store)
+        service.singleResult = .success(.voted(.init(vote: .yea, votedAt: Date(timeIntervalSince1970: 2_000))))
+        store.accountVotesMayCount = { false }
+        await store.fetchVoteIfNeeded(for: billId, revalidateNotVoted: true)
+        XCTAssertEqual(service.singleRequests, [], "none of an account's votes count at 13 to 17")
+
+        store.accountVotesMayCount = { true }
+        await store.fetchVoteIfNeeded(for: billId)
+        XCTAssertEqual(service.singleRequests, [], "only its bill page asks")
+        await store.fetchVoteIfNeeded(for: billId, revalidateNotVoted: true)
+        await store.fetchVoteIfNeeded(for: billId, revalidateNotVoted: true)
+        XCTAssertEqual(service.singleRequests, [billId], "a counted vote is not read again")
+        await store.updateReasons(billId: billId, vote: .yea, reasons: [.education])
+        XCTAssertEqual(sentMarks, [true])
     }
 
     /// Without a connection the rows still go, so none is sent as counted by mistake: the bill page reads its own.

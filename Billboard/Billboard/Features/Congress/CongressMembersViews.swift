@@ -181,8 +181,8 @@ struct CongressMembersDirectoryView: View {
                             directorySection(
                                 YourRepresentativesContent.title,
                                 members: [],
-                                emptyText: YourRepresentativesContent.needsLocationText,
-                                emptyAction: .init(title: "Add address", accessibilityIdentifier: "congress.directory.addAddress") {
+                                emptyText: userStore.locationAsk.toSeeWhoRepresentsYou,
+                                emptyAction: .init(title: userStore.locationAsk.congressButtonTitle, accessibilityIdentifier: "congress.directory.addAddress") {
                                     NotificationCenter.default.post(name: .billboardRequestLocationEditor, object: nil)
                                 }
                             )
@@ -190,7 +190,7 @@ struct CongressMembersDirectoryView: View {
                             directorySection(
                                 YourRepresentativesContent.title,
                                 members: matching(myRepresentatives),
-                                emptyText: hasSearch ? Self.noMatchText : "We couldn't find your representatives. Check your address in Profile."
+                                emptyText: hasSearch ? Self.noMatchText : userStore.locationAsk.representativesNotFound
                             )
                         }
 

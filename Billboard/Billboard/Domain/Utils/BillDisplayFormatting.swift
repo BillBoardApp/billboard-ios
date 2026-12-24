@@ -338,9 +338,11 @@ enum BillDisplayFormatting {
     }
 
     /// The caption in a group's Your Vote section:
-    /// "These bills have identical text. Your vote counts once for both."
-    nonisolated static func companionVoteCaption(memberCount: Int, isIdentical: Bool) -> String {
+    /// "These bills have identical text. Your vote counts once for both." The first sentence alone when the vote isn't
+    /// counted in results (project decision, 2026-12-23).
+    nonisolated static func companionVoteCaption(memberCount: Int, isIdentical: Bool, isVoteCounted: Bool = true) -> String {
         let bills = isIdentical ? "These bills have identical text." : "These bills are companion bills."
+        guard isVoteCounted else { return bills }
         let once = memberCount > 2 ? "Your vote counts once for all of them." : "Your vote counts once for both."
         return "\(bills) \(once)"
     }
@@ -358,12 +360,14 @@ enum BillDisplayFormatting {
 
     /// The note shown when the user voted differently on two members before they were combined:
     /// "Before these were combined you also voted Nay on S. 456. Your H.R. 900 vote is the one that
-    /// counts." An Abstain on either side is named as such ("you also abstained on S. 456").
+    /// counts." An Abstain on either side is named as such ("you also abstained on S. 456"). The first sentence alone when
+    /// the vote isn't counted in results.
     nonisolated static func companionConflictNote(
         countedGuid: String,
         countedVote: VoteType,
         otherGuid: String,
-        otherVote: VoteType
+        otherVote: VoteType,
+        isVoteCounted: Bool = true
     ) -> String {
         let countedNumber = CompanionGroupIndex.billNumber(forGUID: countedGuid)
         let otherNumber = CompanionGroupIndex.billNumber(forGUID: otherGuid)
@@ -373,7 +377,8 @@ enum BillDisplayFormatting {
         let counted = countedVote == .abstain
             ? "Your abstention on \(countedNumber) is the one that counts."
             : "Your \(countedNumber) vote is the one that counts."
-        return "Before these were combined \(other). \(counted)"
+        let combined = "Before these were combined \(other)."
+        return isVoteCounted ? "\(combined) \(counted)" : combined
     }
 
     // MARK: - Members (spec D 2.3.4)
