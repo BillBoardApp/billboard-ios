@@ -62,6 +62,8 @@ final class BillsStore: ObservableObject {
     private var manifestPositionByPlainGuidCache: (revision: Int, byPlainGuid: [String: Int])?
     /// Where each loaded bill's manifest row is (`manifestRowPositions()`), for one `manifestRevision`.
     private var manifestRowPositionsCache: (revision: Int, positions: ManifestRowPositions)?
+    /// Whether the manifest has stages (`hasBillStages`), for one `manifestRevision`.
+    private var hasBillStagesCache: (revision: Int, value: Bool)?
     @Published private(set) var isLoading: Bool = false
     @Published private(set) var hasLoadedOnce: Bool = false
     @Published private(set) var hasFullManifestCoverage: Bool
@@ -381,6 +383,26 @@ final class BillsStore: ObservableObject {
         return loaded
     }
 
+    // MARK: - Where bills stand
+
+    /// Whether the manifest says how far its bills got, so the app offers Where bills stand. False for a list from a
+    /// server that sends no stages yet. Read on every redraw of the Bills tab and of Search, so it is found once per
+    /// `manifestRevision`.
+    var hasBillStages: Bool {
+        if let cache = hasBillStagesCache, cache.revision == manifestRevision { return cache.value }
+        let value = manifestItems.contains { BillStageLists.knows($0.facts.stage) }
+        hasBillStagesCache = (manifestRevision, value)
+        return value
+    }
+
+    /// The manifest's rows, every bill once the full manifest is in, for Where bills stand to sort off the main actor.
+    var manifestRows: [ManifestEntry] { manifestEntries }
+
+    /// The bills of `rows`, each as `searchableBills()` gives it: the store's own copy where it holds one.
+    func bills(ofRows rows: [ManifestEntry]) -> [Bill] {
+        Self.resolveManifestBills(manifestEntries: rows, billsByGuid: billsByGuid, billsByID: billsByID)
+    }
+
     func load(
         forceRefresh: Bool = false,
         mode: LoadMode = .manifestOnly,
@@ -557,7 +579,7 @@ final class BillsStore: ObservableObject {
 
     // MARK: - The one-time full load after the update (UX-51)
 
-    /// Whether an earlier version's manifest cache (1.2's `data.v5` or `coverage.v3`, or an older one) was on the
+    /// Whether an earlier version's manifest cache (1.3's `data.v6` or `coverage.v4`, or an older one) was on the
     /// device when this launch started, so the launch follows an update. `BillBoardApp` reads it before
     /// `discardEarlierCachesInBackground` deletes that cache.
     static var earlierManifestCacheFoundAtLaunch = false
