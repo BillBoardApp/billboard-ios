@@ -433,8 +433,8 @@ final class UnsavedVoteResendTests: XCTestCase {
         weak let endedStore = store
         let resend = try XCTUnwrap(store?.startUnsavedVoteResend())
         for _ in 0..<500 where votes.batchRequests.isEmpty { await Task.yield() }
-        let rows = disk.defaults.data(forKey: disk.key)
-        let marks = disk.defaults.data(forKey: BillVoteCache.unsavedVotesKey(for: disk.key))
+        let rows = PrivateCacheStore(defaults: disk.defaults).data(forKey: disk.key)
+        let marks = PrivateCacheStore(defaults: disk.defaults).data(forKey: BillVoteCache.unsavedVotesKey(for: disk.key))
 
         store = nil
         voteStore = nil
@@ -446,8 +446,8 @@ final class UnsavedVoteResendTests: XCTestCase {
         XCTAssertEqual(sent, [:])
         XCTAssertEqual(votes.setFeedbackCalls, [])
         XCTAssertNotNil(marks, "precondition")
-        XCTAssertEqual(disk.defaults.data(forKey: disk.key), rows, "no row written")
-        XCTAssertEqual(disk.defaults.data(forKey: BillVoteCache.unsavedVotesKey(for: disk.key)), marks, "the mark as it was")
+        XCTAssertEqual(PrivateCacheStore(defaults: disk.defaults).data(forKey: disk.key), rows, "no row written")
+        XCTAssertEqual(PrivateCacheStore(defaults: disk.defaults).data(forKey: BillVoteCache.unsavedVotesKey(for: disk.key)), marks, "the mark as it was")
     }
 
     /// A reasons update for the vote is still out when the resend's read comes back (the server has not stored it yet, so
@@ -512,8 +512,8 @@ final class UnsavedVoteResendTests: XCTestCase {
         readGate.open()
         for _ in 0..<50 { await Task.yield() }
         XCTAssertEqual(votes.batchRequests.count, 1)
-        XCTAssertNil(disk.defaults.data(forKey: disk.key), "no row written back after the purge")
-        XCTAssertNil(disk.defaults.data(forKey: BillVoteCache.unsavedVotesKey(for: disk.key)), "no mark written back")
+        XCTAssertNil(PrivateCacheStore(defaults: disk.defaults).data(forKey: disk.key), "no row written back after the purge")
+        XCTAssertNil(PrivateCacheStore(defaults: disk.defaults).data(forKey: BillVoteCache.unsavedVotesKey(for: disk.key)), "no mark written back")
     }
 
     /// A store something still holds after sign-out (a page going away, say): a launch read and a return read it joined,
@@ -542,8 +542,8 @@ final class UnsavedVoteResendTests: XCTestCase {
 
         XCTAssertEqual(votes.batchRequests.count, 1, "the return read joined the launch read")
         XCTAssertEqual(reads, [false, false])
-        XCTAssertNil(disk.defaults.data(forKey: disk.key), "no row written back after the purge")
-        XCTAssertNil(disk.defaults.data(forKey: BillVoteCache.unsavedVotesKey(for: disk.key)), "no mark written back")
+        XCTAssertNil(PrivateCacheStore(defaults: disk.defaults).data(forKey: disk.key), "no row written back after the purge")
+        XCTAssertNil(PrivateCacheStore(defaults: disk.defaults).data(forKey: BillVoteCache.unsavedVotesKey(for: disk.key)), "no mark written back")
         XCTAssertEqual(voteStore.unsavedVotes, [Self.guid: .yea, other: .nay], "the answer was not taken")
         for _ in 0..<50 { await Task.yield() }
         XCTAssertEqual(preferences.putCalls, [], "no Bill row")
@@ -670,8 +670,8 @@ final class UnsavedVoteResendTests: XCTestCase {
         host.run(0.5)
 
         XCTAssertEqual(votes.batchRequests.count, 1)
-        XCTAssertNil(disk.defaults.data(forKey: disk.key), "no row written back after the purge")
-        XCTAssertNil(disk.defaults.data(forKey: BillVoteCache.unsavedVotesKey(for: disk.key)), "no mark written back")
+        XCTAssertNil(PrivateCacheStore(defaults: disk.defaults).data(forKey: disk.key), "no row written back after the purge")
+        XCTAssertNil(PrivateCacheStore(defaults: disk.defaults).data(forKey: BillVoteCache.unsavedVotesKey(for: disk.key)), "no mark written back")
         XCTAssertEqual(voteStore.unsavedVotes, [Self.guid: .yea], "the answer was not taken")
         XCTAssertEqual(preferences.putCalls, [], "no Bill row")
     }

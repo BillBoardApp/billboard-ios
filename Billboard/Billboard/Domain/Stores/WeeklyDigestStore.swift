@@ -12,7 +12,7 @@ final class WeeklyDigestStore: ObservableObject {
     @Published var errorMessage: String?
 
     private let scope: String
-    private let defaults: UserDefaults
+    private let storage: PrivateCacheStore
     private let digestService: any WeeklyDigestServicing
     private let now: () -> Date
     private let encoder = JSONEncoder()
@@ -40,12 +40,13 @@ final class WeeklyDigestStore: ObservableObject {
     ) {
         self.clearAllCountAtInit = Self.clearAllCount
         self.scope = scope
-        self.defaults = defaults
+        let storage = PrivateCacheStore(defaults: defaults)
+        self.storage = storage
         self.digestService = digestService
         self.now = now
         self.clearCountAtInit = Self.clearCounts[scope, default: 0]
         self.encoder.dateEncodingStrategy = .iso8601
-        let saved = Self.loadDigest(scope: scope, defaults: defaults)
+        let saved = Self.loadDigest(scope: scope, storage: storage)
         if saved?.source == .localFallback {
             self.savedOnDeviceBrief = saved
         } else {
@@ -196,7 +197,7 @@ final class WeeklyDigestStore: ObservableObject {
             return false
         }
 
-        if mayUseBriefHere, let cached = Self.loadDigest(scope: scope, defaults: defaults), Self.isServersBrief(cached, for: targetWindow) {
+        if mayUseBriefHere, let cached = Self.loadDigest(scope: scope, storage: storage), Self.isServersBrief(cached, for: targetWindow) {
             digest = cached
             errorMessage = nil
             return false
@@ -305,16 +306,16 @@ final class WeeklyDigestStore: ObservableObject {
 
     private func persistDigest(_ digest: WeeklyDigest) {
         guard isAccountStillHere, let data = try? encoder.encode(digest) else { return }
-        defaults.set(data, forKey: Self.digestKey(scope: scope))
+        storage.set(data, forKey: Self.digestKey(scope: scope))
     }
 
     private func clearPersistedDigest() {
         guard isAccountStillHere else { return }
-        defaults.removeObject(forKey: Self.digestKey(scope: scope))
+        storage.removeObject(forKey: Self.digestKey(scope: scope))
     }
 
-    private static func loadDigest(scope: String, defaults: UserDefaults) -> WeeklyDigest? {
-        guard let data = defaults.data(forKey: digestKey(scope: scope)) else { return nil }
+    private static func loadDigest(scope: String, storage: PrivateCacheStore) -> WeeklyDigest? {
+        guard let data = storage.data(forKey: digestKey(scope: scope)) else { return nil }
         return try? JSONDecoder.usingDefaultKeys(dates: .iso8601).decode(WeeklyDigest.self, from: data)
     }
 
@@ -340,7 +341,7 @@ final class WeeklyDigestStore: ObservableObject {
     static func clearCache(scope: String?, defaults: UserDefaults = .standard) {
         guard let scope = scope.trimmedNonEmpty else { return }
         clearCounts[scope, default: 0] += 1
-        defaults.removeObject(forKey: digestKey(scope: scope))
+        PrivateCacheStore(defaults: defaults).removeObject(forKey: digestKey(scope: scope))
         defaults.removeObject(forKey: legacySettingsKey(scope: scope))
         defaults.removeObject(forKey: lastNotifiedDigestKey(scope: scope))
     }
@@ -349,9 +350,8 @@ final class WeeklyDigestStore: ObservableObject {
     /// does not know the account (`UserLocalDataPurge`). No store made before this writes anything more.
     static func clearAllCaches(defaults: UserDefaults = .standard) {
         clearAllCount += 1
-        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("BillBoard.weeklyDigest.v1.") {
-            defaults.removeObject(forKey: key)
-        }
+        let storage = PrivateCacheStore(defaults: defaults)
+        storage.keys(withPrefix: "BillBoard.weeklyDigest.v1.").forEach(storage.removeObject(forKey:))
     }
 
     /// Whether two brief ids are the same week's. The server's id is its Sunday 10 AM ET release time from

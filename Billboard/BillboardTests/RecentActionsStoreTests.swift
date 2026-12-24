@@ -145,12 +145,12 @@ final class RecentActionsStoreTests: XCTestCase {
     /// Saves `ids` as the account's seen rows, as on a device where a list has loaded for the account before: the next
     /// list is then not the account's first, so its rows count until Updates shows them (UX-35).
     static func saveSeenRows(_ ids: [String], scope: String, defaults: UserDefaults) {
-        defaults.set(ids, forKey: RecentActionsStore.seenStorageName(scope: scope))
+        PrivateCacheStore(defaults: defaults).set(ids, forKey: RecentActionsStore.seenStorageName(scope: scope))
     }
 
     /// The account's seen rows as saved on the device; nil when none were ever saved.
     static func savedSeenRows(scope: String, defaults: UserDefaults) -> [String]? {
-        defaults.stringArray(forKey: RecentActionsStore.seenStorageName(scope: scope))
+        PrivateCacheStore(defaults: defaults).stringArray(forKey: RecentActionsStore.seenStorageName(scope: scope))
     }
 
     private struct Harness {
@@ -661,15 +661,16 @@ final class RecentActionsStoreTests: XCTestCase {
 
     /// The first list's seen rows are saved before the list itself, so a list is never kept without them.
     func testTheFirstListsSeenRowsAreSavedBeforeTheList() async throws {
-        let suite = "recent-actions-tests-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(RecordingDefaults(suiteName: suite))
-        addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
-        let harness = try makeStore(rows: try Self.decodedFixture(), defaults: defaults)
+        let harness = try makeStore(rows: try Self.decodedFixture())
         await harness.store.refresh()
-        XCTAssertEqual(defaults.namesSet, [
-            RecentActionsStore.seenStorageName(scope: harness.scope),
-            RecentActionsStore.listStorageName(scope: harness.scope)
-        ])
+        let folder = PrivateCacheStore(defaults: harness.defaults).folder
+        let written = { (name: String) in
+            try XCTUnwrap(folder.appending(component: name).resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+        }
+        XCTAssertLessThan(
+            try written(RecentActionsStore.seenStorageName(scope: harness.scope)),
+            try written(RecentActionsStore.listStorageName(scope: harness.scope))
+        )
     }
 
     /// A list kept on the device with no seen rows saved (a build before this rule, or a launch that saved the list and
@@ -680,7 +681,7 @@ final class RecentActionsStoreTests: XCTestCase {
         let newer = Self.row("BILLS-119hr77#2026-11-21#bbbb", actionText: "Received in the Senate")
         let harness = try makeStore(rows: rows)
         await harness.store.refresh()
-        harness.defaults.removeObject(forKey: RecentActionsStore.seenStorageName(scope: harness.scope))
+        PrivateCacheStore(defaults: harness.defaults).removeObject(forKey: RecentActionsStore.seenStorageName(scope: harness.scope))
 
         let relaunched = RecentActionsStore(
             scope: harness.scope,
@@ -695,7 +696,7 @@ final class RecentActionsStoreTests: XCTestCase {
 
         let empty = try makeStore(rows: [])
         await empty.store.refresh()
-        empty.defaults.removeObject(forKey: RecentActionsStore.seenStorageName(scope: empty.scope))
+        PrivateCacheStore(defaults: empty.defaults).removeObject(forKey: RecentActionsStore.seenStorageName(scope: empty.scope))
         let emptyRelaunched = RecentActionsStore(scope: empty.scope, defaults: empty.defaults, service: FakeRecentActionsService(rows: rows))
         XCTAssertEqual(empty.savedSeenRows, [])
         await emptyRelaunched.refresh()
@@ -704,21 +705,17 @@ final class RecentActionsStoreTests: XCTestCase {
 
     /// A read that answers after the account signed out writes nothing: no seen rows and no list.
     func testAReadForASignedOutAccountSavesNoSeenRows() async throws {
-        let suite = "recent-actions-tests-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(RecordingDefaults(suiteName: suite))
-        addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
-        let harness = try makeStore(rows: try Self.decodedFixture(), defaults: defaults)
+        let harness = try makeStore(rows: try Self.decodedFixture())
         let gate = CancellableGate()
         harness.service.hold = gate
         let read = Task { await harness.store.refresh() }
         while harness.service.fetchCount == 0 { await Task.yield() }
 
         RecentActionsStore.clearCache(scope: harness.scope, defaults: harness.defaults)
-        let setBeforeTheAnswer = defaults.namesSet
         gate.open()
         await read.value
 
-        XCTAssertEqual(defaults.namesSet, setBeforeTheAnswer, "nothing written")
+        XCTAssertEqual(PrivateCacheStore(defaults: harness.defaults).keys(withPrefix: "BillBoard.recentActions."), [], "nothing written")
         XCTAssertEqual(harness.store.seenRowIDs, [])
         XCTAssertNil(harness.savedSeenRows)
     }
@@ -878,16 +875,6 @@ final class FakeRecentActionsService: RecentActionsServicing {
         fetchCount += 1
         if let hold { try await hold.wait() }
         return try result.get()
-    }
-}
-
-/// `UserDefaults` that records the name of each value set, in order.
-final class RecordingDefaults: UserDefaults {
-    private(set) var namesSet: [String] = []
-
-    override func set(_ value: Any?, forKey defaultName: String) {
-        namesSet.append(defaultName)
-        super.set(value, forKey: defaultName)
     }
 }
 

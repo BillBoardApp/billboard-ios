@@ -719,7 +719,7 @@ extension WeeklyBriefWeekTests {
         XCTAssertNil(reads.laterRead)
         XCTAssertNil(store.digest)
         XCTAssertNil(store.errorMessage, "a cancelled read says nothing")
-        XCTAssertNil(defaults.data(forKey: "BillBoard.weeklyDigest.v1.digest.\(scope)"), "nothing saved")
+        XCTAssertNil(PrivateCacheStore(defaults: defaults).data(forKey: "BillBoard.weeklyDigest.v1.digest.\(scope)"), "nothing saved")
 
         service.hold = nil
         reads.readAgain(store: store, profile: profile)
@@ -748,7 +748,7 @@ extension WeeklyBriefWeekTests {
         hold.open()
         await read.value
 
-        XCTAssertNil(defaults.data(forKey: digestKey), "the brief came back after sign-out cleared it")
+        XCTAssertNil(PrivateCacheStore(defaults: defaults).data(forKey: digestKey), "the brief came back after sign-out cleared it")
         XCTAssertNil(store.digest)
 
         // The next sign-in to the same account.
@@ -756,7 +756,7 @@ extension WeeklyBriefWeekTests {
         let next = relaunch(scope, defaults, service)
         await next.refresh(profile: profile)
         XCTAssertEqual(next.digest?.id, serverID(for: window))
-        XCTAssertNotNil(defaults.data(forKey: digestKey), "a new sign-in saves its brief")
+        XCTAssertNotNil(PrivateCacheStore(defaults: defaults).data(forKey: digestKey), "a new sign-in saves its brief")
     }
 
     /// A sign-out that cannot find the account (`UserLocalDataPurge.purge(userId: nil)`) clears every account's saved
@@ -770,7 +770,7 @@ extension WeeklyBriefWeekTests {
         await relaunch(other, defaults, service).refresh(profile: profile)
         // App 1.2's Weekly Brief switch, for that other account.
         defaults.set(Data("{}".utf8), forKey: "BillBoard.weeklyDigest.v1.settings.\(other)")
-        let briefKeys = { defaults.dictionaryRepresentation().keys.filter { $0.hasPrefix("BillBoard.weeklyDigest.v1.") }.sorted() }
+        let briefKeys = { PrivateCacheStore(defaults: defaults).keys(withPrefix: "BillBoard.weeklyDigest.v1.") }
         XCTAssertEqual(
             briefKeys(),
             ["BillBoard.weeklyDigest.v1.digest.\(other)", "BillBoard.weeklyDigest.v1.settings.\(other)"],
@@ -791,7 +791,7 @@ extension WeeklyBriefWeekTests {
         service.hold = nil
         let next = relaunch(scope, defaults, service)
         await next.refresh(profile: profile)
-        XCTAssertNotNil(defaults.data(forKey: "BillBoard.weeklyDigest.v1.digest.\(scope)"), "a new sign-in saves its brief")
+        XCTAssertNotNil(PrivateCacheStore(defaults: defaults).data(forKey: "BillBoard.weeklyDigest.v1.digest.\(scope)"), "a new sign-in saves its brief")
     }
 
     /// Lets other tasks run until `condition` holds (at most 1,000 turns).

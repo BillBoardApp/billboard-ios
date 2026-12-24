@@ -23,6 +23,7 @@ enum AppLaunchOptions {
             UserDefaults.standard.removePersistentDomain(forName: bundleIdentifier)
             // State that no longer lives in UserDefaults.
             UserStore.clearAllCachedProfiles()
+            PrivateCacheStore().removeAllFiles()
             PushTokenStore.clear()
             WeeklyBriefPushSwitch.forgetAllKeptChoices()
         }

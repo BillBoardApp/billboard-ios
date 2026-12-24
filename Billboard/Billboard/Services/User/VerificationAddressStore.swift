@@ -10,8 +10,13 @@ struct VerificationAddressDraft: Codable, Equatable {
 
 enum VerificationAddressStore {
     private static let legacyDefaultsKey = "verification.addressDraft.v1"
-    private static let keychain = KeychainStore(accessibility: .systemDefault)
+    private static let keychain = KeychainStore(accessibility: .whenUnlockedThisDeviceOnly)
     private static let keychainAccountBase = "verification_address_draft"
+
+    /// Drafts saved up to 1.3 could move to another phone in an encrypted backup. Run at launch: keeps them on this one.
+    static func keepOnThisDevice() {
+        keychain.applyAccessibility(accountPrefix: keychainAccountBase)
+    }
 
     static func load(userId: String? = nil, defaults: UserDefaults = .standard) -> VerificationAddressDraft? {
         let scopedAccount = keychainAccount(for: userId)
