@@ -114,6 +114,8 @@ struct FigureRow: View {
     var isDim = false
     /// What VoiceOver reads before the figure in place of "label:", so a row with a note can say it in words.
     var spokenLabel: String?
+    /// What VoiceOver reads for the figure, when it is not the figure as shown ("3/10, toward Shared" for "← 3/10").
+    var spokenFigure: String?
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -136,7 +138,7 @@ struct FigureRow: View {
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(spokenLabel ?? "\(label):") \(figure)")
+        .accessibilityLabel("\(spokenLabel ?? "\(label):") \(spokenFigure ?? figure)")
     }
 
     private var labelText: some View {

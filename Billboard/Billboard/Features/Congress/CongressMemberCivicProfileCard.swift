@@ -382,10 +382,27 @@ struct ThemeBarsLegend: View {
 }
 
 /// "Data behind this chart": how much data there is and each theme's status, as ruled rows on the document (no
-/// box): the theme's title with its end words under it, since a locked member's scores have no chart to give them their
-/// direction. The member's votes and bills are the page's own sections now, How they voted and Their bills (UX-39d).
-private struct CivicProfileSignalDetails: View {
+/// box): the theme's title with its end words under it, since a locked member's scores have no chart, and its score with
+/// the arrow that points to one of them. The member's votes and bills are the page's own sections now, How they voted
+/// and Their bills (UX-39d).
+struct CivicProfileSignalDetails: View {
     let profile: CivicProfileResponse
+
+    /// Each theme's row, in the rubric's fixed order: its score as it is shown and as VoiceOver reads it.
+    var rows: [FigureRow] {
+        CivicProfileAxis.allCases.map { axis in
+            let score = profile.score(for: axis)
+            let coverage = profile.coverage(for: axis)
+            return FigureRow(
+                label: axis.title,
+                note: axis.endWords,
+                figure: CongressMemberCivicProfileCopy.themeStatus(score: score, coverage: coverage),
+                isDim: coverage?.isReady != true,
+                spokenLabel: ThemeBarsCopy.spokenTheme(axis),
+                spokenFigure: CongressMemberCivicProfileCopy.spokenThemeStatus(axis, score: score, coverage: coverage)
+            )
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: BillboardStyle.Space.m) {
@@ -404,21 +421,11 @@ private struct CivicProfileSignalDetails: View {
             }
 
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(CivicProfileAxis.allCases.enumerated()), id: \.element) { index, axis in
+                ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                     if index > 0 {
                         DottedRule()
                     }
-                    let coverage = profile.coverage(for: axis)
-                    FigureRow(
-                        label: axis.title,
-                        note: axis.endWords,
-                        figure: CongressMemberCivicProfileCopy.themeStatus(
-                            score: profile.displayScoreIfAvailable(for: axis),
-                            coverage: coverage
-                        ),
-                        isDim: coverage?.isReady != true,
-                        spokenLabel: ThemeBarsCopy.spokenTheme(axis)
-                    )
+                    row
                 }
             }
 
@@ -429,29 +436,67 @@ private struct CivicProfileSignalDetails: View {
     }
 }
 
+/// What one theme's row in the scores table says: each profile's score as it is shown and what VoiceOver reads. The row
+/// draws from it and the tests read it, as with `ThemeBarRowContent`.
+struct CivicProfileScoresRowContent: Equatable {
+    /// One profile's score, in its column or on its line under the theme.
+    struct Entry: Equatable {
+        let label: String
+        /// Nil without enough data.
+        let score: CivicProfileThemeScore?
+
+        /// In a column: "← 3/10", or a dash without a score.
+        var column: String {
+            score.map { ThemeBarsCopy.figure($0) } ?? "–"
+        }
+
+        /// Under the theme, when there are no columns: "Member: ← 4/10", "You: Not enough data".
+        var line: String {
+            score.map { ThemeBarsCopy.scoreText(subjectLabel: label, score: $0) }
+                ?? ThemeBarsCopy.missingInCompare(subjectLabel: label)
+        }
+    }
+
+    /// The column heads, in the order of the columns and of each row's `entries`.
+    static let labels = ["Member", "You"]
+
+    let axis: CivicProfileAxis
+    let entries: [Entry]
+
+    init(axis: CivicProfileAxis, member: CivicProfileThemeScore?, user: CivicProfileThemeScore?) {
+        self.axis = axis
+        entries = zip(Self.labels, [member, user]).map { Entry(label: $0, score: $1) }
+    }
+
+    /// The row as VoiceOver reads it, in the words of the chart: "Responsibility: Shared to Individual. Member: 4/10,
+    /// toward Shared. You: 3/10, toward Individual."
+    var spokenText: String {
+        ([ThemeBarsCopy.spokenTheme(axis)] + entries.map { ThemeBarsCopy.spokenScore(axis, subjectLabel: $0.label, score: $0.score) })
+            .joined(separator: " ")
+    }
+}
+
 /// The "Scores by theme" table's head (spec 3.27): the title and the MEMBER and YOU column heads in the
-/// `label` role, `ink3`. At accessibility sizes the column heads go (each row says them) and the title
-/// wraps, never truncates (spec 2.5, 7.2).
+/// `label` role, `ink3`. Without columns the column heads go (each row says them) and the title wraps, never
+/// truncates (spec 2.5, 7.2).
 struct CivicProfileScoresHead: View {
-    let columnWidth: CGFloat
+    /// Nil when the scores go under each theme, not in columns.
+    let columnWidth: CGFloat?
 
     static let title = "Scores by theme"
 
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: BillboardStyle.Space.s) {
+        HStack(alignment: .firstTextBaseline, spacing: CivicProfileComparisonSummary.columnGap) {
             Text(Self.title)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityAddTraits(.isHeader)
-            if !dynamicTypeSize.isAccessibilitySize {
-                Text("Member")
-                    .frame(width: columnWidth, alignment: .trailing)
-                    .accessibilityHidden(true)
-                Text("You")
-                    .frame(width: columnWidth, alignment: .trailing)
-                    .accessibilityHidden(true)
+            if let columnWidth {
+                ForEach(CivicProfileScoresRowContent.labels, id: \.self) { label in
+                    Text(label)
+                        .frame(width: columnWidth, alignment: .trailing)
+                        .accessibilityHidden(true)
+                }
             }
         }
         .textRole(.label)
@@ -460,62 +505,93 @@ struct CivicProfileScoresHead: View {
 }
 
 /// "Scores by theme" beside your chart (spec 3.27): column heads MEMBER and YOU in the `label` role,
-/// then one row per theme, its title in `body` with its end words under it in `caption` `ink2` (a score of 1 is the first
-/// word, 10 the second; project decision of 2026-12-21) and the scores in the `figure` face, right-aligned, dotted rules
-/// between rows. A theme without enough data shows a dash, and VoiceOver says "not enough data". At accessibility sizes
-/// the scores go under the theme in words.
+/// then one row per theme, its title in `body` with its end words under it in `caption` `ink2` (project decision of
+/// 2026-12-21) and the scores in the `figure` face, each with the arrow that points to one of those words ("← 3/10";
+/// project decision of 2026-12-24), right-aligned, dotted rules between rows. A theme without enough data shows a dash,
+/// and VoiceOver says "not enough data". At accessibility sizes, and wherever the columns would leave too little room for
+/// the themes' titles (a narrow phone at a large text size), the scores go under the theme, a line for each profile in the
+/// style of the line under a bar.
 struct CivicProfileComparisonSummary: View {
     let memberProfile: CivicProfileResponse
     let userProfile: CivicProfileResponse
 
+    /// A score's column at the default text size: the longest score, "← 10/10", on one line.
+    static let columnWidth: CGFloat = 70
+    /// Between the columns, so that a "→" in one and a "←" in the next stand apart.
+    static let columnGap: CGFloat = BillboardStyle.Space.l
+    /// The least room for the themes beside the columns, at the default text size: "Responsibility" on one line.
+    static let minimumThemeWidth: CGFloat = 104
+
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @ScaledMetric(relativeTo: .caption) private var columnWidth: CGFloat = 60
+    // Both on the curve of the text they hold (`figure` and `body` follow `callout`).
+    @ScaledMetric(relativeTo: .callout) private var columnWidth = Self.columnWidth
+    @ScaledMetric(relativeTo: .callout) private var minimumThemeWidth = Self.minimumThemeWidth
+
+    /// Each theme's row, in the rubric's fixed order.
+    var rows: [CivicProfileScoresRowContent] {
+        CivicProfileAxis.allCases.map { axis in
+            CivicProfileScoresRowContent(axis: axis, member: memberProfile.score(for: axis), user: userProfile.score(for: axis))
+        }
+    }
 
     var body: some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            table(hasColumns: false)
+        } else {
+            let width = minimumThemeWidth + 2 * (columnWidth + Self.columnGap)
+            ViewThatFits(in: .horizontal) {
+                table(hasColumns: true)
+                    .frame(minWidth: width, idealWidth: width, maxWidth: .infinity)
+                table(hasColumns: false)
+            }
+        }
+    }
+
+    private func table(hasColumns: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            CivicProfileScoresHead(columnWidth: columnWidth)
+            CivicProfileScoresHead(columnWidth: hasColumns ? columnWidth : nil)
                 .padding(.bottom, BillboardStyle.Space.s)
 
             HeavyRule(width: 1.5)
 
-            ForEach(Array(CivicProfileAxis.allCases.enumerated()), id: \.element) { index, axis in
+            ForEach(Array(rows.enumerated()), id: \.element.axis) { index, content in
                 if index > 0 {
                     DottedRule()
                 }
-                row(axis)
+                row(content, hasColumns: hasColumns)
                     .padding(.vertical, 10)
             }
         }
     }
 
-    @ViewBuilder
-    private func row(_ axis: CivicProfileAxis) -> some View {
-        let member = memberProfile.displayScoreIfAvailable(for: axis)
-        let user = userProfile.displayScoreIfAvailable(for: axis)
+    private func row(_ content: CivicProfileScoresRowContent, hasColumns: Bool) -> some View {
         Group {
-            if dynamicTypeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 4) {
-                    theme(axis)
-                    Text(Self.accessibilitySizeScores(member: member, user: user))
-                        .textRole(.figure)
-                        .foregroundStyle(BillboardColors.secondaryText)
-                }
-                .fixedSize(horizontal: false, vertical: true)
-            } else {
-                HStack(alignment: .firstTextBaseline, spacing: BillboardStyle.Space.s) {
-                    theme(axis)
-                        .fixedSize(horizontal: false, vertical: true)
+            if hasColumns {
+                HStack(alignment: .firstTextBaseline, spacing: Self.columnGap) {
+                    theme(content.axis)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    figure(member)
-                    figure(user)
+                    ForEach(content.entries, id: \.label) { entry in
+                        Text(entry.column)
+                            .textRole(.figure)
+                            .foregroundStyle(entry.score == nil ? BillboardColors.dimText : BillboardColors.primaryText)
+                            .frame(width: columnWidth, alignment: .trailing)
+                    }
                 }
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    theme(content.axis)
+                    ForEach(content.entries, id: \.label) { entry in
+                        line(entry)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Self.spokenRow(axis, member: member, user: user))
+        .accessibilityLabel(content.spokenText)
     }
 
-    /// The theme's title and, under it, the end words that give the scores their direction.
+    /// The theme's title and, under it, its end words.
     private func theme(_ axis: CivicProfileAxis) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(axis.title)
@@ -525,32 +601,20 @@ struct CivicProfileComparisonSummary: View {
                 .textRole(.caption)
                 .foregroundStyle(BillboardColors.secondaryText)
         }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
-    /// A row as VoiceOver reads it: "Responsibility: Shared to Individual. Member 4, You 7".
-    static func spokenRow(_ axis: CivicProfileAxis, member: Int?, user: Int?) -> String {
-        "\(ThemeBarsCopy.spokenTheme(axis)) Member \(spoken(member)), You \(spoken(user))"
-    }
-
-    private func figure(_ score: Int?) -> some View {
-        Text(Self.printed(score))
-            .textRole(.figure)
-            .foregroundStyle(score == nil ? BillboardColors.dimText : BillboardColors.primaryText)
-            .frame(width: columnWidth, alignment: .trailing)
-    }
-
-    static func printed(_ score: Int?) -> String {
-        score.map(String.init) ?? "–"
-    }
-
-    /// The scores under a theme at accessibility sizes, "Member 7 · You 6", with no-break spaces inside
-    /// "Member 7" and "You 6" and before the dot, so the line can break only after the dot.
-    static func accessibilitySizeScores(member: Int?, user: Int?) -> String {
-        "Member\u{00A0}\(printed(member))\u{00A0}· You\u{00A0}\(printed(user))"
-    }
-
-    static func spoken(_ score: Int?) -> String {
-        score.map(String.init) ?? CongressMemberCivicProfileCopy.notEnoughData.lowercased()
+    /// A profile's line under the theme, a score in semibold `ink` and Not enough data in `ink2`, as under a bar.
+    @ViewBuilder
+    private func line(_ entry: CivicProfileScoresRowContent.Entry) -> some View {
+        if entry.score == nil {
+            Text(entry.line)
+                .textRole(.caption)
+                .foregroundStyle(BillboardColors.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            ThemeSemiboldCaption(text: entry.line)
+        }
     }
 }
 
@@ -609,17 +673,16 @@ enum CongressMemberCivicProfileCopy {
         return "\(used) of \(required) needed · \(diagnostics.axesWithSufficientSignal) of \(diagnostics.minAxesRequired) themes ready"
     }
 
-    /// A theme's status: its score ("7/10"), "Enough data" when ready without a score, or
-    /// "Not enough data".
-    static func themeStatus(score: Int?, coverage: CivicProfileAxisCoverage?) -> String {
+    /// A theme's status: its score ("← 3/10"), "Enough data" when ready without a score, or "Not enough data".
+    static func themeStatus(score: CivicProfileThemeScore?, coverage: CivicProfileAxisCoverage?) -> String {
         guard let coverage, coverage.isReady else { return notEnoughData }
-        if let score { return "\(score)/10" }
-        return "Enough data"
+        return score.map { ThemeBarsCopy.figure($0) } ?? "Enough data"
     }
 
-    /// A score in the comparison list, or "Not enough data".
-    static func scoreText(_ score: Int?) -> String {
-        score.map { "\($0)" } ?? notEnoughData
+    /// The same status as VoiceOver reads it, a score with its side in words: "3/10, toward Shared".
+    static func spokenThemeStatus(_ axis: CivicProfileAxis, score: CivicProfileThemeScore?, coverage: CivicProfileAxisCoverage?) -> String {
+        guard let score, coverage?.isReady == true else { return themeStatus(score: score, coverage: coverage) }
+        return ThemeBarsCopy.spokenFigure(axis, score: score)
     }
 
     static let notEnoughData = "Not enough data"

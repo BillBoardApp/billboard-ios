@@ -707,7 +707,7 @@ final class CongressRenderTests: XCTestCase {
                 XCTAssertEqual(theme.count, 1, "\(size) \(axis): \(elements)")
             }
             XCTAssertEqual(elements.first, "Responsibility: Shared to Individual. Member: 4/10, toward Shared.", "\(size)")
-            XCTAssertEqual(elements.last, "Personal data: Keep it private to Share it for safety. Member: 8/10, toward Share it for safety.", "\(size)")
+            XCTAssertEqual(elements.last, "Personal data: Keep it private to Share it for safety. Member: 6/10, toward Share it for safety.", "\(size)")
         }
     }
 
@@ -1480,19 +1480,29 @@ final class CongressRenderTests: XCTestCase {
     }
 
     /// "Scores by theme" wraps at AX5 instead of ending in "SCORES BY TH…" (spec 2.5: uppercase roles never
-    /// truncate), and the scores under a theme break only after the dot, never before it.
-    func testScoresByThemeWrapsAndItsScoreLinesKeepTheirDotsAtAX5() throws {
+    /// truncate), and the scores under a theme have a line for each profile, no part of which is wider than the column, so
+    /// they wrap between a label and its score, never between an arrow and its number.
+    func testScoresByThemeAndItsScoreLinesWrapBetweenWordsAtAX5() throws {
         let column = Self.narrowWidth - 40
         let natural = try naturalSize(of: Text(CivicProfileScoresHead.title).textRole(.label), size: .accessibility5)
         XCTAssertGreaterThan(natural.width, column, "the head is wider than the column at AX5, so it must wrap")
-        let head = try render(CivicProfileScoresHead(columnWidth: 60), variant: Self.ax5, width: column)
+        let head = try render(CivicProfileScoresHead(columnWidth: nil), variant: Self.ax5, width: column)
         XCTAssertGreaterThanOrEqual(CGFloat(head.height), 2 * natural.height - 1, "two lines, not one truncated line")
 
-        let line = CivicProfileComparisonSummary.accessibilitySizeScores(member: 8, user: nil)
-        XCTAssertEqual(line, "Member\u{00A0}8\u{00A0}· You\u{00A0}–")
-        for run in CivicProfileComparisonSummary.accessibilitySizeScores(member: 10, user: 10).split(separator: " ").map(String.init) {
-            let width = try naturalSize(of: Text(run).textRole(.figure), size: .accessibility5).width
-            XCTAssertLessThanOrEqual(width, column, "\(run) (\(width) pt) fits the \(column) pt column at AX5")
+        func lines(_ member: Double, _ user: Double?) -> [String] {
+            CivicProfileScoresRowContent(
+                axis: .localVsFederal,
+                member: CivicProfileThemeScore(position: member),
+                user: user.map { CivicProfileThemeScore(position: $0) }
+            ).entries.map(\.line)
+        }
+        XCTAssertEqual(lines(0.9, nil), ["Member: 8/10\u{00A0}→", "You: Not enough data"])
+        XCTAssertEqual(lines(0.5, 0), ["Member: 0/10", "You: ←\u{00A0}10/10"])
+        for line in lines(0, 1) {
+            for run in line.split(separator: " ").map(String.init) {
+                let width = try naturalSize(of: ThemeSemiboldCaption(text: run).fixedSize(), size: .accessibility5).width
+                XCTAssertLessThanOrEqual(width, column, "\(run) (\(width) pt) fits the \(column) pt column at AX5")
+            }
         }
     }
 

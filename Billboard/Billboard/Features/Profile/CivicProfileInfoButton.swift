@@ -23,10 +23,10 @@ struct CivicProfileInfoButton: View {
 }
 
 /// The chart explanation (spec D 2.4.2: "theme" and "data", never "axis" or "signal"). The body explains the six
-/// theme bars (UX-40 L4, copy approved 2026-11-23).
+/// theme bars and their scores from the center (UX-40 L4; project decision of 2026-12-24).
 enum CivicProfileInfoCopy {
     static let title = "How to read this chart"
-    static let body = "Each bar is one theme, scored from 1 to 10. The line down the middle is halfway: a bar to the right is a score above halfway, toward the word on the right, and a bar to the left is a score below halfway, toward the word on the left. Under each bar is how many votes (and, for a member, bills) its score is based on. Themes without enough data are marked Not enough data."
+    static let body = "Each bar is one theme. The line in the middle is 0. A bar goes from the middle toward one of the two words, and the arrow by its score points the same way. The longer the bar, the closer to that word, up to 10. Neither side is better. Under each bar is how many votes (and, for a member, bills) its score is based on. Themes without enough data are marked Not enough data."
     /// Under both theme charts, yours on Profile and a member's (UX-37, feature review N3): each bill's theme
     /// scores were set by the AI summarizer, and the chart puts ideology-like labels on named members.
     static let aiNote = "Theme scores come from AI ratings of each bill."
@@ -50,8 +50,8 @@ struct CivicProfileAINote: View {
 
 /// How to read the Civic Profile chart, drawn in place of the chart (spec 3.27): a slip (`sheet`, a 1 pt rule,
 /// `Radius.slip`, no shadow) with the title in the `name` role, the explanation in `body` `ink2`, one caption
-/// line per theme ("Responsibility: Shared (1) to Individual (10)"), and a close button (`xmark` in ink, 44 pt) at
-/// the top trailing corner.
+/// line per theme ("Responsibility: Shared or Individual"), and a close button (`xmark` in ink, 44 pt) at the top
+/// trailing corner.
 struct CivicProfileInfoOverlay: View {
     let onClose: () -> Void
 

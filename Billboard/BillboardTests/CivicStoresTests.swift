@@ -459,7 +459,7 @@ final class CivicStoresTests: XCTestCase {
         XCTAssertEqual(axis.title, "Institutions")
         XCTAssertEqual(axis.leftLabel, "Change")
         XCTAssertEqual(axis.rightLabel, "Keep as is")
-        XCTAssertEqual(axis.explanation, "Institutions: Change (1) to Keep as is (10)")
+        XCTAssertEqual(axis.explanation, "Institutions: Change or Keep as is")
 
         XCTAssertEqual(CivicProfileAxis.allCases.map(\.leftLabel), ["Shared", "Federal", "More rules", "Change", "Less involved", "Keep it private"])
         XCTAssertEqual(CivicProfileAxis.allCases.map(\.rightLabel), ["Individual", "State or local", "Fewer rules", "Keep as is", "More involved", "Share it for safety"])
@@ -472,11 +472,11 @@ final class CivicStoresTests: XCTestCase {
 
     @MainActor
     func testThemeBarScoreSaysNotEnoughDataInsteadOfSignal() {
-        XCTAssertEqual(ThemeBarsCopy.scoreText(subjectLabel: "You", score: 7), "You: 7/10")
+        XCTAssertEqual(ThemeBarsCopy.scoreText(subjectLabel: "You", score: CivicProfileThemeScore(position: 0.35)), "You: ←\u{00A0}3/10")
         XCTAssertEqual(ThemeBarsCopy.notEnoughData, "Not enough data")
         XCTAssertEqual(ThemeBarsCopy.notEnoughDataLine(shortfall: nil), "Not enough data")
         XCTAssertEqual(
-            ThemeBarsCopy.spokenScore(.privacyVsSecurity, subjectLabel: "Member", position: nil, score: nil),
+            ThemeBarsCopy.spokenScore(.privacyVsSecurity, subjectLabel: "Member", score: nil),
             "Member: not enough data."
         )
     }
@@ -514,10 +514,11 @@ final class CivicStoresTests: XCTestCase {
         XCTAssertEqual(CivicProfileCopy.basedOn(profile(47, of: 47)), "Based on 47 votes")
         XCTAssertEqual(CivicProfileCopy.basedOn(profile(1, of: 1)), "Based on 1 vote")
         XCTAssertEqual(CivicProfileCopy.unlockPrompt(votesRemaining: 1), "Vote on 1 more bill to unlock your Civic Profile")
-        // UX-40 L4 (copy approved 2026-11-23): the info explains the bars, and still says how a theme without a score reads.
+        // UX-40 L4: the info explains the bars and their scores from the center (project decision of 2026-12-24), and
+        // still says how a theme without a score reads.
         XCTAssertEqual(
             CivicProfileInfoCopy.body,
-            "Each bar is one theme, scored from 1 to 10. The line down the middle is halfway: a bar to the right is a score above halfway, toward the word on the right, and a bar to the left is a score below halfway, toward the word on the left. Under each bar is how many votes (and, for a member, bills) its score is based on. Themes without enough data are marked Not enough data."
+            "Each bar is one theme. The line in the middle is 0. A bar goes from the middle toward one of the two words, and the arrow by its score points the same way. The longer the bar, the closer to that word, up to 10. Neither side is better. Under each bar is how many votes (and, for a member, bills) its score is based on. Themes without enough data are marked Not enough data."
         )
         XCTAssertTrue(CivicProfileInfoCopy.body.contains(ThemeBarsCopy.notEnoughData))
         XCTAssertEqual(CivicProfileInfoCopy.title, "How to read this chart")

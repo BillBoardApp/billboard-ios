@@ -134,4 +134,7 @@ the rule is. [docs/README.md](docs/README.md) explains the prefixes.
 Member profiles (House and Senate) show the civic profile as six theme bars from `GET /congress-member-civic-profile?bioguideId={id}`.
 Each bar has a title and words at each end. The app shows four of the six themes the other way round from the values the
 server sends; `CivicProfileAxis` is the one place that decides a theme's title and sides, here and on Profile.
+A score is a distance from the center, a whole number from 0 to 10, with an arrow toward one of the two words ("← 3/10",
+"4/10 →"); VoiceOver names the word. `CivicProfileThemeScore` is the one place that works it out, for the bar, the text and
+VoiceOver.
 When the profile cannot be loaded, the card says official vote data is not available.
