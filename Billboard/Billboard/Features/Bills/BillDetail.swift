@@ -810,7 +810,8 @@ private struct BillDetailContent: View {
             billID: billIDForVoting(),
             vote: vote,
             watch: nil,
-            reasons: reasons
+            reasons: reasons,
+            isResend: isRetry
         )
         var dismissed: [UUID] = []
         if choice == .abstain {

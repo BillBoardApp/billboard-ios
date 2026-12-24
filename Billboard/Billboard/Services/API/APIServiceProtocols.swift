@@ -63,7 +63,7 @@ extension BillsService {
 protocol BillVotesServicing: Sendable {
     func fetchFeedback(billIds: [String]) async throws -> [String: BillVotesService.RemoteVoteState]
     func fetchFeedback(billId: String) async throws -> BillVotesService.RemoteVoteState
-    func setFeedback(billId: String, feedback: VoteType, reasons: [String]) async throws
+    func setFeedback(billId: String, feedback: VoteType, reasons: [String], countedInResults: Bool) async throws
 }
 
 extension BillVotesService {
@@ -78,8 +78,8 @@ extension BillVotesService {
             try await BillVotesService.fetchFeedback(billId: billId)
         }
 
-        func setFeedback(billId: String, feedback: VoteType, reasons: [String]) async throws {
-            try await BillVotesService.setFeedback(billId: billId, feedback: feedback, reasons: reasons)
+        func setFeedback(billId: String, feedback: VoteType, reasons: [String], countedInResults: Bool) async throws {
+            try await BillVotesService.setFeedback(billId: billId, feedback: feedback, reasons: reasons, countedInResults: countedInResults)
         }
     }
 }

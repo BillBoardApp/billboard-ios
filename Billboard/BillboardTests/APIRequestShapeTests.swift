@@ -323,7 +323,7 @@ final class APIRequestShapeTests: XCTestCase {
         transport.responses = [json(#"{"adult_status":"attested_adult","can_write":true}"#)]
 
         let snapshot = try await run(transport) {
-            try await AccountComplianceService.submitAdultAttestation(isAdult: true)
+            try await AccountComplianceService.submitAgeAnswer(.group(.adult))
         }
 
         XCTAssertEqual(snapshot.adultStatus, .attestedAdult)
@@ -333,7 +333,7 @@ final class APIRequestShapeTests: XCTestCase {
         XCTAssertEqual(request.method, .post)
         XCTAssertEqual(request.path, "adult-attestation")
         XCTAssertEqual(request.label, "AccountComplianceService adult-attestation")
-        XCTAssertEqual(try jsonObject(request.body), ["isAdult": true] as NSDictionary)
+        XCTAssertEqual(try jsonObject(request.body), ["isAdult": true, "ageGroup": "18_plus"] as NSDictionary)
     }
 
     @MainActor
@@ -505,7 +505,7 @@ final class APIRequestShapeTests: XCTestCase {
             _ = try? await BillsService.getBillsManifest(updatedAfter: nil)
             _ = try? await CongressService.getCongressMembersManifest()
             _ = try? await DistrictVerificationService.submitManualSelection(state: "CA", district: "7")
-            _ = try? await AccountComplianceService.submitAdultAttestation(isAdult: true)
+            _ = try? await AccountComplianceService.submitAgeAnswer(.group(.adult))
             _ = try? await CivicService.fetchCivicProfile()
             _ = try? await WeeklyDigestService.fetchLatest()
             _ = try? await AppAttestService.issueChallenge(purpose: .assert)

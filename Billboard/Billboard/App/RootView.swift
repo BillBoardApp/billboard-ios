@@ -13,15 +13,10 @@ struct RootView: View {
     /// Where this launch's resubmission of a stored sign-up age answer stands (spec D 2.5.2).
     @State private var adultAnswerRetry: SignedInGate.AdultAnswerRetryState = .notStarted
 
-    /// The signed-in account's email, for the stored sign-up age answer.
-    private var signedInEmail: String? {
-        userStore.profile.email.trimmedNonEmpty ?? auth.username.trimmedNonEmpty
-    }
-
     private var signedInGate: SignedInGate {
         SignedInGate(
             userStore: userStore,
-            hasStoredAdultAnswer: AdultAnswerStore().hasPendingAnswer(email: signedInEmail),
+            hasStoredAdultAnswer: userStore.unsavedAgeAnswer != nil,
             adultAnswerRetry: adultAnswerRetry
         )
     }
@@ -101,7 +96,7 @@ struct RootView: View {
 
                     // Show the last known signed-in snapshot immediately while fresh profile
                     // attributes and preferences load in the background.
-                    userStore.prepareForRefreshBootstrap()
+                    userStore.prepareForRefreshBootstrap(signInEmail: auth.username)
                     userStore.hydrateCachedProfileIfAvailable(userId: userId)
 
                     // Keep APNs registration in sync once we know a signed-in user exists,
@@ -169,12 +164,10 @@ struct RootView: View {
                         }
                     }
                 }
-                .onChange(of: userStore.compliance) { _, compliance in
+                .onChange(of: userStore.compliance) {
                     // The server has an answer now (from sign-up, a retry or the gate): the stored
                     // sign-up answer is no longer needed.
-                    if compliance.adultStatus != .unknown {
-                        AdultAnswerStore().clear(email: signedInEmail)
-                    }
+                    userStore.clearSavedSignUpAnswer()
                 }
 
             case .newPasswordRequired:
@@ -215,16 +208,14 @@ struct RootView: View {
 
     /// Resubmits the age answer given at sign-up when the server still has none for this account:
     /// up to three attempts this launch (`AdultAnswerRetry`). The root shows the loading screen
-    /// meanwhile, never the age gate. A failure keeps the answer for the next launch.
+    /// meanwhile, never the age gate. A failure keeps the answer for the next launch. 13 to 17 is also
+    /// sent again when an older server left its group out; the tabs are open meanwhile.
     private func resubmitStoredAdultAnswerIfNeeded() async {
         guard !Task.isCancelled else { return }
-        let email = signedInEmail
-        let store = AdultAnswerStore()
 
-        guard userStore.requiresAdultAttestation, store.hasPendingAnswer(email: email) else {
-            if userStore.hasLoadedCompliance, userStore.compliance.adultStatus != .unknown {
-                store.clear(email: email)
-            }
+        guard userStore.requiresAdultAttestation || userStore.isAgeGroupMissingOnServer,
+              let answer = userStore.unsavedAgeAnswer else {
+            userStore.clearSavedSignUpAnswer()
             adultAnswerRetry = .finished
             return
         }
@@ -232,15 +223,13 @@ struct RootView: View {
         adultAnswerRetry = .running
         let outcome = await AdultAnswerRetry.run(
             sleep: AdultAnswerRetry.taskSleep,
-            isStillNeeded: { userStore.requiresAdultAttestation },
-            attempt: { try await userStore.submitAdultAttestation(isAdult: true) }
+            isStillNeeded: { userStore.unsavedAgeAnswer != nil },
+            attempt: { try await userStore.submitAgeAnswer(.group(answer)) }
         )
 
         switch outcome {
         case .confirmed, .noLongerNeeded:
-            if userStore.compliance.adultStatus != .unknown {
-                store.clear(email: email)
-            }
+            userStore.clearSavedSignUpAnswer()
             adultAnswerRetry = .finished
         case .failed(let attempts):
             AppLog.auth.error("Stored sign-up age answer not accepted after \(attempts, privacy: .public) attempts; retrying next launch")
@@ -287,7 +276,7 @@ struct SignedInGate: Equatable {
         /// "Confirm your age": only for an account with no answer on the server and none stored on
         /// this device (accounts created before R2, or on another device).
         case ageGate
-        /// The account is recorded as under 18, or deleted.
+        /// The account is recorded as under 18 with no age group, or deleted.
         case ineligible
         /// "Where do you vote?"
         case locationSetup

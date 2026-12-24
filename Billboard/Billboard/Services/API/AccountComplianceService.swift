@@ -7,6 +7,30 @@ enum AdultEligibilityStatus: String, Codable {
     case unknown
 }
 
+/// Who an account is for (project decision, 2026-12-23). The raw values are the server's. The group comes beside
+/// `AdultEligibilityStatus`, whose three values stay as they are because apps 1.2 and 1.3 cannot read a fourth: 13 to
+/// 17 is `selfReportedUnder18` with this group, and under 18 without it is closed.
+nonisolated enum AgeGroup: String, Equatable, Sendable {
+    /// Can vote and save. Its votes stay in the account and are never in the results other people see.
+    case ages13To17 = "13_17"
+    case adult = "18_plus"
+}
+
+/// An age answer as the app sends it (`POST /adult-attestation`).
+nonisolated enum AgeAnswer: Equatable, Sendable {
+    case group(AgeGroup)
+    /// Under 18, with no group: the account closes. The server is never told that someone is under 13.
+    case under18
+
+    /// True only for an explicit "18 or older".
+    var isAdult: Bool { self == .group(.adult) }
+
+    var ageGroup: AgeGroup? {
+        guard case .group(let group) = self else { return nil }
+        return group
+    }
+}
+
 enum AccountDeletionStatus: String, Codable {
     case notRequested = "not_requested"
     case inProgress = "in_progress"
@@ -20,6 +44,16 @@ struct ComplianceSnapshot: Equatable {
     let adultStatusSetAt: String?
     let deletionStatus: AccountDeletionStatus
     let canWrite: Bool
+    /// `ages13To17` or nil: the server sends no group for any other account, and none at all before it knew the field.
+    var ageGroup: AgeGroup?
+
+    var isAges13To17: Bool {
+        adultStatus == .selfReportedUnder18 && ageGroup == .ages13To17
+    }
+
+    var isDeletingOrDeleted: Bool {
+        deletionStatus == .inProgress || deletionStatus == .completed
+    }
 }
 
 struct AccountDeletionSnapshot: Equatable {
@@ -58,13 +92,20 @@ enum AccountComplianceService {
 
         let decoded: MeDTO = try decodeResponse(from: data, label: "AccountComplianceService me")
         let snapshot = decoded.snapshot
-        AppLog.api.debug("[AccountComplianceService me] userId=\(decoded.userId ?? "(nil)", privacy: .private) adultStatus=\(snapshot.adultStatus.rawValue, privacy: .public) deletionStatus=\(snapshot.deletionStatus.rawValue, privacy: .public) canWrite=\(snapshot.canWrite)")
+        // The age answer stays out of the log.
+        AppLog.api.debug("[AccountComplianceService me] userId=\(decoded.userId ?? "(nil)", privacy: .private) deletionStatus=\(snapshot.deletionStatus.rawValue, privacy: .public)")
         return snapshot
     }
 
-    static func submitAdultAttestation(isAdult: Bool) async throws -> ComplianceSnapshot {
-        struct Payload: Encodable { let isAdult: Bool }
-        let body = try JSONEncoder().encode(Payload(isAdult: isAdult))
+    /// Sends the account's age answer. A server from before `ageGroup` ignores the group and answers without it, so 13
+    /// to 17 is saved only when it comes back.
+    static func submitAgeAnswer(_ answer: AgeAnswer) async throws -> ComplianceSnapshot {
+        struct Payload: Encodable {
+            let isAdult: Bool
+            /// Left out of the body when nil.
+            let ageGroup: String?
+        }
+        let body = try JSONEncoder().encode(Payload(isAdult: answer.isAdult, ageGroup: answer.ageGroup?.rawValue))
 
         let data = try await APIClient.current.payload(
             .post,
@@ -73,9 +114,7 @@ enum AccountComplianceService {
             label: "AccountComplianceService adult-attestation"
         )
 
-        let snapshot = try await decodeAdultAttestationSnapshot(from: data)
-        AppLog.api.debug("[AccountComplianceService adult-attestation] adultStatus=\(snapshot.adultStatus.rawValue, privacy: .public) canWrite=\(snapshot.canWrite)")
-        return snapshot
+        return try await decodeAdultAttestationSnapshot(from: data)
     }
 
     /// Opts in to the backend deleting the Cognito user as the last step of
@@ -122,6 +161,7 @@ enum AccountComplianceService {
         let adultStatusSetAt: String?
         let deletionStatus: AccountDeletionStatus?
         let canWrite: Bool?
+        let ageGroup: String?
 
         var snapshot: ComplianceSnapshot {
             ComplianceSnapshot(
@@ -129,7 +169,8 @@ enum AccountComplianceService {
                 adultMethod: adultMethod,
                 adultStatusSetAt: adultStatusSetAt,
                 deletionStatus: deletionStatus ?? .notRequested,
-                canWrite: canWrite ?? false
+                canWrite: canWrite ?? false,
+                ageGroup: ageGroup.flatMap(AgeGroup.init(rawValue:))
             )
         }
     }
@@ -139,6 +180,7 @@ enum AccountComplianceService {
         let adultMethod: String?
         let adultStatusSetAt: String?
         let canWrite: Bool?
+        let ageGroup: String?
 
         var snapshot: ComplianceSnapshot {
             ComplianceSnapshot(
@@ -146,7 +188,8 @@ enum AccountComplianceService {
                 adultMethod: adultMethod,
                 adultStatusSetAt: adultStatusSetAt,
                 deletionStatus: .notRequested,
-                canWrite: canWrite ?? false
+                canWrite: canWrite ?? false,
+                ageGroup: ageGroup.flatMap(AgeGroup.init(rawValue:))
             )
         }
     }

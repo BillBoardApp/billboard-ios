@@ -50,11 +50,12 @@ final class BillVoteStore: ObservableObject {
     private var writeChains: [String: (token: UUID, task: Task<VoteWriteResult, Never>)] = [:]
 
     /// A bill with a vote write the server has not confirmed: the vote row as it was before the first
-    /// such write (`baseline`, what a refused vote rolls back to, with its `votedAt` when it is a vote, and
-    /// `baselineUnsaved`, its mark, when that row was a vote not saved yet) and the latest vote's token.
+    /// such write (`baseline`, what a refused vote rolls back to, with its `votedAt` and whether results count it when
+    /// it is a vote, and `baselineUnsaved`, its mark, when that row was a vote not saved yet) and the latest vote's token.
     private struct UnconfirmedVote {
         var baseline: VoteState
         var baselineVotedAt: Date?
+        var baselineCountedInResults = true
         var baselineUnsaved: BillVoteCache.UnsavedVote?
         var latest: UUID
     }
@@ -105,6 +106,10 @@ final class BillVoteStore: ObservableObject {
     private var listedVoteGuidsRead: Set<String> = []
     private var listedVoteReads = 0
 
+    /// Whether results other people see may count the account's votes: false in an account for ages 13 to 17
+    /// (`connect(userStore:)`). Read when a vote is cast or its reasons change.
+    var accountVotesMayCount: @MainActor () -> Bool = { true }
+
     /// Weak references for post-vote refresh.
     private weak var civicScoreStore: CivicScoreStore?
     private weak var civicProfileStore: CivicProfileStore?
@@ -112,6 +117,10 @@ final class BillVoteStore: ObservableObject {
     func connect(civicScoreStore: CivicScoreStore, civicProfileStore: CivicProfileStore) {
         self.civicScoreStore = civicScoreStore
         self.civicProfileStore = civicProfileStore
+    }
+
+    func connect(userStore: UserStore) {
+        accountVotesMayCount = { [weak userStore] in userStore?.isAges13To17 != true }
     }
 
     init(
@@ -337,6 +346,21 @@ final class BillVoteStore: ObservableObject {
         await refreshVotes(for: ids)
     }
 
+    /// The account's age answer, by the time the server stored it, whether it was given here or on another device. A new
+    /// answer can take the account's votes out of results on the server, so the rows held here may say the wrong thing:
+    /// they go, and are read again (project decision, 2026-12-23). A row that cannot be read now is read when its bill
+    /// opens. A vote being sent or not saved yet stays, with how it was cast.
+    func followAgeAnswer(setAt: String?) async {
+        guard let setAt, setAt != cache.ageAnswerSetAt, cache.isAccountStillHere else { return }
+        let isFirstAnswer = cache.ageAnswerSetAt == nil
+        cache.setAgeAnswer(setAt: setAt)
+        guard !isFirstAnswer else { return }
+        let removed = cache.removeVotedRows(except: Set(cache.unsavedVotes.keys).union(unconfirmedVotes.keys))
+        guard !removed.isEmpty else { return }
+        for guid in removed { statesByBillId.removeValue(forKey: guid) }
+        await refreshVotes(for: removed)
+    }
+
     /// A cached state that `fetchVotes` and `fetchVoteIfNeeded` read from the server: unknown, or not voted
     /// when revalidating. `cached` is the raw cache state, in which an Abstain row is `.voted(.abstain)`.
     private static func needsFetch(_ cached: VoteState, revalidateNotVoted: Bool) -> Bool {
@@ -398,7 +422,7 @@ final class BillVoteStore: ObservableObject {
             }
             switch state {
             case .voted(let rv):
-                cache.setVoted(billId: id, vote: rv.vote, votedAt: rv.votedAt, now: now)
+                cache.setVoted(billId: id, vote: rv.vote, votedAt: rv.votedAt, countedInResults: rv.countedInResults, now: now)
                 statesByBillId[id] = rv.vote.countsAsVote ? .voted(rv.vote) : .notVoted
                 stored[id] = .voted(rv.vote)
                 confirmUnsavedVote(billId: id, vote: rv.vote)
@@ -434,14 +458,21 @@ final class BillVoteStore: ObservableObject {
     /// can send this vote over it) or for a later one (clock behind: it replaces this one). Both need two devices to
     /// cast different votes on the bill close together. Another device that casts the replaced vote again after this
     /// send is taken for the replaced vote.
+    ///
+    /// The same vote confirms this one, except when this one may count and the row, from before it was sent, is not
+    /// counted: that is the vote being cast again so that it counts, which has not arrived.
     private static func readOutcome(
         _ state: BillVotesService.RemoteVoteState,
         for unsaved: BillVoteCache.UnsavedVote,
         holdsItsRow: Bool
     ) -> UnsavedVoteReadOutcome {
         if case .voted(let row) = state {
-            if row.vote == unsaved.vote { return .confirms }
-            if !unsaved.replacedVotes.contains(row.vote), row.votedAt > unsaved.sentAt { return .replaces(row.vote) }
+            if row.vote == unsaved.vote {
+                let isCastAgainToCount = unsaved.countedInResults && !row.countedInResults && row.votedAt <= unsaved.sentAt
+                if !isCastAgainToCount { return .confirms }
+            } else if !unsaved.replacedVotes.contains(row.vote), row.votedAt > unsaved.sentAt {
+                return .replaces(row.vote)
+            }
         }
         return holdsItsRow ? .keeps : .drops
     }
@@ -468,6 +499,9 @@ final class BillVoteStore: ObservableObject {
     /// and the other coded refusals, sent before the server stores anything), which rolls the bill back to its vote
     /// before this one (spec D 2.8.4, APPF-27) and sets `lastError`. Server codes get their own copy.
     ///
+    /// The vote may count in the results other people see unless the account is for ages 13 to 17, or `isResend` sends a
+    /// vote again that was cast as one that is not counted (`mayCount(_:on:isResend:)`).
+    ///
     /// Returns true once the server has stored the vote.
     @discardableResult
     func setVote(billId: String, vote: VoteType, reasons: [VoteReason] = []) async -> Bool {
@@ -475,8 +509,9 @@ final class BillVoteStore: ObservableObject {
     }
 
     /// `setVote(billId:vote:reasons:)` with the write's full result, so the bills store and bill detail
-    /// can roll back a refused vote too (APPF-27).
-    func submitVote(billId: String, vote: VoteType, reasons: [VoteReason] = []) async -> VoteWriteResult {
+    /// can roll back a refused vote too (APPF-27). `isResend` is true when the person's earlier vote goes out again (Try
+    /// again, or the automatic resend), not when they vote.
+    func submitVote(billId: String, vote: VoteType, reasons: [VoteReason] = [], isResend: Bool = false) async -> VoteWriteResult {
         let cleaned = billId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return .notSaved }
 
@@ -489,13 +524,16 @@ final class BillVoteStore: ObservableObject {
         let voteToken = UUID()
         latestVotes[cleaned] = voteToken
         let earlierMark = cache.unsavedVote(for: cleaned)
+        let earlierRow = cache.votedRow(for: cleaned)
+        let countedInResults = mayCount(vote, on: cleaned, isResend: isResend)
         if var pending = unconfirmedVotes[cleaned] {
             pending.latest = voteToken
             unconfirmedVotes[cleaned] = pending
         } else {
             unconfirmedVotes[cleaned] = UnconfirmedVote(
                 baseline: cache.getState(for: cleaned),
-                baselineVotedAt: cache.votedRow(for: cleaned)?.votedAt,
+                baselineVotedAt: earlierRow?.votedAt,
+                baselineCountedInResults: earlierRow?.countedInResults ?? true,
                 baselineUnsaved: earlierMark,
                 latest: voteToken
             )
@@ -513,11 +551,12 @@ final class BillVoteStore: ObservableObject {
                 sentAt: now,
                 reasons: reasonKeys,
                 autoResent: earlierMark?.vote == vote && earlierMark?.autoResent == true,
-                replacedVotes: Self.votesReplaced(by: vote, row: cache.votedRow(for: cleaned)?.vote, earlierMark: earlierMark)
+                replacedVotes: Self.votesReplaced(by: vote, row: earlierRow?.vote, earlierMark: earlierMark),
+                countedInResults: countedInResults
             ),
             for: cleaned
         )
-        cache.setVoted(billId: cleaned, vote: vote, votedAt: now, now: now)
+        cache.setVoted(billId: cleaned, vote: vote, votedAt: now, countedInResults: countedInResults, now: now)
         statesByBillId[cleaned] = vote.countsAsVote ? .voted(vote) : .notVoted
         publishUnsavedVotes()
 
@@ -527,9 +566,10 @@ final class BillVoteStore: ObservableObject {
                 try await service.setFeedback(
                     billId: cleaned,
                     feedback: vote,
-                    reasons: reasonKeys
+                    reasons: reasonKeys,
+                    countedInResults: countedInResults
                 )
-                self?.voteWriteFinished(billId: cleaned, token: voteToken, end: .stored(vote, votedAt: now))
+                self?.voteWriteFinished(billId: cleaned, token: voteToken, end: .stored(vote, votedAt: now, countedInResults: countedInResults))
                 self?.refreshCivicStatsAfterSavedVote()
                 return .stored
             } catch {
@@ -562,6 +602,17 @@ final class BillVoteStore: ObservableObject {
         }
     }
 
+    /// Whether `vote`, about to be sent on `billId`, may count in the results other people see (project decision,
+    /// 2026-12-23). Never in an account for ages 13 to 17. A vote sent again, or sent whole with new reasons, stays as it
+    /// was cast: only voting again makes a vote count that did not.
+    private func mayCount(_ vote: VoteType, on billId: String, isResend: Bool) -> Bool {
+        guard accountVotesMayCount() else { return false }
+        guard isResend else { return true }
+        if let unsaved = cache.unsavedVote(for: billId), unsaved.vote == vote { return unsaved.countedInResults }
+        guard let row = cache.votedRow(for: billId), row.vote == vote else { return true }
+        return row.countedInResults
+    }
+
     /// The votes `vote` replaces on its bill (`UnsavedVote.replacedVotes`): the bill's row (`row`) and, when that row was
     /// itself not saved yet (`earlierMark`), what that vote replaced, back to the last row known as saved. Each once,
     /// without `vote`.
@@ -574,7 +625,7 @@ final class BillVoteStore: ObservableObject {
     /// How a vote write ended without a rollback (`voteWriteFinished`).
     private enum WriteEnd {
         /// The server holds the vote, cast at `votedAt`.
-        case stored(VoteType, votedAt: Date)
+        case stored(VoteType, votedAt: Date, countedInResults: Bool)
         /// The outcome is unknown, and the optimistic state stays.
         case unconfirmed
         /// The write was cancelled: the vote stays as sent, with nothing to say.
@@ -592,8 +643,13 @@ final class BillVoteStore: ObservableObject {
                 cache.setUnsavedVote(nil, for: billId)
             }
             publishUnsavedVotes()
-        } else if case .stored(let storedVote, let votedAt) = end {
-            unconfirmedVotes[billId] = UnconfirmedVote(baseline: .voted(storedVote), baselineVotedAt: votedAt, latest: pending.latest)
+        } else if case .stored(let storedVote, let votedAt, let countedInResults) = end {
+            unconfirmedVotes[billId] = UnconfirmedVote(
+                baseline: .voted(storedVote),
+                baselineVotedAt: votedAt,
+                baselineCountedInResults: countedInResults,
+                latest: pending.latest
+            )
         }
     }
 
@@ -614,7 +670,13 @@ final class BillVoteStore: ObservableObject {
             statesByBillId[billId] = .notVoted
         case .voted(let previous):
             let now = Date()
-            cache.setVoted(billId: billId, vote: previous, votedAt: pending.baselineVotedAt ?? now, now: now)
+            cache.setVoted(
+                billId: billId,
+                vote: previous,
+                votedAt: pending.baselineVotedAt ?? now,
+                countedInResults: pending.baselineCountedInResults,
+                now: now
+            )
             statesByBillId[billId] = Self.normalizeState(.voted(previous))
         }
         return pending.baseline
@@ -684,6 +746,7 @@ final class BillVoteStore: ObservableObject {
             unsaved.reasons = reasonKeys
             cache.setUnsavedVote(unsaved, for: cleaned)
         }
+        let countedInResults = mayCount(vote, on: cleaned, isResend: true)
         let service = service
         let voteToken = latestVotes[cleaned]
         let result = await enqueueWrite(billId: cleaned) { [weak self] () -> VoteWriteResult in
@@ -697,7 +760,8 @@ final class BillVoteStore: ObservableObject {
                 try await service.setFeedback(
                     billId: cleaned,
                     feedback: vote,
-                    reasons: reasonKeys
+                    reasons: reasonKeys,
+                    countedInResults: countedInResults
                 )
                 // The update sends the whole row: a vote not saved yet is saved now (UX-49b).
                 self?.confirmUnsavedVote(billId: cleaned, vote: vote)

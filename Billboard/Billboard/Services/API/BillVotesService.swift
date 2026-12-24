@@ -24,6 +24,9 @@ enum BillVotesService {
     struct RemoteVote: Equatable {
         let vote: VoteType
         let votedAt: Date
+        /// False when the server says the caller's vote is in no result other people see (`counted`, only ever false;
+        /// a server from before the field leaves it out).
+        var countedInResults = true
     }
 
     enum RemoteVoteState: Equatable {
@@ -31,7 +34,9 @@ enum BillVotesService {
         case notVoted
     }
 
-    static func setFeedback(billId: String, feedback: VoteType, reasons: [String] = []) async throws {
+    /// `countedInResults` false keeps the vote out of every result other people see (project decision, 2026-12-23). It can
+    /// only take a vote out, so true sends nothing.
+    static func setFeedback(billId: String, feedback: VoteType, reasons: [String] = [], countedInResults: Bool = true) async throws {
         let cleanReasons = Array(
             Set(
                 reasons
@@ -46,7 +51,8 @@ enum BillVotesService {
         let payload = SetFeedbackRequest(
             billId: billId,
             feedback: feedback.feedbackValue,
-            reasons: cleanReasons.isEmpty ? nil : cleanReasons
+            reasons: cleanReasons.isEmpty ? nil : cleanReasons,
+            counted: countedInResults ? nil : false
         )
         let body = try jsonBody(payload)
         let client = APIClient.current
@@ -212,6 +218,8 @@ enum BillVotesService {
         let billId: String
         let feedback: String
         let reasons: [String]?
+        /// False or left out, never true.
+        let counted: Bool?
     }
 
     private struct FetchFeedbackRequest: Encodable {
@@ -231,10 +239,12 @@ enum BillVotesService {
         let votedAtDate: Date?
         let updatedAt: String?
         let updatedAtDate: Date?
+        let countedInResults: Bool
 
         enum CodingKeys: String, CodingKey {
             case billId
             case feedback
+            case counted
             case votedAt
             case voted_at
             case updatedAt
@@ -246,6 +256,7 @@ enum BillVotesService {
 
             billId = try? container.decodeIfPresent(String.self, forKey: .billId)
             feedback = try? container.decodeIfPresent(String.self, forKey: .feedback)
+            countedInResults = (try? container.decodeIfPresent(Bool.self, forKey: .counted)) ?? true
 
             // votedAt can be string or Date depending on server
             votedAt = (try? container.decodeIfPresent(String.self, forKey: .votedAt))
@@ -296,7 +307,7 @@ enum BillVotesService {
         // 1) Direct DTO
         if let dto = try? decoder.decode(VoteDTO.self, from: data) {
             if let raw = dto.feedback, let vote = VoteType(apiValue: raw), let votedAt = dto.parsedVotedAt() {
-                return .voted(RemoteVote(vote: vote, votedAt: votedAt))
+                return .voted(RemoteVote(vote: vote, votedAt: votedAt, countedInResults: dto.countedInResults))
             }
             // Some backends return an object with billId but no vote when not voted.
             return .notVoted
@@ -311,7 +322,7 @@ enum BillVotesService {
             let dto = wrapped.vote ?? wrapped.item ?? wrapped.feedback
             if let dto {
                 if let raw = dto.feedback, let vote = VoteType(apiValue: raw), let votedAt = dto.parsedVotedAt() {
-                    return .voted(RemoteVote(vote: vote, votedAt: votedAt))
+                    return .voted(RemoteVote(vote: vote, votedAt: votedAt, countedInResults: dto.countedInResults))
                 }
                 return .notVoted
             }
@@ -368,7 +379,7 @@ enum BillVotesService {
                 result[billId] = .notVoted
                 continue
             }
-            result[billId] = .voted(RemoteVote(vote: vote, votedAt: votedAt))
+            result[billId] = .voted(RemoteVote(vote: vote, votedAt: votedAt, countedInResults: dto.countedInResults))
         }
 
         return result

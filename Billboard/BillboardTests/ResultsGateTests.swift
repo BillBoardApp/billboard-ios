@@ -555,5 +555,5 @@ private final class HeldFeedbackService: BillVotesServicing {
         return single
     }
 
-    func setFeedback(billId: String, feedback: VoteType, reasons: [String]) async throws {}
+    func setFeedback(billId: String, feedback: VoteType, reasons: [String], countedInResults: Bool) async throws {}
 }

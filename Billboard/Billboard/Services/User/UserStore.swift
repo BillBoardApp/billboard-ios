@@ -65,6 +65,8 @@ final class UserStore: ObservableObject {
     private let congressService: any CongressServicing
     /// The sign-up age answer kept on this device until the server records it (spec D 2.5.2).
     private let adultAnswerStore: AdultAnswerStore
+    /// The email this session signed in with (`accountEmail`).
+    private var signInEmail: String?
 
     init(
         preferencesService: any PreferencesServicing = PreferencesService.Live(),
@@ -80,16 +82,16 @@ final class UserStore: ObservableObject {
     private static var didLogPreferencesSummary: Bool = false
     #endif
 
-    private var effectiveAdultStatus: AdultEligibilityStatus {
+    /// The account's age answer: the server's, else the copy kept on this device for a start without a connection.
+    private var effectiveAnswer: SavedAgeAnswer? {
         if compliance.adultStatus != .unknown {
-            return compliance.adultStatus
+            return SavedAgeAnswer(compliance)
         }
+        return cachedAdultStatusUserID.flatMap(savedAgeAnswer(for:))
+    }
 
-        guard let userId = cachedAdultStatusUserID else {
-            return .unknown
-        }
-
-        return cachedAdultStatus(for: userId) ?? .unknown
+    private var effectiveAdultStatus: AdultEligibilityStatus {
+        effectiveAnswer?.status ?? .unknown
     }
 
     /// The server has no age answer for this account (as far as this session has heard from it).
@@ -98,16 +100,60 @@ final class UserStore: ObservableObject {
         hasRefreshedOnce
             && hasLoadedCompliance
             && compliance.adultStatus == .unknown
-            && compliance.deletionStatus != .inProgress
-            && compliance.deletionStatus != .completed
+            && !compliance.isDeletingOrDeleted
     }
 
+    /// Under 18 with no age group, which closes the account. 13 to 17 is not blocked.
     var isUnderageBlocked: Bool {
-        effectiveAdultStatus == .selfReportedUnder18 || compliance.deletionStatus == .completed
+        (effectiveAdultStatus == .selfReportedUnder18 && effectiveAnswer?.ageGroup != .ages13To17)
+            || compliance.deletionStatus == .completed
+    }
+
+    /// Who the account is for: the server's answer, else the one given on this device that the server does not have yet.
+    /// Nil with no answer, and for a closed account.
+    var ageGroup: AgeGroup? {
+        if let unsaved = unsavedAgeAnswer { return unsaved }
+        guard let answer = effectiveAnswer else { return nil }
+        return answer.status == .attestedAdult ? .adult : answer.ageGroup
+    }
+
+    /// Votes from an account for ages 13 to 17 are never in the results other people see (project decision, 2026-12-23).
+    var isAges13To17: Bool {
+        ageGroup == .ages13To17
+    }
+
+    /// 13 to 17 was chosen, but the server holds the answer without its group (`keepingAgeGroup`): it predates ages 13 to
+    /// 17. The account stays open to read, and nothing is saved until the server has the group.
+    var isAgeGroupMissingOnServer: Bool {
+        compliance.isAges13To17 && !compliance.canWrite && !compliance.isDeletingOrDeleted
+    }
+
+    /// The email the account's waiting answer is kept under (`AdultAnswerStore`): the profile's, else the one just signed in
+    /// with. The profile has none when its attributes can't be read right after a sign-in, and the answer has to be found
+    /// all the same, or a vote would go out without it.
+    private var accountEmail: String? {
+        profile.email.trimmedNonEmpty ?? signInEmail.trimmedNonEmpty
+    }
+
+    /// The answer kept since sign-up while the server does not have it: no answer there, or 13 to 17 without its group. It
+    /// is sent again, never asked again. A group the server once confirmed and now leaves out is not sent again: an older
+    /// server gives each answer a new date, which would read as a new "under 18" on the person's other phone
+    /// (`keepingAgeGroup`).
+    var unsavedAgeAnswer: AgeGroup? {
+        guard compliance.adultStatus == .unknown || isAgeGroupMissingOnServer, !compliance.isDeletingOrDeleted else { return nil }
+        return adultAnswerStore.waitingAnswer(email: accountEmail)
+    }
+
+    /// Deletes the answer kept since sign-up once the server has said it holds one. The copy a launch starts from is not
+    /// that yet.
+    func clearSavedSignUpAnswer() {
+        guard hasLoadedCompliance, compliance.adultStatus != .unknown, !isAgeGroupMissingOnServer else { return }
+        adultAnswerStore.clear(email: accountEmail)
     }
 
     var canPerformUserWrites: Bool {
-        effectiveAdultStatus == .attestedAdult && compliance.deletionStatus != .inProgress && compliance.deletionStatus != .completed
+        guard !compliance.isDeletingOrDeleted, let answer = effectiveAnswer else { return false }
+        return answer.status == .attestedAdult || (answer.ageGroup == .ages13To17 && !isAgeGroupMissingOnServer)
     }
 
     /// The topic picker's Save (`setInitialPreferences`, `updateFollowedTopics`): every account
@@ -117,10 +163,8 @@ final class UserStore: ObservableObject {
     /// through "Where do you vote?", the tour and the first-vote topic prompt (`SignedInGate`).
     var canSaveFollowedTopics: Bool {
         if canPerformUserWrites { return true }
-        guard effectiveAdultStatus == .unknown,
-              compliance.deletionStatus != .inProgress,
-              compliance.deletionStatus != .completed else { return false }
-        return adultAnswerStore.hasPendingAnswer(email: profile.email)
+        guard effectiveAdultStatus == .unknown, !compliance.isDeletingOrDeleted else { return false }
+        return adultAnswerStore.hasPendingAnswer(email: accountEmail)
     }
 
     func refresh() async {
@@ -321,12 +365,16 @@ final class UserStore: ObservableObject {
         isLocationKnown = false
         hasLoadedPreferences = false
         isCompletingOnboarding = false
+        signInEmail = nil
     }
 
     /// Marks the store as actively refreshing before we surface a cached snapshot.
     /// This keeps downstream observers from treating cache hydration as a completed
     /// network-backed refresh and kicking off duplicate startup work.
-    func prepareForRefreshBootstrap() {
+    ///
+    /// `signInEmail` is the email this session signed in with, nil on a launch that found it signed in (`accountEmail`).
+    func prepareForRefreshBootstrap(signInEmail: String? = nil) {
+        self.signInEmail = signInEmail
         isLoading = true
         errorMessage = nil
     }
@@ -341,26 +389,24 @@ final class UserStore: ObservableObject {
         isProfileLoaded = true
         isLocationKnown = true
 
-        if let cachedAdultStatus = cachedAdultStatus(for: normalizedUserId) {
+        if let saved = savedAgeAnswer(for: normalizedUserId) {
             compliance = ComplianceSnapshot(
-                adultStatus: cachedAdultStatus,
+                adultStatus: saved.status,
                 adultMethod: nil,
-                adultStatusSetAt: nil,
+                adultStatusSetAt: saved.setAt,
                 deletionStatus: .notRequested,
-                canWrite: cachedAdultStatus == .attestedAdult
+                canWrite: saved.status == .attestedAdult || saved.ageGroup == .ages13To17,
+                ageGroup: saved.ageGroup
             )
         }
     }
 
     func refreshComplianceStatus() async {
         do {
-            compliance = try await AccountComplianceService.fetchMe()
-            hasLoadedCompliance = true
-            await persistAdultStatusIfKnown(compliance)
+            try await loadCompliance()
             #if DEBUG
             print(
                 "[UserStore] compliance refreshed: " +
-                "adultStatus=\(effectiveAdultStatus.rawValue) " +
                 "deletionStatus=\(compliance.deletionStatus.rawValue) " +
                 "canWrite=\(compliance.canWrite)"
             )
@@ -372,23 +418,50 @@ final class UserStore: ObservableObject {
         }
     }
 
-    func submitAdultAttestation(isAdult: Bool) async throws {
-        _ = try await AccountComplianceService.submitAdultAttestation(isAdult: isAdult)
-        try await confirmComplianceAfterAttestation(expectAdult: isAdult)
+    /// Reads `GET /me` into `compliance`, and returns it as the server sent it.
+    @discardableResult
+    private func loadCompliance() async throws -> ComplianceSnapshot {
+        let snapshot = try await AccountComplianceService.fetchMe()
+        let userId = await resolveCachedAdultStatusUserID()
+        compliance = keepingAgeGroup(snapshot, userId: userId)
+        hasLoadedCompliance = true
+        saveAgeAnswer(SavedAgeAnswer(compliance), userId: userId)
+        return snapshot
     }
 
-    private func confirmComplianceAfterAttestation(expectAdult: Bool) async throws {
+    /// Sends the account's age answer and waits until the server has exactly that one. Throws when it does not.
+    func submitAgeAnswer(_ answer: AgeAnswer) async throws {
+        let reply: ComplianceSnapshot
+        do {
+            reply = try await AccountComplianceService.submitAgeAnswer(answer)
+        } catch {
+            // A 409: another answer was stored first, or the account is being deleted. The screens follow what is stored.
+            if APIErrorDebug.httpStatusCode(from: error) == 409 {
+                await refreshComplianceStatus()
+            }
+            throw error
+        }
+        // What was chosen, with the date the server gave it: a server that predates ages 13 to 17 answers without the
+        // group (`keepingAgeGroup`), and an under-18 answer takes a group kept from before away.
+        if reply.adultStatus == (answer.isAdult ? .attestedAdult : .selfReportedUnder18) {
+            let given = SavedAgeAnswer(status: reply.adultStatus, ageGroup: answer.isAdult ? nil : answer.ageGroup, setAt: reply.adultStatusSetAt)
+            saveAgeAnswer(given, userId: await resolveCachedAdultStatusUserID())
+        }
+        guard answer != .group(.ages13To17) || reply.isAges13To17 else {
+            await refreshComplianceStatus()
+            throw AccountComplianceService.ServiceError.attestationNotApplied
+        }
+        try await confirmComplianceAfterAnswer(answer)
+    }
+
+    private func confirmComplianceAfterAnswer(_ answer: AgeAnswer) async throws {
         let maxAttempts = 6
         var lastError: Error?
 
         for attempt in 1...maxAttempts {
             do {
-                let snapshot = try await AccountComplianceService.fetchMe()
-                compliance = snapshot
-                hasLoadedCompliance = true
-                await persistAdultStatusIfKnown(snapshot)
-
-                if didConfirmAdultAttestation(snapshot, expectAdult: expectAdult) {
+                let stored = try await loadCompliance()
+                if Self.didSave(answer, in: stored) {
                     return
                 }
             } catch {
@@ -409,34 +482,41 @@ final class UserStore: ObservableObject {
         throw AccountComplianceService.ServiceError.attestationNotApplied
     }
 
-    private func didConfirmAdultAttestation(_ snapshot: ComplianceSnapshot, expectAdult: Bool) -> Bool {
-        if snapshot.deletionStatus == .inProgress || snapshot.deletionStatus == .completed {
-            return true
+    /// The server holds exactly `answer`, as `GET /me` sent it. Any other answer is not this one saved.
+    private static func didSave(_ answer: AgeAnswer, in stored: ComplianceSnapshot) -> Bool {
+        if stored.isDeletingOrDeleted { return true }
+        switch answer {
+        case .group(.adult): return stored.adultStatus == .attestedAdult
+        case .group(.ages13To17): return stored.isAges13To17
+        case .under18: return stored.adultStatus == .selfReportedUnder18 && stored.ageGroup == nil
         }
+    }
 
-        if expectAdult {
-            return snapshot.adultStatus == .attestedAdult || snapshot.adultStatus == .selfReportedUnder18
-        }
-
-        return snapshot.adultStatus == .selfReportedUnder18
+    /// `snapshot`, with 13 to 17 put back when the server left it out of the answer this device knows. A server that
+    /// predates ages 13 to 17 sends such an account as plain "under 18", which would close it. The answer's date tells the
+    /// two apart: the same date is the same answer, and a later one is a new answer (project decision, 2026-12-23).
+    private func keepingAgeGroup(_ snapshot: ComplianceSnapshot, userId: String?) -> ComplianceSnapshot {
+        guard snapshot.adultStatus == .selfReportedUnder18, snapshot.ageGroup == nil,
+              let setAt = snapshot.adultStatusSetAt,
+              let saved = userId.flatMap(savedAgeAnswer(for:)),
+              saved.ageGroup == .ages13To17, saved.setAt == setAt else { return snapshot }
+        var kept = snapshot
+        kept.ageGroup = .ages13To17
+        return kept
     }
 
     private var cachedAdultStatusUserID: String? {
         profile.id.trimmedNonEmpty
     }
 
-    private func cachedAdultStatus(for userId: String) -> AdultEligibilityStatus? {
-        guard let rawValue = Self.defaults.string(forKey: cachedAdultStatusKey(for: userId)) else {
-            return nil
-        }
-        return AdultEligibilityStatus(rawValue: rawValue)
+    private func savedAgeAnswer(for userId: String) -> SavedAgeAnswer? {
+        SavedAgeAnswer(stored: Self.defaults.object(forKey: cachedAdultStatusKey(for: userId)))
     }
 
-    private func persistAdultStatusIfKnown(_ snapshot: ComplianceSnapshot) async {
-        guard snapshot.adultStatus != .unknown else { return }
-        guard let userId = await resolveCachedAdultStatusUserID() else { return }
-
-        Self.defaults.set(snapshot.adultStatus.rawValue, forKey: cachedAdultStatusKey(for: userId))
+    /// Keeps `answer` for the next start. No answer leaves the copy as it is.
+    private func saveAgeAnswer(_ answer: SavedAgeAnswer, userId: String?) {
+        guard answer.status != .unknown, let userId else { return }
+        Self.defaults.set(answer.stored, forKey: cachedAdultStatusKey(for: userId))
     }
 
     private func resolveCachedAdultStatusUserID() async -> String? {
@@ -1226,6 +1306,38 @@ extension UserStore {
         guard userId != archivedFollowedMembersUserId else { return }
         archivedFollowedMembersUserId = userId
         archivedFollowedMembers = userId.map { FollowedMembersArchive.entries(userId: $0) } ?? []
+    }
+}
+
+/// The age answer `UserStore` keeps on this device for a start without a connection. The date tells a new answer from an
+/// old one.
+private struct SavedAgeAnswer: Equatable {
+    var status: AdultEligibilityStatus
+    var ageGroup: AgeGroup?
+    var setAt: String?
+
+    init(status: AdultEligibilityStatus, ageGroup: AgeGroup?, setAt: String?) {
+        self.status = status
+        self.ageGroup = ageGroup
+        self.setAt = setAt
+    }
+
+    init(_ snapshot: ComplianceSnapshot) {
+        self.init(status: snapshot.adultStatus, ageGroup: snapshot.ageGroup, setAt: snapshot.adultStatusSetAt)
+    }
+
+    /// Reads what `stored` wrote, and the status alone that apps 1.1 to 1.3 kept under the same name.
+    init?(stored: Any?) {
+        let fields = stored as? [String: String] ?? (stored as? String).map { ["status": $0] }
+        guard let fields, let status = fields["status"].flatMap(AdultEligibilityStatus.init(rawValue:)), status != .unknown else { return nil }
+        self.init(status: status, ageGroup: fields["ageGroup"].flatMap(AgeGroup.init(rawValue:)), setAt: fields["setAt"])
+    }
+
+    var stored: [String: String] {
+        var fields = ["status": status.rawValue]
+        fields["ageGroup"] = ageGroup?.rawValue
+        fields["setAt"] = setAt
+        return fields
     }
 }
 

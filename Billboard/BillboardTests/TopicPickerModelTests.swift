@@ -236,7 +236,7 @@ final class TopicPickerModelTests: XCTestCase {
     func testTopicsSaveWhileTheSignUpAgeAnswerWaitsToBeResent() async throws {
         let email = "pending-\(UUID().uuidString)@example.com"
         let answers = makeAdultAnswerStore()
-        answers.saveAdultAnswer(email: email)
+        answers.save(.adult, email: email)
         let preferences = StaticPreferencesService(items: [])
         let store = await makeStore(preferences: preferences, adultStatus: "unknown", email: email, adultAnswers: answers)
         XCTAssertFalse(store.canPerformUserWrites, "precondition: the age answer has not reached the server")
@@ -267,7 +267,7 @@ final class TopicPickerModelTests: XCTestCase {
         }
 
         let underage = await makeStore(preferences: preferences, adultStatus: "self_reported_under18", email: email, adultAnswers: answers)
-        answers.saveAdultAnswer(email: email)
+        answers.save(.adult, email: email)
         XCTAssertFalse(underage.canSaveFollowedTopics, "the server refuses an under-18 account")
     }
 
