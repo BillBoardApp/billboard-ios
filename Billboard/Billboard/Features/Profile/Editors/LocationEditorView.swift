@@ -42,6 +42,9 @@ struct LocationEditorResult: Equatable {
 /// "Where do you vote?" (spec D 2.5.3): one screen to set the district, by address (verified) or by
 /// picking it (not verified). Shared by first-run setup (`LocationSetupView`) and Profile's Change.
 ///
+/// An account for ages 13 to 17 is never asked for its address (project decision, 2026-12-23): for it the screen is "Who
+/// represents you?", with the state and district list alone, and nothing about verified or national results.
+///
 /// Hosts wrap it in a `NavigationStack`. In `.profile` it shows a Cancel button and dismisses itself
 /// after `onDone`; in `.setup` it ends at Continue, which follows the representatives, or at "Skip for now".
 struct LocationEditorView: View {
@@ -124,6 +127,10 @@ struct LocationEditorView: View {
     static let skipTitle = "Skip for now"
     /// Over Skip for now: what skipping means, read before the button is reached.
     static let skipNote = "You can add your address later in Profile. Until you do, your votes count only in national results."
+    /// The screen's words in an account for ages 13 to 17. Approved word for word.
+    static let ages13To17Title = "Who represents you?"
+    static let ages13To17Intro = "Choose your state and district to see who represents you. We don't ask for your address."
+    static let ages13To17SkipNote = "You can add this later in Profile."
     /// Choose your district's help link (UX-39j, approved 2026-11-23): house.gov's Find Your Representative, which
     /// finds the district and its member from an address or ZIP code. Checked 2026-12-03: it answers at this address
     /// with no redirect.
@@ -148,7 +155,20 @@ struct LocationEditorView: View {
     /// Failed follows so far: each failure's line is a new view, said again even when Try again fails at once.
     @State private var followFailureCount = 0
     @State private var hasPrefilled = false
+    /// The account's age answer was looked for as the editor opened, because nothing had read it yet.
+    @State private var hasLookedForAge = false
     @FocusState private var focusedField: Field?
+
+    /// Read as the screen draws: the account's age answer can also change on another phone, and the address form goes then.
+    private var asksForAddress: Bool {
+        userStore.locationAsk == .address
+    }
+
+    /// The age answer decides what the form asks for, so the form waits while it is read. When it can't be, the form asks for
+    /// a state and district (`UserStore.locationAsk`).
+    private var waitsForAge: Bool {
+        userStore.isAgeNotRead && !hasLookedForAge
+    }
 
     private var districtChoices: [DistrictChoice] {
         guard let stateCode = form.stateCode else { return [] }
@@ -162,6 +182,7 @@ struct LocationEditorView: View {
                     LocationSavedPanel(
                         result: savedResult,
                         context: context,
+                        showsVerification: asksForAddress,
                         followState: followState,
                         followFailure: userStore.saveFailure,
                         unfollowedRepresentativeCount: unfollowedRepresentativeIDs(savedResult).count,
@@ -174,9 +195,14 @@ struct LocationEditorView: View {
                             dismiss()
                         }
                     )
+                } else if waitsForAge {
+                    ProgressView()
+                        .tint(BillboardColors.interactive)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .accessibilityIdentifier("location.reading")
                 } else {
                     intro
-                    switch mode {
+                    switch asksForAddress ? mode : .chooseDistrict {
                     case .address:
                         addressForm
                     case .chooseDistrict:
@@ -219,6 +245,10 @@ struct LocationEditorView: View {
         }
         .interactiveDismissDisabled(isBusy || (context == .profile && savedResult != nil))
         .task {
+            if waitsForAge {
+                await userStore.refreshComplianceStatus()
+                hasLookedForAge = true
+            }
             prefillIfNeeded()
             await loadManifest()
         }
@@ -230,14 +260,14 @@ struct LocationEditorView: View {
         VStack(alignment: .leading, spacing: BillboardStyle.Space.s) {
             // In Profile the navigation bar carries the title.
             if context == .setup {
-                Text("Where do you vote?")
+                Text(asksForAddress ? "Where do you vote?" : Self.ages13To17Title)
                     .textRole(.title)
                     .foregroundStyle(BillboardColors.primaryText)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
             }
 
-            Text("We use your address to find your district and your representatives.")
+            Text(asksForAddress ? "We use your address to find your district and your representatives." : Self.ages13To17Intro)
                 .textRole(.body)
                 .foregroundStyle(BillboardColors.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
@@ -369,10 +399,12 @@ struct LocationEditorView: View {
 
             findDistrictLink
 
-            Text(Self.chosenDistrictNote)
-                .textRole(.caption)
-                .foregroundStyle(BillboardColors.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
+            if asksForAddress {
+                Text(Self.chosenDistrictNote)
+                    .textRole(.caption)
+                    .foregroundStyle(BillboardColors.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             BBActionButton(
                 title: "Continue",
@@ -386,16 +418,18 @@ struct LocationEditorView: View {
 
             errorText
 
-            Button("Use my address instead") {
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    errorMessage = nil
-                    mode = .address
+            if asksForAddress {
+                Button("Use my address instead") {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        errorMessage = nil
+                        mode = .address
+                    }
                 }
+                .buttonStyle(BillboardButtonStyle(kind: .textLink))
+                .frame(maxWidth: .infinity)
+                .disabled(isBusy)
+                .accessibilityIdentifier("location.useAddress")
             }
-            .buttonStyle(BillboardButtonStyle(kind: .textLink))
-            .frame(maxWidth: .infinity)
-            .disabled(isBusy)
-            .accessibilityIdentifier("location.useAddress")
         }
     }
 
@@ -435,7 +469,7 @@ struct LocationEditorView: View {
     /// "Skip for now" under its note, on a 44 pt row of its own so its target stays clear of Sign out's.
     private func skipForNow(_ onSkip: @escaping () -> Void) -> some View {
         VStack(alignment: .leading, spacing: BillboardStyle.Space.s) {
-            Text(Self.skipNote)
+            Text(asksForAddress ? Self.skipNote : Self.ages13To17SkipNote)
                 .textRole(.caption)
                 .foregroundStyle(BillboardColors.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
@@ -486,7 +520,7 @@ struct LocationEditorView: View {
             form.state = stateCode
             form.district = DistrictPickerModel.normalizedDistrict(profile.district, state: stateCode) ?? ""
         }
-        if let draft = VerificationAddressStore.load(userId: profile.id.trimmedNonEmpty) {
+        if asksForAddress, let draft = VerificationAddressStore.load(userId: profile.id.trimmedNonEmpty) {
             form.line1 = draft.line1
             form.line2 = draft.line2 ?? ""
             form.city = draft.city
@@ -515,7 +549,7 @@ struct LocationEditorView: View {
     }
 
     private func findDistrict() async {
-        guard form.canFindDistrict, let stateCode = form.stateCode, !isBusy else { return }
+        guard asksForAddress, form.canFindDistrict, let stateCode = form.stateCode, !isBusy else { return }
         focusedField = nil
         errorMessage = nil
         isBusy = true
@@ -665,6 +699,10 @@ struct LocationEditorView: View {
 struct LocationSavedPanel: View {
     let result: LocationEditorResult
     let context: LocationEditorView.Context
+    /// The stamp, the address-cap notice and "Found from your address.": not in an account for ages 13 to 17, also when it
+    /// became one while an address was being looked up. The notice would say that its votes count (project decision,
+    /// 2026-12-23).
+    var showsVerification = true
     let followState: LocationEditorView.FollowState
     /// The words for a failed follow while the account's age answer waits (`UserStore.saveFailure(_:)`).
     var followFailure: (String) -> String = { $0 }
@@ -712,7 +750,7 @@ struct LocationSavedPanel: View {
     /// The line under the stamp: how the district was set. The address cap has its own notice.
     var statusNote: String? {
         if result.isAddressCapped { return nil }
-        if result.isVerified { return "Found from your address." }
+        if showsVerification, result.isVerified { return "Found from your address." }
         return result.method == .chosenDistrict ? "You chose this district." : nil
     }
 
@@ -729,10 +767,12 @@ struct LocationSavedPanel: View {
                     // Said as the panel replaces the form, queued after the button's own label change (UX-45).
                     .announcesToVoiceOver(Self.spokenHeadline(state: result.state, district: result.district))
 
-                StatusStamp(result.isVerified ? .verified : .notVerified)
-                    .padding(.top, BillboardStyle.Space.xs)
+                if showsVerification {
+                    StatusStamp(result.isVerified ? .verified : .notVerified)
+                        .padding(.top, BillboardStyle.Space.xs)
+                }
 
-                if result.isAddressCapped {
+                if showsVerification, result.isAddressCapped {
                     RecordNoticeText(LocationEditorView.addressCappedMessage)
                         .accessibilityIdentifier("location.success.capped")
                 } else if let statusNote {

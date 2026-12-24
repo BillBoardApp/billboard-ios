@@ -106,11 +106,11 @@ enum VoteResultsFormatting {
     static let mapTitle = "Map: verified voters"
     static let infoTitle = "About these results"
     // The info sheet's lines (spec D 2.2, 4.44): each row's name is set in bold before its line.
-    static let infoEveryoneText = "counts every Billboard user who voted."
+    static let infoEveryoneText = "counts every Billboard user who voted, except under-18 accounts."
     /// Verified voters entered an address that matched a district; nothing confirms it is their home
     /// (feature review N1).
     static let infoVerifiedText = "entered an address that matched a district."
-    static let infoOnceText = "Each person's vote counts once."
+    static let infoOnceText = "No vote counts more than once."
     static let infoLocalText = "State, district and map results include verified voters only, because only their location is checked."
     /// The floor (UX-34): "Results open at 5 Yea or Nay votes. …". It says only what the floor does: it never
     /// promises that no one can work out a vote, because a floor cannot keep that promise (a unanimous 5 shows how
@@ -131,11 +131,13 @@ enum VoteResultsFormatting {
     }
     static let addressForStateText = "Add your address in Profile to see your state"
     static let addressForDistrictText = "Add your address in Profile to see your district"
+    /// Under Results in an account for ages 13 to 17, before a vote too (project decision, 2026-12-23).
+    static let ages13To17Text = "Your votes are saved for you. They aren't counted in these results."
 
-    /// The prompt for a local line without an address (`LocalLine.needsAddress`): "See your state and
+    /// The prompt for a local line without a location (`LocalLine.needsAddress`): "See your state and
     /// district" without a state, "See your district" with a state and no district.
-    static func needsAddressPrompt(_ text: String) -> String {
-        text == addressForDistrictText ? seeDistrictText : seeStateAndDistrictText
+    static func needsAddressPrompt(_ text: String, ask: LocationAsk = .address) -> String {
+        text == ask.toSeeYourDistrict ? seeDistrictText : seeStateAndDistrictText
     }
 
     /// The map's help line: "Tap a state to see its result. Your state has a dashed outline."
@@ -247,7 +249,7 @@ enum VoteResultsFormatting {
         }
     }
 
-    /// The user's state or district line: verified voters' result, or the prompt to add an address.
+    /// The user's state or district line: verified voters' result, or the prompt to add an address (`LocationAsk`).
     /// `title` prints the place as a code ("Verified voters in VA-11"); `spokenTitle` is what VoiceOver
     /// reads, the place in the one spoken form ("Verified voters in Virginia's 11th district"; project
     /// decision of 2026-10-21).
@@ -316,7 +318,8 @@ enum VoteResultsFormatting {
     static func summary(
         for stats: BillStatsService.BillStats,
         userStateCode: String,
-        userDistrictValue: String
+        userDistrictValue: String,
+        ask: LocationAsk = .address
     ) -> Summary {
         let comparison = stats.resolvedComparison
         let floor = comparison.minDecisionVotes
@@ -338,7 +341,7 @@ enum VoteResultsFormatting {
             )
             let district = userDistrictValue.trimmingCharacters(in: .whitespacesAndNewlines)
             if district.isEmpty {
-                districtLine = .needsAddress(addressForDistrictText)
+                districtLine = .needsAddress(ask.toSeeYourDistrict)
             } else {
                 districtLine = .result(
                     title: "\(verifiedTitle) in \(districtLabel(stateCode: state, district: district))",
@@ -347,7 +350,7 @@ enum VoteResultsFormatting {
                 )
             }
         } else {
-            stateLine = .needsAddress(addressForStateText)
+            stateLine = .needsAddress(ask.toSeeYourState)
         }
 
         return Summary(

@@ -581,6 +581,29 @@ final class BillVoteBarModelTests: XCTestCase {
         XCTAssertEqual(held.dialogResult(ofTapping: .abstain), .vote(.abstain))
     }
 
+    /// A vote that isn't counted in results can be cast again with the same choice, so that it counts (project decision,
+    /// 2026-12-23), from the buttons and from the dialog. Any other vote is left as it is.
+    func testTheSameChoiceIsCastAgainOnAVoteThatIsNotCounted() {
+        for choice in VoteChoice.allCases {
+            let notCounted = BillVoteBarModel(mode: .full, choice: choice, isChanging: true, isVoteNotCounted: true)
+            XCTAssertEqual(notCounted.result(ofTapping: choice), .vote(choice))
+            XCTAssertEqual(notCounted.dialogResult(ofTapping: choice), .vote(choice))
+            let counted = BillVoteBarModel(mode: .full, choice: choice, isChanging: true)
+            XCTAssertEqual(counted.result(ofTapping: choice), .collapse)
+            XCTAssertEqual(counted.dialogResult(ofTapping: choice), .collapse)
+        }
+    }
+
+    /// The coach mark at the accessibility sizes ends with the privacy line, so it has the account's own.
+    func testTheCoachMarkInAnAccountForAges13To17() {
+        let model = BillVoteBarModel(mode: .full, choice: nil, isAges13To17: true)
+        XCTAssertEqual(
+            model.yourVoteRows(in: .accessibility, refusal: nil, showsCoachMark: true).coachMark,
+            "Tap Vote to choose Yea, Nay or Abstain. You can change it later. Your vote is saved in your account. Other people never see it, and it isn't counted in results."
+        )
+        XCTAssertEqual(model.yourVoteRows(in: .extraLarge, refusal: nil, showsCoachMark: true).coachMark, BillVoteBarModel.coachMarkText)
+    }
+
     /// Every control is `max(50, line height + 2 × 12)`: 50 pt at the default size, growing with the label
     /// (about 69 pt at AX3, about 85 at AX5 by the spec's table; `UIFontMetrics` ends about 10% under it).
     func testControlHeightsComeFromTheLabel() {

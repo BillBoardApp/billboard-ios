@@ -112,6 +112,30 @@ final class ProfileModelTests: XCTestCase {
         XCTAssertEqual(stateOnly.line, "VA")
     }
 
+    /// An account for ages 13 to 17 (project decision, 2026-12-23) shows its district alone, whatever the server says of an
+    /// address from before: no stamp, nothing about who chose it, and never the notice about an address at its limit.
+    func testWhereYouVoteInAnAccountForAges13To17() {
+        let statuses: [DistrictVerificationStatus?] = [
+            nil,
+            status(verified: true, status: "verified", method: "address_geocode"),
+            status(verified: false, status: "self_attested", method: "manual_state_district"),
+            status(verified: false, method: DistrictVerificationStatus.methodAddressCapped, limitReason: "address_limit")
+        ]
+        for status in statuses {
+            for isLoading in [true, false] {
+                let summary = WhereYouVoteSummary.make(state: "VA", district: "11", status: status, isLoading: isLoading, locationAsk: .stateAndDistrict)
+                XCTAssertEqual(summary.line, "VA-11")
+                XCTAssertEqual(summary.accessibilityText, "Virginia's 11th district")
+                XCTAssertNil(summary.stamp)
+                XCTAssertNil(summary.stampNote)
+                XCTAssertNil(summary.note)
+            }
+        }
+        let missing = WhereYouVoteSummary.make(state: "", district: "", status: nil, isLoading: false, locationAsk: .stateAndDistrict)
+        XCTAssertEqual(missing.line, "Choose your state and district to see your representatives.")
+        XCTAssertEqual(missing.accessibilityText, missing.line)
+    }
+
     // MARK: - Topics you follow
 
     func testTopicsUseCurrentNamesAndAreDeduplicated() {

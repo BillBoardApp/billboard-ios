@@ -177,7 +177,7 @@ final class BillVoteStore: ObservableObject {
     /// - Single network call (no N+1) assuming backend supports batch endpoint.
     /// - `revalidateNotVoted` (bill detail, INT-11) also fetches a bill cached as not voted, so a vote
     ///   made on another device, or before a reinstall, unlocks Results on open. A cached vote row,
-    ///   Abstain included, is not fetched again.
+    ///   Abstain included, is not fetched again, unless it isn't counted in results and could be by now.
     /// - Returns the error message (also set as `lastError`) when the read failed, else nil: nothing to
     ///   read, read, or cancelled.
     @discardableResult
@@ -196,7 +196,7 @@ final class BillVoteStore: ObservableObject {
         for id in cleaned {
             let cached = cache.getState(for: id)
             statesByBillId[id] = Self.normalizeState(cached)
-            if Self.needsFetch(cached, revalidateNotVoted: revalidateNotVoted) || unsavedVotes[id] != nil, unconfirmedVotes[id] == nil {
+            if needsFetch(cached, for: id, revalidateNotVoted: revalidateNotVoted) || unsavedVotes[id] != nil, unconfirmedVotes[id] == nil {
                 missing.append(id)
             }
         }
@@ -276,7 +276,7 @@ final class BillVoteStore: ObservableObject {
 
         let cached = cache.getState(for: cleaned)
         statesByBillId[cleaned] = Self.normalizeState(cached)
-        guard Self.needsFetch(cached, revalidateNotVoted: revalidateNotVoted) || unsavedVotes[cleaned] != nil,
+        guard needsFetch(cached, for: cleaned, revalidateNotVoted: revalidateNotVoted) || unsavedVotes[cleaned] != nil,
               unconfirmedVotes[cleaned] == nil else { return nil }
 
         #if DEBUG
@@ -350,24 +350,27 @@ final class BillVoteStore: ObservableObject {
     /// answer can take the account's votes out of results on the server, so the rows held here may say the wrong thing:
     /// they go, and are read again (project decision, 2026-12-23). A row that cannot be read now is read when its bill
     /// opens. A vote being sent or not saved yet stays, with how it was cast.
+    ///
+    /// The first answer this app hears of is an old one for most accounts, given before their rows were read, and those
+    /// stand. Rows read before it go too: an app before 1.4 left them, and the account answered again since.
     func followAgeAnswer(setAt: String?) async {
         guard let setAt, setAt != cache.ageAnswerSetAt, cache.isAccountStillHere else { return }
-        let isFirstAnswer = cache.ageAnswerSetAt == nil
+        let answeredAt = cache.ageAnswerSetAt == nil ? FlexibleISO8601.parse(setAt) : nil
         cache.setAgeAnswer(setAt: setAt)
-        guard !isFirstAnswer else { return }
-        let removed = cache.removeVotedRows(except: Set(cache.unsavedVotes.keys).union(unconfirmedVotes.keys))
+        let removed = cache.removeVotedRows(readBefore: answeredAt, except: Set(cache.unsavedVotes.keys).union(unconfirmedVotes.keys))
         guard !removed.isEmpty else { return }
         for guid in removed { statesByBillId.removeValue(forKey: guid) }
         await refreshVotes(for: removed)
     }
 
-    /// A cached state that `fetchVotes` and `fetchVoteIfNeeded` read from the server: unknown, or not voted
-    /// when revalidating. `cached` is the raw cache state, in which an Abstain row is `.voted(.abstain)`.
-    private static func needsFetch(_ cached: VoteState, revalidateNotVoted: Bool) -> Bool {
+    /// A cached state that `fetchVotes` and `fetchVoteIfNeeded` read from the server: unknown, or when revalidating not
+    /// voted, or a vote that isn't counted in results in an account whose votes may be: it can have been cast again on
+    /// another device. `cached` is the raw cache state, in which an Abstain row is `.voted(.abstain)`.
+    private func needsFetch(_ cached: VoteState, for billId: String, revalidateNotVoted: Bool) -> Bool {
         switch cached {
         case .unknown: return true
         case .notVoted: return revalidateNotVoted
-        case .voted: return false
+        case .voted: return revalidateNotVoted && !isHeldVoteCounted(for: billId) && accountVotesMayCount()
         }
     }
 
@@ -837,6 +840,12 @@ final class BillVoteStore: ObservableObject {
         let cleaned = billId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return nil }
         return cache.votedRow(for: cleaned)?.votedAt
+    }
+
+    /// Whether results other people see may count the vote row held for a bill. True with no row, or one whose server sent
+    /// no mark. Like a vote, it is published with `statesByBillId`.
+    func isHeldVoteCounted(for billId: String) -> Bool {
+        BillsStore.trimmedOrNil(billId).flatMap { cache.votedRow(for: $0) }?.countedInResults ?? true
     }
 
     /// The group's vote under the vote matrix, from this store's rows on the member guids.

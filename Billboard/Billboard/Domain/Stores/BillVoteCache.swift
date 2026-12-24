@@ -192,10 +192,11 @@ final class BillVoteCache {
         defaults.set(setAt, forKey: Self.ageAnswerKey(for: key))
     }
 
-    /// Removes every vote row but those on `kept`, and returns the bills they were for.
-    func removeVotedRows(except kept: Set<String>) -> [String] {
+    /// Removes the vote rows read (or cast here) before `date`, or every one when it is nil, but those on `kept`, and
+    /// returns the bills they were for.
+    func removeVotedRows(readBefore date: Date? = nil, except kept: Set<String>) -> [String] {
         let removed = entries.compactMap { billId, entry -> String? in
-            guard case .voted = entry, !kept.contains(billId) else { return nil }
+            guard case .voted(let row) = entry, !kept.contains(billId), date.map({ row.cachedAt < $0 }) ?? true else { return nil }
             return billId
         }
         for billId in removed { entries.removeValue(forKey: billId) }

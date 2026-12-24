@@ -44,6 +44,11 @@ struct BillVoteBarModel: Equatable {
     /// A tap on Abstain then records it again, which also dismisses the bill here, instead of only
     /// closing the buttons.
     var recordsHeldAbstain: Bool = false
+    /// The shown vote isn't counted in results, and one cast now would be (project decision, 2026-12-23). A tap on the same
+    /// choice then casts it again, so that it counts, instead of only closing the buttons.
+    var isVoteNotCounted: Bool = false
+    /// An account for ages 13 to 17, for the privacy line that ends the coach mark at the accessibility sizes.
+    var isAges13To17: Bool = false
 
     // MARK: Copy and identifiers
 
@@ -95,15 +100,20 @@ struct BillVoteBarModel: Equatable {
     }
 
     func result(ofTapping tapped: VoteChoice) -> TapResult {
-        if isChanging, tapped == choice, !(tapped == .abstain && recordsHeldAbstain) { return .collapse }
+        if isChanging, tapped == choice, !recordsAgain(tapped) { return .collapse }
         return .vote(tapped)
     }
 
     /// A choice in the "Your vote" dialog (the one Vote button at the accessibility sizes): the current vote,
     /// "Yea (your vote)", writes nothing, as tapping it while changing; any other choice is recorded.
     func dialogResult(ofTapping tapped: VoteChoice) -> TapResult {
-        if tapped == choice, !(tapped == .abstain && recordsHeldAbstain) { return .collapse }
+        if tapped == choice, !recordsAgain(tapped) { return .collapse }
         return .vote(tapped)
+    }
+
+    /// `choice`, the current vote, is recorded again when tapped.
+    private func recordsAgain(_ choice: VoteChoice) -> Bool {
+        isVoteNotCounted || (choice == .abstain && recordsHeldAbstain)
     }
 
     /// The vote the bar and Your vote show: the choice made on this screen, else the counted Yea or
@@ -225,8 +235,10 @@ extension BillVoteBarModel {
     static let currentVoteLine = "Your vote"
     /// The coach mark at the accessibility sizes, where the panel holds one Vote button (spec 3.10.1), then who can
     /// see a vote (UX-44). It is a row of Your vote there, which then leaves out its own line with those words.
-    static let accessibilityCoachMarkText = "Tap Vote to choose Yea, Nay or Abstain. You can change it later. "
-        + BillYourVoteSection.privacyText
+    static let accessibilityCoachMarkText = accessibilityCoachMarkText(isAges13To17: false)
+    static func accessibilityCoachMarkText(isAges13To17: Bool) -> String {
+        "Tap Vote to choose Yea, Nay or Abstain. You can change it later. " + BillYourVoteSection.privacyText(isAges13To17: isAges13To17)
+    }
     /// The one button at the accessibility sizes while the vote is checked.
     static let checkingTitle = "Checking…"
     static let compactHint = "Choose Yea, Nay or Abstain"
@@ -358,7 +370,7 @@ extension BillVoteBarModel {
             rows.caption = Self.updatedCaption
         }
         if showsCoachMark {
-            rows.coachMark = sizeClass == .accessibility ? Self.accessibilityCoachMarkText : Self.coachMarkText
+            rows.coachMark = sizeClass == .accessibility ? Self.accessibilityCoachMarkText(isAges13To17: isAges13To17) : Self.coachMarkText
         }
         if sizeClass == .accessibility {
             rows.stamp = choice

@@ -15,6 +15,12 @@ enum NotificationKind: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
+    /// The kinds an account can turn on or off. The server sends the Sunday push only to people 18 or older, so an account
+    /// for ages 13 to 17 has no switch for it (project decision, 2026-12-23).
+    static func offered(isAges13To17: Bool) -> [NotificationKind] {
+        allCases.filter { !isAges13To17 || $0 != .weeklyBrief }
+    }
+
     var title: String {
         switch self {
         case .newBills: return "New bills"
@@ -127,6 +133,7 @@ extension NotificationsSectionModel {
 /// last (UX-28 B). Switches in `controlOn`. An error under the slip in `danger` with `exclamationmark.circle`.
 struct NotificationsSectionContent: View {
     let model: NotificationsSectionModel
+    var kinds = NotificationKind.allCases
     let errorMessage: String?
     let onSetMaster: (Bool) -> Void
     let onSetKind: (NotificationKind, Bool) -> Void
@@ -153,7 +160,7 @@ struct NotificationsSectionContent: View {
                 .accessibilityIdentifier("profile.notifications.master")
                 .modifier(NotificationRowInsets())
 
-                ForEach(NotificationKind.allCases) { kind in
+                ForEach(kinds) { kind in
                     HairlineRule()
                         .padding(.leading, Self.kindIndent)
                     ProfileToggleRow(
@@ -259,6 +266,7 @@ struct NotificationsSection: View {
     var body: some View {
         NotificationsSectionContent(
             model: model,
+            kinds: NotificationKind.offered(isAges13To17: userStore.isAges13To17),
             errorMessage: store.errorMessage,
             onSetMaster: setNotificationsEnabled,
             onSetKind: setKind,

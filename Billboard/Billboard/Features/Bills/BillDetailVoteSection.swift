@@ -52,6 +52,12 @@ struct BillYourVoteSection: View {
     /// Under the Watch row after a toggle's save failed and the watch was put back (UX-48), said to VoiceOver when it
     /// appears.
     var watchError: String? = nil
+    /// An account for ages 13 to 17, whose votes are never counted in results: the privacy line and the reasons' hint say
+    /// so (project decision, 2026-12-23).
+    var isAges13To17 = false
+    /// The shown vote isn't counted in results, and one cast again would be: an account for people 18 or older holds a
+    /// vote from before it was one. The line under the vote says so.
+    var isVoteNotCounted = false
     /// For a companion group (APPF-23): "These bills have identical text. Your vote counts once for both."
     var companionCaption: String?
     /// For a companion group whose members hold different votes (APPF-23): which one counts.
@@ -81,6 +87,15 @@ struct BillYourVoteSection: View {
     /// approved 2026-11-19). Reasons and an Abstain had privacy lines of their own and the vote itself had none,
     /// which suggested it was not private. It names no minimum count.
     static let privacyText = "Your vote is never shown with your name. Others see only combined results."
+    /// The same line in an account for ages 13 to 17. Approved word for word, as `notCountedText` is.
+    static let ages13To17PrivacyText = "Your vote is saved in your account. Other people never see it, and it isn't counted in results."
+    /// Under a vote that isn't counted, in an account for people 18 or older.
+    static let notCountedText = "This vote isn't counted in results. To count it, tap Change and vote again. You can keep the same choice."
+    static let notCountedIdentifier = "bill.vote.notCounted"
+
+    static func privacyText(isAges13To17: Bool) -> String {
+        isAges13To17 ? ages13To17PrivacyText : privacyText
+    }
     static let checkingText = "Checking your vote…"
     /// The section's scroll anchor: after a vote made on the page, its title goes to the top (spec 3.13).
     static let anchorID = "bill.yourVote"
@@ -94,6 +109,16 @@ struct BillYourVoteSection: View {
             VStack(alignment: .leading, spacing: BillboardStyle.Space.m) {
                 movedRowsView
 
+                // Under the stamp where it is a row here (the accessibility sizes), else first: the panel shows the vote.
+                if isVoteNotCounted {
+                    Text(Self.notCountedText)
+                        .textRole(.body)
+                        .foregroundStyle(BillboardColors.secondaryText)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier(Self.notCountedIdentifier)
+                }
+
                 if let line = standing.text {
                     Text(line)
                         .textRole(.body)
@@ -103,7 +128,7 @@ struct BillYourVoteSection: View {
                 }
 
                 if showsPrivacyLine {
-                    Text(Self.privacyText)
+                    Text(Self.privacyText(isAges13To17: isAges13To17))
                         .textRole(.caption)
                         .foregroundStyle(BillboardColors.secondaryText)
                         .multilineTextAlignment(.leading)
@@ -136,6 +161,7 @@ struct BillYourVoteSection: View {
                             selectedReasons: selectedReasons,
                             voteType: reasonVoteType,
                             order: reasonOrder,
+                            isVoteCounted: !isAges13To17 && !isVoteNotCounted,
                             onToggle: onToggleReason
                         )
                         .padding(.top, Self.reasonsRuleSpacing.below)
@@ -150,7 +176,7 @@ struct BillYourVoteSection: View {
     /// ends with the same words (at the accessibility sizes, `BillVoteBarModel.accessibilityCoachMarkText`), so the
     /// section never says them twice.
     private var showsPrivacyLine: Bool {
-        standing == .notVoted && movedRows.coachMark?.hasSuffix(Self.privacyText) != true
+        standing == .notVoted && movedRows.coachMark?.hasSuffix(Self.privacyText(isAges13To17: isAges13To17)) != true
     }
 
     /// The panel's rows, as slips of their own, then the full stamp.
@@ -246,6 +272,8 @@ struct VoteReasonPicker: View {
     let voteType: VoteType?
     /// The reasons offered, in the person's order (`VoteReasonOrder.order(for:seed:)`).
     let order: [VoteReason]
+    /// Results may count the vote, and its reasons with it. False for one that is never counted.
+    var isVoteCounted = true
     let onToggle: (VoteReason) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -302,12 +330,16 @@ struct VoteReasonPicker: View {
     static let hint = "Choose up to \(VoteReason.maxSelections) reasons. They're shown only as anonymous counts of "
         + "\(shownReasonMinimum) or more. You can skip this."
 
+    /// The same for a vote that isn't counted: its reasons are in no count either (project decision, 2026-12-23).
+    static let notCountedHint = "Choose up to \(VoteReason.maxSelections) reasons. They're saved for you. You can skip this."
+
     /// After an Abstain: the server counts only a Yea's or a Nay's reasons in Why people voted. "Your reason", so it
     /// is not read as the Abstain itself being hidden: Abstains are counted (a project decision of 2026-11-23).
     static let abstainHint = "Your reason isn't shown to other people. You can skip this."
 
-    static func hint(for voteType: VoteType?) -> String {
-        voteType == .abstain ? abstainHint : hint
+    static func hint(for voteType: VoteType?, isVoteCounted: Bool = true) -> String {
+        if voteType == .abstain { return abstainHint }
+        return isVoteCounted ? hint : notCountedHint
     }
 
     var body: some View {
@@ -328,7 +360,7 @@ struct VoteReasonPicker: View {
                 titleText
             }
 
-            Text(Self.hint(for: voteType))
+            Text(Self.hint(for: voteType, isVoteCounted: isVoteCounted))
                 .textRole(.caption)
                 .foregroundStyle(BillboardColors.secondaryText)
                 .multilineTextAlignment(.leading)

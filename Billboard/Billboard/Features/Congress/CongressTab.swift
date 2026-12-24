@@ -211,6 +211,7 @@ struct CongressTab: View {
                     isLoadingMembers: isLoadingMembers,
                     totalMemberCount: manifest.count,
                     userState: userStore.profile.state,
+                    locationAsk: userStore.locationAsk,
                     onAddAddress: { requestLocationEditor() }
                 )
 
@@ -476,6 +477,7 @@ struct CongressMemberSearchSection: View {
     let isLoadingMembers: Bool
     let totalMemberCount: Int
     let userState: String
+    var locationAsk: LocationAsk = .address
     let onAddAddress: () -> Void
 
     @FocusState private var isSearchFocused: Bool
@@ -501,6 +503,7 @@ struct CongressMemberSearchSection: View {
                 followedMemberIDs: followedMemberIDs,
                 hasUserState: hasUserState,
                 isLoadingMembers: isLoadingMembers,
+                locationAsk: locationAsk,
                 onAddAddress: onAddAddress
             )
 
@@ -571,6 +574,7 @@ struct CongressMemberSearchResults: View {
     let followedMemberIDs: Set<String>
     let hasUserState: Bool
     let isLoadingMembers: Bool
+    var locationAsk: LocationAsk = .address
     let onAddAddress: () -> Void
 
     var body: some View {
@@ -579,8 +583,8 @@ struct CongressMemberSearchResults: View {
         } else if filter == .myState && !hasUserState {
             RecordNotice(
                 .nothingYet,
-                title: "Add your address to see the members from your state.",
-                action: .init(title: "Add address", accessibilityIdentifier: "congress.search.addAddress", perform: onAddAddress)
+                title: locationAsk.toSeeMembersFromYourState,
+                action: .init(title: locationAsk.congressButtonTitle, accessibilityIdentifier: "congress.search.addAddress", perform: onAddAddress)
             )
         } else if let results {
             if results.members.isEmpty {

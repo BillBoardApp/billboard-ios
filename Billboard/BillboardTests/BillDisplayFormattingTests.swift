@@ -234,6 +234,15 @@ final class BillDisplayFormattingTests: XCTestCase {
             BillDisplayFormatting.companionVoteCaption(memberCount: 2, isIdentical: true),
             "These bills have identical text. Your vote counts once for both."
         )
+        // A vote that isn't counted in results (project decision, 2026-12-23): only what the bills are.
+        XCTAssertEqual(
+            BillDisplayFormatting.companionVoteCaption(memberCount: 2, isIdentical: true, isVoteCounted: false),
+            "These bills have identical text."
+        )
+        XCTAssertEqual(
+            BillDisplayFormatting.companionVoteCaption(memberCount: 3, isIdentical: false, isVoteCounted: false),
+            "These bills are companion bills."
+        )
 
         XCTAssertEqual(
             BillDisplayFormatting.combinedVotesCaption(companionBillIds: ["BILLS-119hr900", "BILLS-119s456"]),
@@ -269,6 +278,13 @@ final class BillDisplayFormattingTests: XCTestCase {
                 otherGuid: "BILLS-119s456", otherVote: .yea
             ),
             "Before these were combined you also voted Yea on S. 456. Your abstention on H.R. 900 is the one that counts."
+        )
+        XCTAssertEqual(
+            BillDisplayFormatting.companionConflictNote(
+                countedGuid: "BILLS-119hr900", countedVote: .yea,
+                otherGuid: "BILLS-119s456", otherVote: .nay, isVoteCounted: false
+            ),
+            "Before these were combined you also voted Nay on S. 456."
         )
     }
 

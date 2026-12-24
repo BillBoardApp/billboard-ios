@@ -15,13 +15,16 @@ struct WhereYouVoteSummary: Equatable {
         /// The address geocoded but already has the most verified accounts allowed (C2 INT-03).
         case addressCapped
         case notVerified
-        /// The status could not be loaded; only the district is shown.
+        /// The status could not be loaded, or the account is for ages 13 to 17, which has no address to check; only the
+        /// district is shown.
         case unavailable
     }
 
     /// "VA-11", "AK at-large", or nil when the profile has no state.
     let locationLabel: String?
     let verification: Verification
+    /// What the section asks for without a location.
+    var locationAsk: LocationAsk = .address
 
     static let missingLocationText = "Add your address to see your district and representatives."
 
@@ -29,7 +32,8 @@ struct WhereYouVoteSummary: Equatable {
         state: String,
         district: String,
         status: DistrictVerificationStatus?,
-        isLoading: Bool
+        isLoading: Bool,
+        locationAsk: LocationAsk = .address
     ) -> WhereYouVoteSummary {
         let label: String?
         if let code = DistrictPickerModel.stateCode(from: state) {
@@ -39,12 +43,15 @@ struct WhereYouVoteSummary: Equatable {
         }
 
         let verification: Verification
-        if let status {
+        if locationAsk == .stateAndDistrict {
+            // Whatever the server still says of an address from before the account was one for ages 13 to 17.
+            verification = .unavailable
+        } else if let status {
             verification = Self.verification(for: status)
         } else {
             verification = isLoading ? .checking : .unavailable
         }
-        return WhereYouVoteSummary(locationLabel: label, verification: verification)
+        return WhereYouVoteSummary(locationLabel: label, verification: verification, locationAsk: locationAsk)
     }
 
     static func verification(for status: DistrictVerificationStatus) -> Verification {
@@ -69,7 +76,7 @@ struct WhereYouVoteSummary: Equatable {
 
     /// "VA-11 · Verified", "VA-11 · Not verified (district chosen by you)".
     var line: String {
-        guard let locationLabel else { return Self.missingLocationText }
+        guard let locationLabel else { return locationAsk.toSeeYourRepresentatives }
         guard let statusText else { return locationLabel }
         return "\(locationLabel) · \(statusText)"
     }
@@ -103,7 +110,7 @@ struct WhereYouVoteSummary: Equatable {
     /// What VoiceOver reads for the section's content: "Virginia's 11th district, Verified", "Virginia's
     /// 11th district, Not verified, District chosen by you", or the missing-location line.
     var accessibilityText: String {
-        guard let locationLabel else { return Self.missingLocationText }
+        guard let locationLabel else { return locationAsk.toSeeYourRepresentatives }
         // "WY at-large" is "Wyoming's at-large district", as the member rows say a seat.
         return [SpokenForm.districtOrCode(locationLabel), stamp?.spokenWord, stampNote].compactMap { $0 }.joined(separator: ", ")
     }
@@ -312,7 +319,7 @@ struct WhereYouVoteContent: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         } else {
-            Text(WhereYouVoteSummary.missingLocationText)
+            Text(summary.locationAsk.toSeeYourRepresentatives)
                 .textRole(.body)
                 .foregroundStyle(BillboardColors.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
@@ -647,7 +654,8 @@ struct ProfileView: View {
             state: userStore.profile.state,
             district: userStore.profile.district,
             status: districtVerificationStatus,
-            isLoading: isCheckingVerification
+            isLoading: isCheckingVerification,
+            locationAsk: userStore.locationAsk
         )
     }
 
@@ -727,6 +735,12 @@ struct ProfileView: View {
         }
         .onReceive(congressManifestStore.$items) { userStore.archiveFollowedMembers(listedIn: $0) } // Keeps the names (REL-46 A4).
         .onChange(of: userStore.profile.id) { _, _ in
+            districtVerificationStatus = nil
+            hasFinishedFirstVerificationLoad = false
+            Task { await loadDistrictVerificationStatus() }
+        }
+        .onChange(of: userStore.isAges13To17) { _, _ in
+            // A change to 13 to 17 ends an address check on the server, so the status from before it is never shown again.
             districtVerificationStatus = nil
             hasFinishedFirstVerificationLoad = false
             Task { await loadDistrictVerificationStatus() }

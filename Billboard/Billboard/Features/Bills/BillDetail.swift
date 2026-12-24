@@ -455,15 +455,28 @@ private struct BillDetailContent: View {
         return voteStore.heldVote(for: billGuid)
     }
 
-    /// When the held row was cast (`BillVoteStore.heldVoteDate(for:)`; for a companion group, its
-    /// counted row's), or nil when not known.
+    /// The guid of the held row: for a companion group, its counted row's.
+    private var heldVoteGuid: String? {
+        if let companionVote { return companionVote.countedRow?.guid }
+        return billGuid
+    }
+
+    /// When the held row was cast (`BillVoteStore.heldVoteDate(for:)`), or nil when not known.
     private var heldVoteDate: Date? {
-        if let companionVote {
-            guard let guid = companionVote.countedRow?.guid else { return nil }
-            return voteStore.heldVoteDate(for: guid)
-        }
-        guard let billGuid else { return nil }
-        return voteStore.heldVoteDate(for: billGuid)
+        heldVoteGuid.flatMap { voteStore.heldVoteDate(for: $0) }
+    }
+
+    /// The shown vote isn't counted in results, and voting again would count it (project decision, 2026-12-23): it was
+    /// cast at 13 to 17, or taken out when the account's age answer changed, and the account is for people 18 or older.
+    /// In an account for ages 13 to 17 no vote is counted, which the line under Results says.
+    private var isShownVoteNotCounted: Bool {
+        guard userStore.ageGroup == .adult, barChoice != nil, let heldVoteGuid else { return false }
+        return !voteStore.isHeldVoteCounted(for: heldVoteGuid)
+    }
+
+    /// The words about counting stay out for a vote that no result counts.
+    private var saysVotesCount: Bool {
+        !userStore.isAges13To17 && !isShownVoteNotCounted
     }
 
     /// The first line of Your vote: "You haven't voted on this bill." until a vote is held or made here
@@ -515,7 +528,9 @@ private struct BillDetailContent: View {
                 pending: pendingVote.map { VoteChoice($0.voteType) },
                 shown: choice,
                 isListedHere: !billsStore.isDismissed(billID: billID, readState: readState)
-            )
+            ),
+            isVoteNotCounted: isShownVoteNotCounted,
+            isAges13To17: userStore.isAges13To17
         )
     }
 
@@ -773,7 +788,8 @@ private struct BillDetailContent: View {
     /// other members, and `true` would add a Watch row on the vote target). Yea and Nay are saved on
     /// tap, as before (APPF-11); Abstain also takes the bill off the Bills list but keeps the screen
     /// open, showing "You abstained" with Change. An Abstain held from elsewhere on a bill not dismissed
-    /// here is recorded again when tapped (`BillVoteBarModel.recordsHeldAbstain`).
+    /// here is recorded again when tapped (`BillVoteBarModel.recordsHeldAbstain`), and so is a vote that isn't
+    /// counted in results (`isShownVoteNotCounted`).
     ///
     /// Nothing is cast while the account's age answer waits for the server (`voteWaitsForAge(_:isRetry:)`).
     private func castVote(_ choice: VoteChoice, isRetry: Bool = false) {
@@ -1457,6 +1473,8 @@ private struct BillDetailContent: View {
                     onSetWatch: setWatch,
                     watchCaption: BillWatchCopy.rowSubtitle(blockedBy: watchNotificationBlock),
                     watchError: watchSaveError,
+                    isAges13To17: userStore.isAges13To17,
+                    isVoteNotCounted: isShownVoteNotCounted,
                     companionCaption: companionVoteCaption,
                     companionConflictNote: companionConflictNote,
                     showsRule: lead != .yourVote,
@@ -1483,6 +1501,8 @@ private struct BillDetailContent: View {
                     congress: bill.congressNumber,
                     didVoteHere: didJustVote,
                     yourVote: retryChoice,
+                    locationAsk: userStore.locationAsk,
+                    isAges13To17: userStore.isAges13To17,
                     onTryAgain: resultsTryAgain,
                     onRetryStats: retryStats,
                     onGoToVoteButtons: { handleFocusEvent(.goToVoteButtons) },
@@ -1492,7 +1512,7 @@ private struct BillDetailContent: View {
                 // Post-vote: what happens next, the user's vote beside their members' (UX-41 concept 1), then Done.
                 if didJustVote {
                     if let afterVoteSummary {
-                        BillAfterVoteSection(summary: afterVoteSummary)
+                        BillAfterVoteSection(summary: afterVoteSummary, locationAsk: userStore.locationAsk)
                     }
                     doneButton
                 }
@@ -1767,7 +1787,11 @@ extension BillDetailContent {
     /// "These bills have identical text. Your vote counts once for both."
     fileprivate var companionVoteCaption: String? {
         companionGroup.map {
-            BillDisplayFormatting.companionVoteCaption(memberCount: $0.memberGuids.count, isIdentical: $0.isIdentical)
+            BillDisplayFormatting.companionVoteCaption(
+                memberCount: $0.memberGuids.count,
+                isIdentical: $0.isIdentical,
+                isVoteCounted: saysVotesCount
+            )
         }
     }
 
@@ -1778,7 +1802,8 @@ extension BillDetailContent {
             countedGuid: conflict.counted.memberGuid,
             countedVote: conflict.counted.vote,
             otherGuid: conflict.other.memberGuid,
-            otherVote: conflict.other.vote
+            otherVote: conflict.other.vote,
+            isVoteCounted: saysVotesCount
         )
     }
 

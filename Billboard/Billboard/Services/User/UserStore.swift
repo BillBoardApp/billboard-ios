@@ -493,6 +493,10 @@ final class UserStore: ObservableObject {
         compliance = keepingAgeGroup(snapshot, userId: userId)
         hasLoadedCompliance = true
         saveAgeAnswer(SavedAgeAnswer(compliance), userId: userId)
+        if compliance.adultStatus == .selfReportedUnder18, let userId {
+            // No home address for ages 13 to 17, on a phone that hears of an answer given on another too.
+            VerificationAddressStore.clear(userId: userId)
+        }
         return snapshot
     }
 
@@ -581,10 +585,6 @@ final class UserStore: ObservableObject {
             throw AccountComplianceService.ServiceError.attestationNotApplied
         }
         try await confirmComplianceAfterAnswer(answer)
-        if !answer.isAdult {
-            // No home address for ages 13 to 17, here either.
-            VerificationAddressStore.clear(userId: profile.id)
-        }
     }
 
     private func confirmComplianceAfterAnswer(_ answer: AgeAnswer) async throws {
