@@ -34,7 +34,7 @@ final class CongressMemberCivicProfileTests: XCTestCase {
         XCTAssertTrue(decoded.isReady)
         XCTAssertEqual(decoded.wireValue(for: .individualVsCommunity), 0.65, "the value as sent")
         XCTAssertEqual(decoded.wireValue(for: .localVsFederal), 0.55)
-        XCTAssertNil(decoded.displayScoreIfAvailable(for: .freeMarketVsRegulated))
+        XCTAssertNil(decoded.score(for: .freeMarketVsRegulated))
     }
 
     @MainActor
@@ -60,7 +60,7 @@ final class CongressMemberCivicProfileTests: XCTestCase {
     }
 
     @MainActor
-    func testCivicProfileMiddleDisplaysAsFiveAndMissingAxesHaveNoScore() throws {
+    func testCivicProfileCenterDisplaysAsZeroAndMissingAxesHaveNoScore() throws {
         let profile = CivicProfileResponse(
             axes: ["localVsFederal": 0.5],
             votesUsed: 25,
@@ -69,9 +69,10 @@ final class CongressMemberCivicProfileTests: XCTestCase {
             isReady: true
         )
 
-        XCTAssertEqual(profile.displayScore(for: .localVsFederal), 5)
-        XCTAssertEqual(profile.displayScoreIfAvailable(for: .localVsFederal), 5)
-        XCTAssertNil(profile.displayScoreIfAvailable(for: .privacyVsSecurity))
+        let center = try XCTUnwrap(profile.score(for: .localVsFederal))
+        XCTAssertEqual(center.distance, 0)
+        XCTAssertNil(center.side)
+        XCTAssertNil(profile.score(for: .privacyVsSecurity))
     }
 
     @MainActor
@@ -81,7 +82,7 @@ final class CongressMemberCivicProfileTests: XCTestCase {
 
         XCTAssertEqual(decoded.axes.count, 1)
         XCTAssertNil(decoded.wireValue(for: .localVsFederal))
-        XCTAssertNil(decoded.displayScoreIfAvailable(for: .privacyVsSecurity))
+        XCTAssertNil(decoded.score(for: .privacyVsSecurity))
         XCTAssertEqual(decoded.axesWithoutSignal.count, 5)
 
         let noAxesJSON = #"{"votesUsed":3,"totalVotesWithProfile":3,"isReady":false}"#
@@ -349,12 +350,16 @@ final class CongressMemberCivicProfileTests: XCTestCase {
         let ready = CivicProfileAxisCoverage(evidenceCount: 6, weightedEvidence: 5.5, isReady: true)
         let notReady = CivicProfileAxisCoverage(evidenceCount: 1, weightedEvidence: 1, isReady: false)
 
-        XCTAssertEqual(Copy.themeStatus(score: 7, coverage: ready), "7/10")
+        let score = CivicProfileThemeScore(position: 0.15)
+        XCTAssertEqual(Copy.themeStatus(score: score, coverage: ready), "←\u{00A0}7/10")
         XCTAssertEqual(Copy.themeStatus(score: nil, coverage: ready), "Enough data")
-        XCTAssertEqual(Copy.themeStatus(score: 7, coverage: notReady), "Not enough data")
+        XCTAssertEqual(Copy.themeStatus(score: score, coverage: notReady), "Not enough data")
         XCTAssertEqual(Copy.themeStatus(score: nil, coverage: nil), "Not enough data")
-        XCTAssertEqual(Copy.scoreText(4), "4")
-        XCTAssertEqual(Copy.scoreText(nil), "Not enough data")
+        // VoiceOver names the side a score points to, and reads the other words as they are.
+        XCTAssertEqual(Copy.spokenThemeStatus(.localVsFederal, score: score, coverage: ready), "7/10, toward Federal")
+        XCTAssertEqual(Copy.spokenThemeStatus(.localVsFederal, score: CivicProfileThemeScore(position: 0.5), coverage: ready), "0/10, center")
+        XCTAssertEqual(Copy.spokenThemeStatus(.localVsFederal, score: nil, coverage: ready), "Enough data")
+        XCTAssertEqual(Copy.spokenThemeStatus(.localVsFederal, score: score, coverage: notReady), "Not enough data")
         XCTAssertEqual(Copy.formatNumber(25), "25")
         XCTAssertEqual(Copy.formatNumber(12.34), "12.3")
     }

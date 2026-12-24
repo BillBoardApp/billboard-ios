@@ -11,14 +11,52 @@ enum CivicProfileThemeTitle {
     static let privacyVsSecurity = "Personal data"
 }
 
+/// A profile's score on one theme as the app shows it: how far it is from the center, a whole number from 0 to 10, and
+/// which of the theme's two words it is toward (project decision of 2026-12-24). 0 is the center and has no side.
+///
+/// This type alone turns a position into a score, so the number, the length of the bar and what VoiceOver says cannot
+/// disagree. There is no plus or minus: neither side is better.
+struct CivicProfileThemeScore: Equatable {
+    /// The side of the center a score is on, as the theme is shown: its left word or its right word.
+    enum Side {
+        case left
+        case right
+    }
+
+    /// The distance at either word.
+    static let maximum = 10
+
+    /// 0 at the center to 10 at a word.
+    let distance: Int
+    /// Nil at a distance of 0 and only there.
+    let side: Side?
+
+    /// The score at a position between the words, 0 at the left one and 1 at the right one
+    /// (`CivicProfileResponse.position(for:)`). A position past either word counts as that word.
+    init(position: Double) {
+        let offset = min(max(position, 0), 1) - 0.5
+        let exact = abs(offset) * 2 * Double(Self.maximum)
+        // 0.425 and 0.575 are as far from the center, but as binary fractions one comes out just under 1.5 and the other
+        // just over it. Dropping that noise first keeps the two sides alike.
+        let cleaned = (exact * 1_000_000_000).rounded() / 1_000_000_000
+        distance = Int(cleaned.rounded())
+        if distance == 0 {
+            side = nil
+        } else {
+            side = offset > 0 ? .right : .left
+        }
+    }
+}
+
 /// The six themes of the Civic Profile chart.
 /// Each is a spectrum between two positions. The server scores a profile on it from 0 to 1 (the wire value); the app
-/// shows it between a word on the left (a score of 1) and a word on the right (10), under a title.
+/// shows it between a word on the left and a word on the right, under a title, as a distance from the center toward one
+/// of them (`CivicProfileThemeScore`).
 ///
 /// This type alone decides which word stands on which side. The sides of four themes were swapped by a project decision
 /// of 2026-12-21, for display only: the wire keys and values, the contract and the server are unchanged. So a wire value
 /// is never shown as it is: `position(forWireValue:)` turns it into a place between the left and right words, and only
-/// `CivicProfileResponse.position(for:)` calls it, for the bars, the scores and the words alike.
+/// `CivicProfileResponse.position(for:)` calls it, for the scores that the bars and the words alike are drawn from.
 enum CivicProfileAxis: String, CaseIterable, Codable, Hashable {
     case individualVsCommunity
     case localVsFederal
@@ -39,14 +77,22 @@ enum CivicProfileAxis: String, CaseIterable, Codable, Hashable {
         }
     }
 
-    /// The word on the left, a displayed score of 1.
+    /// The word on the left.
     var leftLabel: String {
         areSidesSwapped ? wireHighLabel : wireLowLabel
     }
 
-    /// The word on the right, a displayed score of 10.
+    /// The word on the right.
     var rightLabel: String {
         areSidesSwapped ? wireLowLabel : wireHighLabel
+    }
+
+    /// The word on a side of the center.
+    func label(on side: CivicProfileThemeScore.Side) -> String {
+        switch side {
+        case .left: return leftLabel
+        case .right: return rightLabel
+        }
     }
 
     /// Both words in the order they are shown, under the title in a table: "Shared / Individual".
@@ -54,13 +100,15 @@ enum CivicProfileAxis: String, CaseIterable, Codable, Hashable {
         "\(leftLabel) / \(rightLabel)"
     }
 
-    /// The theme's line in the chart explanation: "Responsibility: Shared (1) to Individual (10)".
+    /// The theme's line in the chart explanation: "Responsibility: Shared or Individual". A comma sets the two words apart
+    /// where one of them has its own "or": "Who decides: Federal, or State or local".
     var explanation: String {
-        "\(title): \(leftLabel) (1) to \(rightLabel) (10)"
+        let hasOwnOr = [leftLabel, rightLabel].contains { $0.contains(" or ") }
+        return "\(title): \(leftLabel)\(hasOwnOr ? "," : "") or \(rightLabel)"
     }
 
-    /// Where a wire value sits between the words as they are shown: 0 at the left word, 1 at the right word. Exactly
-    /// halfway stays halfway.
+    /// Where a wire value sits between the words as they are shown: 0 at the left word, 1 at the right word. The center
+    /// stays the center.
     func position(forWireValue value: Double) -> Double {
         areSidesSwapped ? 1 - value : value
     }
@@ -314,40 +362,26 @@ struct CivicProfileResponse: Codable, Equatable {
     }
 
     /// A theme's value as the server sent it, in the wire's order; nil means the theme does not have enough data.
-    /// Never shown as it is: views read `position(for:)`.
+    /// Never shown as it is: views read `score(for:)`.
     func wireValue(for axis: CivicProfileAxis) -> Double? {
         axes[axis.rawValue]
     }
 
     /// Where the profile sits on a theme as the app shows it, 0 at its left word and 1 at its right word; nil when the
-    /// theme does not have enough data, so a missing theme is not drawn as a real score. Every bar, score and direction
-    /// comes from this.
+    /// theme does not have enough data. Views read `score(for:)`, which is made from it.
     func position(for axis: CivicProfileAxis) -> Double? {
         wireValue(for: axis).map(axis.position(forWireValue:))
+    }
+
+    /// The profile's score on a theme, the one value its bar, its number and its direction all come from; nil when the
+    /// theme does not have enough data, so a missing theme is not drawn as a score at the center.
+    func score(for axis: CivicProfileAxis) -> CivicProfileThemeScore? {
+        position(for: axis).map { CivicProfileThemeScore(position: $0) }
     }
 
     /// Axes that have no score yet because there is not enough evidence for them.
     var axesWithoutSignal: [CivicProfileAxis] {
         CivicProfileAxis.allCases.filter { wireValue(for: $0) == nil }
-    }
-
-    /// The score shown for a theme, from 1 (its left word) to 10 (its right word), 5 at exactly halfway and for a theme
-    /// without enough data.
-    func displayScore(for axis: CivicProfileAxis) -> Int {
-        displayScoreIfAvailable(for: axis) ?? 5
-    }
-
-    /// The score shown for a theme, from 1 (its left word) to 10 (its right word), when it has enough data.
-    func displayScoreIfAvailable(for axis: CivicProfileAxis) -> Int? {
-        position(for: axis).map(displayScore(atPosition:))
-    }
-
-    private func displayScore(atPosition position: Double) -> Int {
-        let clamped = min(max(position, 0), 1)
-        if abs(clamped - 0.5) < 0.000_001 {
-            return 5
-        }
-        return min(10, max(1, Int((clamped * 9).rounded()) + 1))
     }
 
     /// Number of additional votes needed to unlock the chart.
