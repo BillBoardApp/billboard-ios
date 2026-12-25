@@ -34,7 +34,7 @@ struct BillsSearchView: View {
     private static let searchDebounceNanoseconds: UInt64 = 250_000_000
     /// Matches shown at first and added by each "Show more", so a broad search such as "h" does not
     /// lay out a card for every bill.
-    private static let resultPageSize = 50
+    static let resultPageSize = 50
 
     private var query: BillsSearch.Query? {
         BillsSearch.Query(queryText)

@@ -41,14 +41,14 @@ enum BillsSearch {
     }
 
     /// Lower case without accents, so "Medicare" finds "medicare" and "Peña" finds "pena".
-    static func fold(_ text: String) -> String {
+    nonisolated static func fold(_ text: String) -> String {
         text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: Locale(identifier: "en_US"))
     }
 
     /// Everything a bill is found by, folded, one field per line: the headline, the official title, the topic
     /// shown on the bill, the topic group, the life areas, the summary and the breakdown. The manifest carries
     /// the headline, topic and life areas of every bill; the rest is there once a bill has been opened.
-    static func searchableText(of bill: Bill) -> String {
+    nonisolated static func searchableText(of bill: Bill) -> String {
         var fields = [bill.title, bill.officialTitle ?? "", bill.subCategory ?? "", bill.category]
         fields += bill.lifeAreas
         fields += [bill.summary, bill.billBreakdown?.searchableText ?? ""]

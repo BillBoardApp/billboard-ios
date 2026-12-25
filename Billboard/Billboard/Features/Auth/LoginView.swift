@@ -135,6 +135,12 @@ struct LoginView: View {
                 }
                 .buttonStyle(BillboardButtonStyle(kind: .secondary, fullWidth: true))
                 .accessibilityIdentifier("login.createAccount")
+
+                NavigationLink(BrowseCopy.title) {
+                    BrowseBillsView()
+                }
+                .buttonStyle(BillboardButtonStyle(kind: .secondary, fullWidth: true))
+                .accessibilityIdentifier("login.browseBills")
             }
             // The 20 pt gutter of the screens before the tabs (spec 4.10).
             .padding(.horizontal, BillboardStyle.Space.xl)

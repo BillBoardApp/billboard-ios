@@ -97,6 +97,28 @@ final class PublicBillsServer: @unchecked Sendable {
         case ok(Data)
         case status(Int)
         case failure(any Error)
+        /// Answered when the test says so.
+        case held(HeldReply)
+    }
+
+    /// The answer to a request that waits for `answer(_:)`.
+    final class HeldReply: Sendable {
+        private let stream: AsyncStream<Reply>
+        private let continuation: AsyncStream<Reply>.Continuation
+
+        init() {
+            (stream, continuation) = AsyncStream.makeStream()
+        }
+
+        func answer(_ reply: Reply) {
+            continuation.yield(reply)
+            continuation.finish()
+        }
+
+        fileprivate func reply() async -> Reply? {
+            for await reply in stream { return reply }
+            return nil
+        }
     }
 
     private let lock = NSLock()
@@ -131,10 +153,11 @@ final class PublicBillsServer: @unchecked Sendable {
     func service(savingIn directory: URL? = nil) -> PublicBillsService {
         PublicBillsService(
             client: PublicBillsClient(baseURL: URL(string: "https://bills.example.com")) { [self] request, _ in
-                let reply = lock.withLock {
+                var reply = lock.withLock {
                     recorded.append(request)
                     return replies[Self.path(of: request)]
                 }
+                if case .held(let held) = reply { reply = await held.reply() }
                 func answer(_ status: Int, _ body: Data = Data()) -> (Data, URLResponse) {
                     // A literal https address always makes a response.
                     (body, HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
@@ -143,7 +166,7 @@ final class PublicBillsServer: @unchecked Sendable {
                 case .ok(let body): return answer(200, body)
                 case .status(let status): return answer(status)
                 case .failure(let error): throw error
-                case nil: return answer(403)
+                case .held, nil: return answer(403)
                 }
             },
             files: PublicBillFilesCache(directory: directory)
