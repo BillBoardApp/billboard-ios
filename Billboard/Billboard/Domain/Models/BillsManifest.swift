@@ -49,6 +49,13 @@ nonisolated struct BillsManifestItem: Codable, Hashable, Sendable {
         let passedSenateOn: String?
         /// Congress's latest action on it.
         let latestAction: LatestAction?
+        /// How far the bill got, as the server works it out: a stage of the shared table
+        /// (`UserAPIContractsV1.billStageTable`), or one this version does not know. Nil from a server before stages.
+        let stage: String?
+        /// The day it got there.
+        let stageOn: String?
+        /// The last day a chamber took the bill up or voted on it.
+        let lastFloorOn: String?
 
         nonisolated struct LatestAction: Codable, Hashable, Sendable {
             let actionDate: String
@@ -77,13 +84,19 @@ nonisolated struct BillsManifestItem: Codable, Hashable, Sendable {
             introducedDate: String? = nil,
             passedHouseOn: String? = nil,
             passedSenateOn: String? = nil,
-            latestAction: LatestAction? = nil
+            latestAction: LatestAction? = nil,
+            stage: String? = nil,
+            stageOn: String? = nil,
+            lastFloorOn: String? = nil
         ) {
             self.isCommemorative = isCommemorative
             self.introducedDate = introducedDate
             self.passedHouseOn = passedHouseOn
             self.passedSenateOn = passedSenateOn
             self.latestAction = latestAction
+            self.stage = stage
+            self.stageOn = stageOn
+            self.lastFloorOn = lastFloorOn
         }
 
         /// The facts with their strings trimmed: an empty one, a latest action without a day and a flag that is not
@@ -98,7 +111,10 @@ nonisolated struct BillsManifestItem: Codable, Hashable, Sendable {
                 introducedDate: Self.trimmedOrNil(introducedDate),
                 passedHouseOn: Self.trimmedOrNil(passedHouseOn),
                 passedSenateOn: Self.trimmedOrNil(passedSenateOn),
-                latestAction: action
+                latestAction: action,
+                stage: Self.trimmedOrNil(stage),
+                stageOn: Self.trimmedOrNil(stageOn),
+                lastFloorOn: Self.trimmedOrNil(lastFloorOn)
             )
         }
 
@@ -115,7 +131,10 @@ nonisolated struct BillsManifestItem: Codable, Hashable, Sendable {
                 introducedDate: (try? container.decodeIfPresent(String.self, forKey: .introducedDate)) ?? nil,
                 passedHouseOn: (try? container.decodeIfPresent(String.self, forKey: .passedHouseOn)) ?? nil,
                 passedSenateOn: (try? container.decodeIfPresent(String.self, forKey: .passedSenateOn)) ?? nil,
-                latestAction: (try? container.decodeIfPresent(LatestAction.self, forKey: .latestAction)) ?? nil
+                latestAction: (try? container.decodeIfPresent(LatestAction.self, forKey: .latestAction)) ?? nil,
+                stage: (try? container.decodeIfPresent(String.self, forKey: .stage)) ?? nil,
+                stageOn: (try? container.decodeIfPresent(String.self, forKey: .stageOn)) ?? nil,
+                lastFloorOn: (try? container.decodeIfPresent(String.self, forKey: .lastFloorOn)) ?? nil
             )
         }
 
@@ -126,6 +145,9 @@ nonisolated struct BillsManifestItem: Codable, Hashable, Sendable {
             try container.encodeIfPresent(passedHouseOn, forKey: .passedHouseOn)
             try container.encodeIfPresent(passedSenateOn, forKey: .passedSenateOn)
             try container.encodeIfPresent(latestAction, forKey: .latestAction)
+            try container.encodeIfPresent(stage, forKey: .stage)
+            try container.encodeIfPresent(stageOn, forKey: .stageOn)
+            try container.encodeIfPresent(lastFloorOn, forKey: .lastFloorOn)
         }
 
         private enum CodingKeys: String, CodingKey {
@@ -134,6 +156,9 @@ nonisolated struct BillsManifestItem: Codable, Hashable, Sendable {
             case passedHouseOn
             case passedSenateOn
             case latestAction
+            case stage
+            case stageOn
+            case lastFloorOn
         }
 
         /// How many facts are present, for the cache's choice between two copies of one date.
@@ -143,6 +168,9 @@ nonisolated struct BillsManifestItem: Codable, Hashable, Sendable {
                 + (passedHouseOn == nil ? 0 : 1)
                 + (passedSenateOn == nil ? 0 : 1)
                 + (latestAction == nil ? 0 : 1)
+                + (stage == nil ? 0 : 1)
+                + (stageOn == nil ? 0 : 1)
+                + (lastFloorOn == nil ? 0 : 1)
         }
 
         private static func trimmedOrNil(_ value: String?) -> String? {
@@ -258,7 +286,10 @@ nonisolated struct BillsManifestItem: Codable, Hashable, Sendable {
             introducedDate: (try? container.decodeIfPresent(String.self, forKey: .introducedDate)) ?? nil,
             passedHouseOn: (try? container.decodeIfPresent(String.self, forKey: .passedHouseOn)) ?? nil,
             passedSenateOn: (try? container.decodeIfPresent(String.self, forKey: .passedSenateOn)) ?? nil,
-            latestAction: (try? container.decodeIfPresent(Facts.LatestAction.self, forKey: .latestAction)) ?? nil
+            latestAction: (try? container.decodeIfPresent(Facts.LatestAction.self, forKey: .latestAction)) ?? nil,
+            stage: (try? container.decodeIfPresent(String.self, forKey: .stage)) ?? nil,
+            stageOn: (try? container.decodeIfPresent(String.self, forKey: .stageOn)) ?? nil,
+            lastFloorOn: (try? container.decodeIfPresent(String.self, forKey: .lastFloorOn)) ?? nil
         )
         civicProfile = try container.decodeIfPresent([String: Double].self, forKey: .civicProfile)
     }
@@ -286,6 +317,9 @@ nonisolated struct BillsManifestItem: Codable, Hashable, Sendable {
         try container.encodeIfPresent(facts.passedHouseOn, forKey: .passedHouseOn)
         try container.encodeIfPresent(facts.passedSenateOn, forKey: .passedSenateOn)
         try container.encodeIfPresent(facts.latestAction, forKey: .latestAction)
+        try container.encodeIfPresent(facts.stage, forKey: .stage)
+        try container.encodeIfPresent(facts.stageOn, forKey: .stageOn)
+        try container.encodeIfPresent(facts.lastFloorOn, forKey: .lastFloorOn)
         try container.encodeIfPresent(civicProfile, forKey: .civicProfile)
     }
 
@@ -311,6 +345,9 @@ nonisolated struct BillsManifestItem: Codable, Hashable, Sendable {
         case passedHouseOn
         case passedSenateOn
         case latestAction
+        case stage
+        case stageOn
+        case lastFloorOn
         case civicProfile
     }
 
@@ -340,6 +377,9 @@ nonisolated struct BillsManifestItem: Codable, Hashable, Sendable {
         case passedHouseOn
         case passedSenateOn
         case latestAction
+        case stage
+        case stageOn
+        case lastFloorOn
         case civicProfile
     }
 }
@@ -368,7 +408,10 @@ nonisolated extension BillsManifestItem {
                 introducedDate: dto.introducedDate,
                 passedHouseOn: dto.passedHouseOn,
                 passedSenateOn: dto.passedSenateOn,
-                latestAction: dto.latestAction.map { Facts.LatestAction(actionDate: $0.actionDate, text: $0.text) }
+                latestAction: dto.latestAction.map { Facts.LatestAction(actionDate: $0.actionDate, text: $0.text) },
+                stage: dto.stage,
+                stageOn: dto.stageOn,
+                lastFloorOn: dto.lastFloorOn
             ),
             civicProfile: dto.civicProfile
         )

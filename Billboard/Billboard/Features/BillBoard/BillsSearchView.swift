@@ -172,7 +172,8 @@ struct BillsSearchView: View {
         visibleResultLimit = Self.resultPageSize
     }
 
-    /// "Your lists" (spec 4.24, frame 11): one roll sheet of six ruled rows, the same at every width.
+    /// "Your lists" (spec 4.24, frame 11): one roll sheet of six ruled rows, the same at every width. Under it, the row
+    /// that opens Where bills stand, which is not a list of the person's own.
     private var yourLists: some View {
         let watching = watchList
         let voted = votedRecent
@@ -200,6 +201,9 @@ struct BillsSearchView: View {
                 case .lifeAreas:
                     CongressLifeAreaInsightsListView()
                 }
+            }
+            if billsStore.hasBillStages {
+                BillStagesEntry(identifier: "search.billStages")
             }
         }
     }
@@ -365,9 +369,9 @@ enum BillsSearchList: String, CaseIterable, Identifiable {
         window == .oneWeek ? "week" : window.title
     }
 
-    /// What VoiceOver reads for the row's count: "4 bills", "12 bills".
+    /// What VoiceOver reads for the row's count, and the row prints at accessibility sizes: "4 bills", "18,500 bills".
     static func spokenCount(_ count: Int) -> String {
-        count == 1 ? "1 bill" : "\(count) bills"
+        count == 1 ? "1 bill" : "\(BillsSearchView.figure(count)) bills"
     }
 
     /// `search.tile.watching` and so on: R2's tile ids, kept on the rows (spec 4.24).
@@ -444,6 +448,7 @@ struct BillsSearchNoResults: View {
 /// in.
 struct BillsSearchCoverageNotice: View {
     let coverage: BillsSearch.Coverage
+    var loadingText = BillsSearch.loadingText
     let onRetry: () -> Void
 
     var body: some View {
@@ -451,7 +456,7 @@ struct BillsSearchCoverageNotice: View {
         case .everyBill:
             EmptyView()
         case .loading:
-            CongressLoadingLine(text: BillsSearch.loadingText)
+            CongressLoadingLine(text: loadingText)
                 .accessibilityIdentifier("search.loadingEveryBill")
         case .failed(let message):
             RecordNotice(
@@ -691,16 +696,25 @@ struct PassedBillsScreen: View {
     }
 }
 
-/// A Watching, Voted or Passed list's content (spec 4.25).
+/// A Watching, Voted or Passed list's content (spec 4.25), or a group's of Where bills stand.
 struct BillCollectionList: View {
-    let list: BillsSearchList
+    let title: String
+    /// What the list holds, under its head: the meaning of a group.
+    var sentence: String? = nil
+    let emptyTitle: String
+    /// "Show 50 more"'s identifier.
+    let showMoreIdentifier: String
+    /// The list's bills, or at least the first `limit` of them.
     let bills: [Bill]
+    /// How many bills the list has.
+    let total: Int
     /// How many of `bills` show, with "Show 50 more" (`onShowMore`) under them while there are more. A list the store
     /// holds whole shows them all.
     var limit: Int = .max
-    /// Whether `bills` is the whole list: the Passed list isn't until every bill is loaded. Until then the head has no
-    /// count and the notice says why.
+    /// Whether `bills` is the whole list: a list among every bill isn't until every bill is loaded. Until then the head
+    /// has no count and the notice says why.
     var coverage: BillsSearch.Coverage = .everyBill
+    var loadingText = BillsSearch.loadingText
     var onRetry: () -> Void = {}
     var onShowMore: () -> Void = {}
 
@@ -718,17 +732,25 @@ struct BillCollectionList: View {
         let isWhole = coverage == .everyBill
         LazyVStack(alignment: .leading, spacing: BillsSearchLayout.slipSpacing) {
             SectionHeader(
-                list.title,
+                title,
                 trailing: bills.isEmpty || !isWhole
                     ? .none
-                    : .counter(BillsSearchView.figure(bills.count), spoken: BillsSearchList.spokenCount(bills.count))
+                    : .counter(BillsSearchView.figure(total), spoken: BillsSearchList.spokenCount(total))
             )
 
-            BillsSearchCoverageNotice(coverage: coverage, onRetry: onRetry)
+            if let sentence {
+                Text(sentence)
+                    .textRole(.body)
+                    .foregroundStyle(BillboardColors.secondaryText)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            BillsSearchCoverageNotice(coverage: coverage, loadingText: loadingText, onRetry: onRetry)
 
             if bills.isEmpty {
                 if isWhole {
-                    RecordNotice(.nothingYet, title: Self.emptyTitle(for: list))
+                    RecordNotice(.nothingYet, title: emptyTitle)
                 }
             } else {
                 ForEach(bills.prefix(limit)) { bill in
@@ -741,12 +763,36 @@ struct BillCollectionList: View {
                     .buttonStyle(RowButtonStyle())
                 }
 
-                if limit < bills.count {
-                    BillsSearchShowMoreButton(total: bills.count, shown: limit, action: onShowMore)
-                        .accessibilityIdentifier("search.\(list.rawValue).showMore")
+                if limit < total {
+                    BillsSearchShowMoreButton(total: total, shown: limit, action: onShowMore)
+                        .accessibilityIdentifier(showMoreIdentifier)
                 }
             }
         }
+    }
+}
+
+extension BillCollectionList {
+    /// One of the person's own lists.
+    init(
+        list: BillsSearchList,
+        bills: [Bill],
+        limit: Int = .max,
+        coverage: BillsSearch.Coverage = .everyBill,
+        onRetry: @escaping () -> Void = {},
+        onShowMore: @escaping () -> Void = {}
+    ) {
+        self.init(
+            title: list.title,
+            emptyTitle: Self.emptyTitle(for: list),
+            showMoreIdentifier: "search.\(list.rawValue).showMore",
+            bills: bills,
+            total: bills.count,
+            limit: limit,
+            coverage: coverage,
+            onRetry: onRetry,
+            onShowMore: onShowMore
+        )
     }
 }
 

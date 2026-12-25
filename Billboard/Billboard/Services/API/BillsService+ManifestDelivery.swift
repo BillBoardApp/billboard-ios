@@ -195,19 +195,20 @@ extension BillsService {
         return CFGetTypeID(number) == CFBooleanGetTypeID()
     }
 
-    /// The manifest JSON without any bill fact of the wrong type: a bad `isCommemorative`, date or
-    /// `latestAction` is removed (a `latestAction` keeps only a string `text`, and goes without a string
+    /// The manifest JSON without any bill fact of the wrong type: a bad `isCommemorative`, date, stage, list of short
+    /// titles or `latestAction` is removed (a `latestAction` keeps only a string `text`, and goes without a string
     /// `actionDate`). Nil when the payload is not a manifest object.
     nonisolated private static func droppingMalformedFacts(from data: Data) -> Data? {
         guard var root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let bills = root["bills"] as? [[String: Any]] else { return nil }
-        let dates = ["introducedDate", "passedHouseOn", "passedSenateOn"]
+        let texts = ["introducedDate", "passedHouseOn", "passedSenateOn", "stage", "stageOn", "lastFloorOn"]
         root["bills"] = bills.map { bill -> [String: Any] in
             var row = bill
             if row["isCommemorative"] != nil, !Self.isBoolean(row["isCommemorative"]) {
                 row["isCommemorative"] = nil
             }
-            for key in dates where row[key] != nil && !(row[key] is String) { row[key] = nil }
+            for key in texts where row[key] != nil && !(row[key] is String) { row[key] = nil }
+            if row["shortTitles"] != nil, !(row["shortTitles"] is [String]) { row["shortTitles"] = nil }
             if var action = row["latestAction"] as? [String: Any], action["actionDate"] is String {
                 if action["text"] != nil, !(action["text"] is String) { action["text"] = nil }
                 row["latestAction"] = action

@@ -121,10 +121,14 @@ struct RollLinkRow: View {
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
+    /// A subtitle that is a sentence comes last, after the figure: "In committee, 12 bills. With a committee, or not
+    /// yet lined up for a vote."
     var accessibilityText: String {
-        [title, subtitle, spokenFigure ?? figure]
+        let isSentence = subtitle?.trimmedNonEmpty?.hasSuffix(".") == true
+        let parts = [title, isSentence ? nil : subtitle, spokenFigure ?? figure]
             .compactMap { $0?.trimmedNonEmpty }
             .joined(separator: ", ")
+        return isSentence ? SpokenSentences.join([parts, subtitle]) : parts
     }
 
     var body: some View {

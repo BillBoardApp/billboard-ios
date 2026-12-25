@@ -5,7 +5,8 @@ import XCTest
 /// `passedHouseOn`, `passedSenateOn` and `latestAction`. The app decodes them into `BillsManifestItem.facts` and keeps
 /// them through the cache, its merges and the store's normalization, so the one full fetch after the update to 1.3
 /// (APPF-33) brings them to every device and the copy keeps them. No screen reads them yet (UX-29, UX-38). Every
-/// field is optional: a server before S1, or a copy cached before it, decodes with none.
+/// field is optional: a server before S1, or a copy cached before it, decodes with none. `stage`, `stageOn` and
+/// `lastFloorOn`, which Where bills stand sorts by, came later and go the same way.
 final class ManifestBillFactsTests: XCTestCase {
     private static let house = "BILLS-119hr2207"
     private static let resolution = "BILLS-119hres826"
@@ -28,7 +29,10 @@ final class ManifestBillFactsTests: XCTestCase {
         introducedDate: "2026-01-12",
         passedHouseOn: "2026-02-03",
         passedSenateOn: "2026-02-19",
-        latestAction: .init(actionDate: "2026-02-19", text: "Passed/agreed to in Senate.")
+        latestAction: .init(actionDate: "2026-02-19", text: "Passed/agreed to in Senate."),
+        stage: "passed_both",
+        stageOn: "2026-02-19",
+        lastFloorOn: "2026-02-18"
     )
 
     /// A manifest row as the server sends it, with `extra` fields (a nil value leaves the field out).
@@ -46,7 +50,10 @@ final class ManifestBillFactsTests: XCTestCase {
         "introducedDate": "2026-01-12",
         "passedHouseOn": "2026-02-03",
         "passedSenateOn": "2026-02-19",
-        "latestAction": ["actionDate": "2026-02-19", "text": "Passed/agreed to in Senate."]
+        "latestAction": ["actionDate": "2026-02-19", "text": "Passed/agreed to in Senate."],
+        "stage": "passed_both",
+        "stageOn": "2026-02-19",
+        "lastFloorOn": "2026-02-18"
     ]
 
     private func manifestData(_ rows: [[String: Any]], generatedAt: String = "2026-11-22T12:00:00.000Z") throws -> Data {
@@ -126,7 +133,9 @@ final class ManifestBillFactsTests: XCTestCase {
         XCTAssertEqual(try decoder.decode([BillsManifestItem].self, from: encoded), items)
         let written = String(decoding: encoded, as: UTF8.self)
         // Each fact is on one item only, so absent ones are not written.
-        for key in ["isCommemorative", "introducedDate", "passedHouseOn", "passedSenateOn", "latestAction"] {
+        for key in [
+            "isCommemorative", "introducedDate", "passedHouseOn", "passedSenateOn", "latestAction", "stage", "stageOn", "lastFloorOn"
+        ] {
             XCTAssertEqual(written.components(separatedBy: "\"\(key)\"").count - 1, 1, "\(key) in \(written)")
         }
         XCTAssertFalse(written.contains("\"facts\""), "the facts are fields of the item, as the server sends them")
@@ -139,12 +148,13 @@ final class ManifestBillFactsTests: XCTestCase {
             from: JSONSerialization.data(withJSONObject: [
                 row(Self.resolution, ["isCommemorative": "yes", "introducedDate": 20_260_227, "latestAction": "Referred"]),
                 row("BILLS-119hr504", ["isCommemorative": false, "passedHouseOn": ["2026-02-03"], "latestAction": ["text": "Referred"]]),
-                row("BILLS-119hr505", ["passedSenateOn": NSNull(), "latestAction": ["actionDate": "2026-02-19", "text": 5]])
+                row("BILLS-119hr505", ["passedSenateOn": NSNull(), "latestAction": ["actionDate": "2026-02-19", "text": 5]]),
+                row("BILLS-119hr506", ["stage": 3, "stageOn": ["2026-02-19"], "lastFloorOn": false])
             ])
         )
 
-        XCTAssertEqual(items.map(\.guid), [Self.resolution, "BILLS-119hr504", "BILLS-119hr505"], "every row decodes")
-        XCTAssertEqual(items.map(\.facts), [.empty, .empty, .init(latestAction: .init(actionDate: "2026-02-19"))])
+        XCTAssertEqual(items.map(\.guid), [Self.resolution, "BILLS-119hr504", "BILLS-119hr505", "BILLS-119hr506"], "every row decodes")
+        XCTAssertEqual(items.map(\.facts), [.empty, .empty, .init(latestAction: .init(actionDate: "2026-02-19")), .empty])
     }
 
     func testACopyCachedBeforeTheFactsDecodesWithNone() throws {
@@ -271,13 +281,21 @@ final class ManifestBillFactsTests: XCTestCase {
             row(Self.house, Self.passedFields),
             row(Self.resolution, ["isCommemorative": "yes", "introducedDate": 20_260_227, "latestAction": "Referred"]),
             row("BILLS-119hr504", ["isCommemorative": 1, "passedHouseOn": ["2026-02-03"], "latestAction": ["text": "Referred"]]),
-            row("BILLS-119hr505", ["passedSenateOn": "2026-02-19", "latestAction": ["actionDate": "2026-02-19", "text": 5]])
+            row("BILLS-119hr505", ["passedSenateOn": "2026-02-19", "latestAction": ["actionDate": "2026-02-19", "text": 5]]),
+            row("BILLS-119hr506", ["shortTitles": "SAVE Act", "stage": 3, "stageOn": ["2026-02-19"], "lastFloorOn": false]),
+            row("BILLS-119hr507", ["shortTitles": ["SAVE Act", 5], "stage": "reported"])
         ])]).items
 
-        XCTAssertEqual(fetched.map(\.guid), [Self.house, Self.resolution, "BILLS-119hr504", "BILLS-119hr505"], "every row decodes")
+        XCTAssertEqual(
+            fetched.map(\.guid),
+            [Self.house, Self.resolution, "BILLS-119hr504", "BILLS-119hr505", "BILLS-119hr506", "BILLS-119hr507"],
+            "every row decodes"
+        )
         XCTAssertEqual(fetched.map(\.facts), [
             Self.passedFacts, .empty, .empty,
-            .init(passedSenateOn: "2026-02-19", latestAction: .init(actionDate: "2026-02-19"))
+            .init(passedSenateOn: "2026-02-19", latestAction: .init(actionDate: "2026-02-19")),
+            .empty,
+            .init(stage: "reported")
         ])
     }
 
@@ -315,9 +333,14 @@ final class ManifestBillFactsTests: XCTestCase {
             introducedDate: " 2026-01-12 ",
             passedHouseOn: "",
             passedSenateOn: "  ",
-            latestAction: .init(actionDate: "2026-02-19 ", text: "  ")
+            latestAction: .init(actionDate: "2026-02-19 ", text: "  "),
+            stage: " reported ",
+            stageOn: "",
+            lastFloorOn: " 2026-02-18"
         )
-        let tidy = BillsManifestItem.Facts(introducedDate: "2026-01-12", latestAction: .init(actionDate: "2026-02-19"))
+        let tidy = BillsManifestItem.Facts(
+            introducedDate: "2026-01-12", latestAction: .init(actionDate: "2026-02-19"), stage: "reported", lastFloorOn: "2026-02-18"
+        )
 
         XCTAssertEqual(BillsManifestCache.deduplicatedItems([item(Self.house, facts: untidy)]).map(\.facts), [tidy])
         XCTAssertEqual(BillsStore.deduplicateManifest([item(Self.house, facts: untidy)]).map(\.facts), [tidy])
