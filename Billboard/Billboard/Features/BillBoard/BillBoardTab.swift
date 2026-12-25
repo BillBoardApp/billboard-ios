@@ -16,9 +16,9 @@ private struct ConditionalRefreshModifier: ViewModifier {
     }
 }
 
-/// The Bills tab: a search entry, the list of bills to act on (swipe left to skip, with Undo; spec D
-/// 2.1), the starter feed's banner for a profile that follows no topics (2.5.4) or the reminder for one that
-/// skipped its location (UX-40), and the controls that widen the window.
+/// The Bills tab: a search entry, the row that opens Where bills stand, the list of bills to act on (swipe
+/// left to skip, with Undo; spec D 2.1), the starter feed's banner for a profile that follows no topics
+/// (2.5.4) or the reminder for one that skipped its location (UX-40), and the controls that widen the window.
 struct BillBoardTab: View {
     @EnvironmentObject private var readState: AppReadState
     @EnvironmentObject private var billsStore: BillsStore
@@ -402,6 +402,10 @@ struct BillBoardTab: View {
                         VStack(alignment: .leading, spacing: BillBoardQueueList.slipSpacing) {
                             // Search entry (your representatives moved to the Congress tab in R2).
                             BillsSearchEntryCard()
+
+                            if billsStore.hasBillStages {
+                                BillStagesEntry(identifier: "home.billStages")
+                            }
 
                             // One request at a time over the list.
                             if userStore.showsLocationReminder {

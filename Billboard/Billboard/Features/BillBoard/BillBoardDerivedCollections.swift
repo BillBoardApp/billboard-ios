@@ -125,16 +125,20 @@ struct BillBoardDerivedCollections: Sendable {
     }
 
     /// Bills that passed or became law (Finalized, REL-44) on topics, life areas or members `profile`
-    /// follows (or with an active priority), one entry per companion group, latest vote first: the
-    /// Passed tile in Search bills and its count.
+    /// follows (or with an active priority), one entry per companion group, newest first (`boardSortDate`, as on
+    /// the Bills list): the Passed list in Search bills and its count. A group stands where its newest bill does.
+    /// Bills of the same moment keep the order of `bills`.
     nonisolated static func passedSubscribed(bills: [Bill], profile: UserProfile, companions: CompanionGroupIndex) -> [Bill] {
-        companions.collapsed(bills.filter { bill in
-            bill.billStatus.isPassedOutcome && bill.matchesPriorityAwareSubscription(profile)
-        }).sorted { a, b in
-            let da = a.lastVotedAt ?? Date.distantPast
-            let db = b.lastVotedAt ?? Date.distantPast
-            return da > db
+        var passed: [BillsStore.PassedBill] = []
+        for bill in bills where bill.billStatus.isPassedOutcome && bill.matchesPriorityAwareSubscription(profile) {
+            passed.append(BillsStore.PassedBill(position: passed.count, date: bill.boardSortDate, bill: bill))
         }
+        return passedList(of: passed, companions: companions)
+    }
+
+    /// `passed` in the order of `passedSubscribed`, one entry per companion group.
+    nonisolated static func passedList(of passed: [BillsStore.PassedBill], companions: CompanionGroupIndex) -> [Bill] {
+        companions.collapsed(passed.sorted(by: BillsStore.PassedBill.isListedBefore).map(\.bill))
     }
 
     /// The Bills list's cards in its order and inside its cap: Home order (`boardItems`) in the plain tiers

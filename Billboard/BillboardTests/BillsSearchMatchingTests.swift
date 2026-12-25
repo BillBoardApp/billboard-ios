@@ -162,16 +162,22 @@ final class BillsSearchMatchingTests: XCTestCase {
         let first = BillsStore.SearchVersion(bills: 1, manifest: 1)
         var asked = 0
         let all = bills
-        let provide: () -> [Bill] = { asked += 1; return all }
-        XCTAssertEqual(index.results(for: query, version: first, companions: .empty, bills: provide).map(\.guid), ["BILLS-119hr2"])
-        XCTAssertEqual(index.results(for: query, version: first, companions: .empty, bills: provide).map(\.guid), ["BILLS-119hr2"])
+        let provide: () -> BillsStore.SearchableBills = {
+            asked += 1
+            return BillsStore.SearchableBills(rows: [], copies: [:], withoutRow: all)
+        }
+        XCTAssertEqual(index.results(for: query, version: first, companions: .empty, searchable: provide).map(\.guid), ["BILLS-119hr2"])
+        XCTAssertEqual(index.results(for: query, version: first, companions: .empty, searchable: provide).map(\.guid), ["BILLS-119hr2"])
         let other = try XCTUnwrap(BillsSearch.Query("medicare"))
-        XCTAssertEqual(index.results(for: other, version: first, companions: .empty, bills: provide).map(\.guid), ["BILLS-119hr2"])
+        XCTAssertEqual(index.results(for: other, version: first, companions: .empty, searchable: provide).map(\.guid), ["BILLS-119hr2"])
         XCTAssertEqual(asked, 1, "one index per version")
 
         let more = all + [bill("BILLS-119hr4", title: "Dental care for veterans", type: "hr", number: "4")]
         let second = BillsStore.SearchVersion(bills: 1, manifest: 2)
-        XCTAssertEqual(index.results(for: query, version: second, companions: .empty) { more }.map(\.guid), ["BILLS-119hr2", "BILLS-119hr4"])
+        let found = index.results(for: query, version: second, companions: .empty) {
+            BillsStore.SearchableBills(rows: [], copies: [:], withoutRow: more)
+        }
+        XCTAssertEqual(found.map(\.guid), ["BILLS-119hr2", "BILLS-119hr4"])
     }
 
     // MARK: - No results

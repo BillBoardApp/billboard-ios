@@ -43,6 +43,13 @@ import os
 /// build reading v6 reaches the App Store before the replay. A copy written without the facts still decodes, with
 /// none; TestFlight devices that already hold a v6 full copy keep it so until a full fetch replaces it.
 ///
+/// 1.3's copy (`data.v6`, `coverage.v4`) has no stages (how far each bill got), which 1.3 did not read. Windowed
+/// fetches would add them to the window's rows alone, and Where bills stand, which trusts a full copy, would count
+/// those few bills as all of them. So 1.4 reads `data.v7` and `coverage.v5`, and drops 1.3's copy as 1.3 did 1.2's. The
+/// first App Store build that reads `data.v7` ships only after the server's replay has put a stage on every row;
+/// otherwise bump again. `BillsStore.vetoedFlagFullLoadKeyBase` did not move: Where bills stand fetches every bill when
+/// it opens, so no phone needs the one-time full load a second time.
+///
 /// Writes are serialized (`writeLock`) and the coverage is only reported for the file it was
 /// recorded with, so the coverage and the file always match.
 ///
@@ -91,26 +98,27 @@ nonisolated struct BillsManifestCache: Sendable {
     @TaskLocal static var current = BillsManifestCache()
 
     let namespace: String
-    var dataKey: String { "\(namespace).data.v6" }
-    var timestampKey: String { "\(namespace).timestamp.v6" }
-    var coverageKey: String { "\(namespace).coverage.v4" }
+    var dataKey: String { "\(namespace).data.v7" }
+    var timestampKey: String { "\(namespace).timestamp.v7" }
+    var coverageKey: String { "\(namespace).coverage.v5" }
     /// The size of the file the coverage was recorded for.
-    var byteCountKey: String { "\(namespace).bytes.v3" }
+    var byteCountKey: String { "\(namespace).bytes.v4" }
     /// The companion groups of the latest response that listed them (a file under Caches).
     var companionGroupsKey: String { "\(namespace).companionGroups.v1" }
 
     /// The keys of earlier caches, removed at launch and by the next write: the unversioned keys of the
     /// first cache (its items were a UserDefaults blob), the capped v3 cache, 1.1's v4 cache (INT-11:
-    /// ranked by vote count, counts included) and 1.2's v5 cache (no veto flags, UX-51). Data keys are
-    /// removed from both UserDefaults and Caches.
+    /// ranked by vote count, counts included), 1.2's v5 cache (no veto flags, UX-51) and 1.3's v6 cache (no stages).
+    /// Data keys are removed from both UserDefaults and Caches.
     var legacyDataKeys: [String] {
-        ["\(namespace).data", "\(namespace).data.v3", "\(namespace).data.v4", "\(namespace).data.v5"]
+        ["\(namespace).data", "\(namespace).data.v3", "\(namespace).data.v4", "\(namespace).data.v5", "\(namespace).data.v6"]
     }
     var legacyDefaultsKeys: [String] {
         [
             "\(namespace).timestamp", "\(namespace).timestamp.v3", "\(namespace).coverage.v1",
             "\(namespace).timestamp.v4", "\(namespace).coverage.v2", "\(namespace).bytes.v1",
-            "\(namespace).timestamp.v5", "\(namespace).coverage.v3", "\(namespace).bytes.v2"
+            "\(namespace).timestamp.v5", "\(namespace).coverage.v3", "\(namespace).bytes.v2",
+            "\(namespace).timestamp.v6", "\(namespace).coverage.v4", "\(namespace).bytes.v3"
         ]
     }
 
@@ -291,7 +299,7 @@ nonisolated struct BillsManifestCache: Sendable {
     }
 
     /// Whether an earlier version's cache of this namespace is still on the device (`legacyDataKeys`,
-    /// `legacyDefaultsKeys`): 1.2's `data.v5` or `coverage.v3`, or an older one. True at the first launch after
+    /// `legacyDefaultsKeys`): 1.3's `data.v6` or `coverage.v4`, or an older one. True at the first launch after
     /// an update, until `removeLegacyCache` runs, so the launch reads it first (UX-51). Checks the file's
     /// attributes, not its contents.
     func holdsEarlierCache() -> Bool {

@@ -147,7 +147,9 @@ final class OlderCongressTagTests: XCTestCase {
         let version = BillsStore.SearchVersion(bills: 1, manifest: 1)
         let bills = [bill("BILLS-119hr1", title: "Older bill one"), bill("BILLS-120hr1", title: "Newer bill one")]
         func results(_ congress: Int) -> [String] {
-            index.results(for: query, version: version, companions: .empty, currentCongress: congress) { bills }.compactMap(\.guid)
+            index.results(for: query, version: version, companions: .empty, currentCongress: congress) {
+                BillsStore.SearchableBills(rows: [], copies: [:], withoutRow: bills)
+            }.compactMap(\.guid)
         }
         XCTAssertEqual(results(119), ["BILLS-119hr1", "BILLS-120hr1"])
         XCTAssertEqual(results(120), ["BILLS-120hr1", "BILLS-119hr1"], "not the 119th's cached order")

@@ -481,6 +481,16 @@ final class HomeRenderTests: XCTestCase {
         XCTAssertEqual(new.lastUpdatedText(now: now, locale: locale, timeZone: timeZone)?.printed, "Dec 30, 2025")
         XCTAssertTrue(sentence(new).hasSuffix("Last updated December 30, 2025."), sentence(new))
 
+        // On a list that goes by each bill's latest step the slip has that day, in no time zone but its own.
+        new.latestStep = "2026-10-05"
+        XCTAssertEqual(new.stubDate(now: now, locale: locale, timeZone: timeZone)?.printed, "Oct 5")
+        XCTAssertTrue(sentence(new).hasSuffix("Latest step October 5."), sentence(new))
+        new.latestStep = "2025-12-30"
+        XCTAssertTrue(sentence(new).hasSuffix("Latest step December 30, 2025."), sentence(new))
+        new.latestStep = ""
+        XCTAssertNil(new.stubDate(now: now, locale: locale, timeZone: timeZone), "no known day: no date, not another one")
+        XCTAssertTrue(sentence(new).hasSuffix("7th district."), sentence(new))
+
         let companion = BillSlipContent(
             title: "Protecting Veterans Act", numbers: ["H.R. 10", "S. 10"], status: .passed, companionLead: "S. 10",
             tags: [.identicalBills, .memberYouFollow], sponsor: Self.priya, lastUpdated: try day(2026, 10, 9)

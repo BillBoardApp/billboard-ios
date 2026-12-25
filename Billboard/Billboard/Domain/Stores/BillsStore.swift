@@ -8,6 +8,8 @@ import Foundation
 /// - `BillsStore.swift`: state, loading, and scheduling the `activeManifestBills` recalculation.
 /// - `BillsStore+Manifest.swift`: manifest normalization, deduplication and placeholder bills.
 /// - `BillsStore+ActiveManifest.swift`: resolving the history window into `activeManifestBills`.
+/// - `BillsStore+SearchableBills.swift`: the bills Search looks through, by position.
+/// - `BillsStore+PassedBills.swift`: the passed bills among every bill, for Search's Passed list.
 /// - `BillsStore+Hydration.swift`: processed-bill hydration and merging bills with local state.
 /// - `BillsStore+Cache.swift`: the per-user disk cache, and preparing it for the restore.
 /// - `BillsStore+Voting.swift`: votes, watches and revotes.
@@ -58,6 +60,10 @@ final class BillsStore: ObservableObject {
     /// Each manifest row's position in `manifestEntries` by plain guid (`manifestRowBill(ofMember:)`), for one
     /// `manifestRevision`.
     private var manifestPositionByPlainGuidCache: (revision: Int, byPlainGuid: [String: Int])?
+    /// Where each loaded bill's manifest row is (`manifestRowPositions()`), for one `manifestRevision`.
+    private var manifestRowPositionsCache: (revision: Int, positions: ManifestRowPositions)?
+    /// Whether the manifest has stages (`hasBillStages`), for one `manifestRevision`.
+    private var hasBillStagesCache: (revision: Int, value: Bool)?
     @Published private(set) var isLoading: Bool = false
     @Published private(set) var hasLoadedOnce: Bool = false
     @Published private(set) var hasFullManifestCoverage: Bool
@@ -314,6 +320,9 @@ final class BillsStore: ObservableObject {
     /// loaded, as the loaded bill when the store holds it (with the user's state) and else as the row's
     /// placeholder, in manifest order; then the loaded bills the manifest lacks. `bills` alone holds only the
     /// Bills tab's window, so a bill that didn't change lately was never found.
+    ///
+    /// Search reads the same bills through `searchableBillsByPosition()`, which doesn't make all of them after each vote.
+    /// This is the plain version: the tests compare Search's results and its Passed list with it.
     func searchableBills() -> [Bill] {
         let fromManifest = Self.resolveManifestBills(
             manifestEntries: manifestEntries,
@@ -326,6 +335,72 @@ final class BillsStore: ObservableObject {
             all.append(bill)
         }
         return all
+    }
+
+    /// `searchableBills()` by position, for Search's index: only the loaded bills are read here, and a bill is made when
+    /// it is asked for.
+    func searchableBillsByPosition() -> SearchableBills {
+        let rowPositions = manifestRowPositions()
+        var seen = Set<UUID>()
+        return SearchableBills(
+            rows: manifestEntries,
+            copies: Self.loadedCopies(in: manifestEntries, rowPositions: rowPositions, billsByGuid: billsByGuid, billsByID: billsByID),
+            withoutRow: bills.filter { rowPositions.byBillID[$0.id] == nil && seen.insert($0.id).inserted }
+        )
+    }
+
+    /// Where the manifest's rows are, found once per `manifestRevision`: Search and its Passed list ask after every vote.
+    private func manifestRowPositions() -> ManifestRowPositions {
+        if let cache = manifestRowPositionsCache, cache.revision == manifestRevision { return cache.positions }
+        let positions = ManifestRowPositions(manifestEntries)
+        manifestRowPositionsCache = (manifestRevision, positions)
+        return positions
+    }
+
+    /// The manifest's passed rows, for Search's Passed list. They change only with `searchVersion.manifest`; the store's
+    /// own copies of some of them, which stand in their place, are in `loadedPassedBills(followedBy:)`.
+    func passedManifestRows() -> [PassedBill] {
+        Self.passedManifestRows(in: manifestEntries)
+    }
+
+    /// The passed bills of `searchableBills()` that the store holds and `profile` follows. A vote changes only these, so
+    /// this goes through `bills`, not through every row.
+    func loadedPassedBills(followedBy profile: UserProfile) -> LoadedPassedBills {
+        let rowPositions = manifestRowPositions()
+        var loaded = Self.loadedPassedRows(
+            in: manifestEntries,
+            followedBy: profile,
+            rowPositions: rowPositions,
+            billsByGuid: billsByGuid,
+            billsByID: billsByID
+        )
+        loaded.bills += Self.passedBillsWithoutRow(
+            in: bills,
+            followedBy: profile,
+            rowPositions: rowPositions,
+            rowCount: manifestEntries.count
+        )
+        return loaded
+    }
+
+    // MARK: - Where bills stand
+
+    /// Whether the manifest says how far its bills got, so the app offers Where bills stand. False for a list from a
+    /// server that sends no stages yet. Read on every redraw of the Bills tab and of Search, so it is found once per
+    /// `manifestRevision`.
+    var hasBillStages: Bool {
+        if let cache = hasBillStagesCache, cache.revision == manifestRevision { return cache.value }
+        let value = manifestItems.contains { BillStageLists.knows($0.facts.stage) }
+        hasBillStagesCache = (manifestRevision, value)
+        return value
+    }
+
+    /// The manifest's rows, every bill once the full manifest is in, for Where bills stand to sort off the main actor.
+    var manifestRows: [ManifestEntry] { manifestEntries }
+
+    /// The bills of `rows`, each as `searchableBills()` gives it: the store's own copy where it holds one.
+    func bills(ofRows rows: [ManifestEntry]) -> [Bill] {
+        Self.resolveManifestBills(manifestEntries: rows, billsByGuid: billsByGuid, billsByID: billsByID)
     }
 
     func load(
@@ -504,7 +579,7 @@ final class BillsStore: ObservableObject {
 
     // MARK: - The one-time full load after the update (UX-51)
 
-    /// Whether an earlier version's manifest cache (1.2's `data.v5` or `coverage.v3`, or an older one) was on the
+    /// Whether an earlier version's manifest cache (1.3's `data.v6` or `coverage.v4`, or an older one) was on the
     /// device when this launch started, so the launch follows an update. `BillBoardApp` reads it before
     /// `discardEarlierCachesInBackground` deletes that cache.
     static var earlierManifestCacheFoundAtLaunch = false
