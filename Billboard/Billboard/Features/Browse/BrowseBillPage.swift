@@ -95,7 +95,9 @@ struct BrowseBillDocument: View {
         let lead = leadSection
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                BillFrontMatter(Self.frontMatter(of: content)) { titleBottom = $0 }
+                BillFrontMatter(Self.frontMatter(of: content), guids: [bill.guid].compactMap { $0 } + content.others.map(\.guid)) {
+                    titleBottom = $0
+                }
                 BillSponsorSection(bill: bill, showsRule: lead != .sponsor, isReadOnly: true)
                 BillSoWhatSection(bill: bill, showsRule: lead != .whyItMatters)
                 if let breakdown = bill.billBreakdown, breakdown.hasContent {

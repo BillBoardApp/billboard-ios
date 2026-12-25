@@ -1434,7 +1434,12 @@ private struct BillDetailContent: View {
             // people voted, What happens next and Done form the post-vote block, so Done never sits
             // between a vote and the Results it opened.
             VStack(alignment: .leading, spacing: 0) {
-                BillFrontMatter(bill: bill, companion: companionDisplay, newWindow: newStampWindow) { bottom in
+                BillFrontMatter(
+                    bill: bill,
+                    companion: companionDisplay,
+                    guids: companionGroup?.memberGuids ?? [bill.guid].compactMap { $0 },
+                    newWindow: newStampWindow
+                ) { bottom in
                     titleBottom = bottom
                 }
 
