@@ -21,7 +21,8 @@ nonisolated struct BrowseBills: Identifiable, Sendable {
     /// The pairs whose two bills are both here. The recent file can hold only one of a pair, and then what happened to
     /// the other isn't known, so that bill stands for itself.
     let companions: CompanionGroupIndex
-    /// What each bill is found by, folded: what the signed-in Search reads, and Congress's short titles.
+    /// What each bill is found by, folded: what the signed-in Search reads, and Congress's short titles. Empty for the
+    /// lists of Where bills stand, which nobody searches.
     private let searchTexts: [UUID: String]
     private let positions: [String: Int]
 
@@ -31,7 +32,7 @@ nonisolated struct BrowseBills: Identifiable, Sendable {
         BrowseBills(files, isListed: isListed)
     }
 
-    init(_ files: [PublicBillsService.Bills], isListed: Bool = true) {
+    init(_ files: [PublicBillsService.Bills], isListed: Bool = true, isSearched: Bool = true) {
         let rows = files.flatMap(\.bills)
         // The list can hold a bill a second time, under the guid of one of its text versions.
         let bills = BillsStore.deduplicateManifest(rows.map(BillsManifestItem.init(publicBill:)))
@@ -52,10 +53,10 @@ nonisolated struct BrowseBills: Identifiable, Sendable {
         self.bills = bills
         self.positions = positions
         self.companions = companions
-        searchTexts = Dictionary(bills.map { bill in
+        searchTexts = isSearched ? Dictionary(bills.map { bill in
             let titles = bill.guid.flatMap { shortTitles[$0] } ?? []
             return (bill.id, ([BillsSearch.searchableText(of: bill)] + titles.map(BillsSearch.fold)).joined(separator: "\n"))
-        }, uniquingKeysWith: { first, _ in first })
+        }, uniquingKeysWith: { first, _ in first }) : [:]
         listed = isListed ? companions.collapsed(bills) : []
     }
 
@@ -71,15 +72,15 @@ nonisolated struct BrowseBills: Identifiable, Sendable {
     }
 
     /// The card on `bill`. It reads dates, which takes about a second for every bill, so it is made only for the slips
-    /// that are drawn.
-    func card(for bill: Bill) -> Card {
+    /// that are drawn. `now` decides whether a pair's Congress has ended.
+    func card(for bill: Bill, now: Date = CongressCalendar.now()) -> Card {
         guard let group = companions.group(for: bill) else {
             return Card(bill: bill, changedOn: FlexibleISO8601.parse(bill.storedAt))
         }
         let members = group.memberGuids.compactMap { positions[$0] }.map { bills[$0] }
         return Card(
             bill: bill,
-            companion: BillCompanionDisplay(group: group, statusLead: companions.statusLead(for: group, memberBills: members)),
+            companion: BillCompanionDisplay(group: group, statusLead: companions.statusLead(for: group, memberBills: members, now: now)),
             changedOn: members.compactMap { FlexibleISO8601.parse($0.storedAt) }.max()
         )
     }
@@ -111,7 +112,10 @@ nonisolated extension BillsManifestItem {
                 introducedDate: publicBill.introducedDate,
                 passedHouseOn: publicBill.passedHouseOn,
                 passedSenateOn: publicBill.passedSenateOn,
-                latestAction: publicBill.latestAction.map { Facts.LatestAction(actionDate: $0.actionDate, text: $0.text) }
+                latestAction: publicBill.latestAction.map { Facts.LatestAction(actionDate: $0.actionDate, text: $0.text) },
+                stage: publicBill.stage,
+                stageOn: publicBill.stageOn,
+                lastFloorOn: publicBill.lastFloorOn
             )
         )
     }

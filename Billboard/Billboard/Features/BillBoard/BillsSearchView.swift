@@ -696,8 +696,23 @@ struct PassedBillsScreen: View {
     }
 }
 
-/// A Watching, Voted or Passed list's content (spec 4.25), or a group's of Where bills stand.
-struct BillCollectionList: View {
+/// A bill on the Watching, Voted and Passed lists, or a group's of Where bills stand, opening its page.
+struct BillCollectionRow: View {
+    let bill: Bill
+
+    var body: some View {
+        NavigationLink {
+            // As for a result: a passed bill outside the Bills tab's window is not in the store.
+            BillsSearchView.billPage(bill.id, initialBill: bill)
+        } label: {
+            BillCard(bill: bill)
+        }
+        .buttonStyle(RowButtonStyle())
+    }
+}
+
+/// A Watching, Voted or Passed list's content (spec 4.25), or a group's of Where bills stand, in Browse too.
+struct BillCollectionList<Row: View>: View {
     let title: String
     /// What the list holds, under its head: the meaning of a group.
     var sentence: String? = nil
@@ -717,16 +732,8 @@ struct BillCollectionList: View {
     var loadingText = BillsSearch.loadingText
     var onRetry: () -> Void = {}
     var onShowMore: () -> Void = {}
-
-    /// R2's sentence for an empty list.
-    static func emptyTitle(for list: BillsSearchList) -> String {
-        switch list {
-        case .watching: return "You're not watching any bills."
-        case .voted: return "No recent votes in the past 30 days"
-        case .passed: return "No passed bills on topics you follow."
-        case .skipped, .topics, .lifeAreas: return "Nothing here yet"
-        }
-    }
+    /// A bill's card and what it opens (`BillCollectionRow` signed in).
+    @ViewBuilder let row: (Bill) -> Row
 
     var body: some View {
         let isWhole = coverage == .everyBill
@@ -753,15 +760,7 @@ struct BillCollectionList: View {
                     RecordNotice(.nothingYet, title: emptyTitle)
                 }
             } else {
-                ForEach(bills.prefix(limit)) { bill in
-                    NavigationLink {
-                        // As for a result: a passed bill outside the Bills tab's window is not in the store.
-                        BillsSearchView.billPage(bill.id, initialBill: bill)
-                    } label: {
-                        BillCard(bill: bill)
-                    }
-                    .buttonStyle(RowButtonStyle())
-                }
+                ForEach(bills.prefix(limit)) { row($0) }
 
                 if limit < total {
                     BillsSearchShowMoreButton(total: total, shown: limit, action: onShowMore)
@@ -772,7 +771,17 @@ struct BillCollectionList: View {
     }
 }
 
-extension BillCollectionList {
+extension BillCollectionList where Row == BillCollectionRow {
+    /// R2's sentence for an empty list.
+    static func emptyTitle(for list: BillsSearchList) -> String {
+        switch list {
+        case .watching: return "You're not watching any bills."
+        case .voted: return "No recent votes in the past 30 days"
+        case .passed: return "No passed bills on topics you follow."
+        case .skipped, .topics, .lifeAreas: return "Nothing here yet"
+        }
+    }
+
     /// One of the person's own lists.
     init(
         list: BillsSearchList,
@@ -792,7 +801,7 @@ extension BillCollectionList {
             coverage: coverage,
             onRetry: onRetry,
             onShowMore: onShowMore
-        )
+        ) { BillCollectionRow(bill: $0) }
     }
 }
 

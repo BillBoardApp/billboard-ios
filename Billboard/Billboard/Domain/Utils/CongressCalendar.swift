@@ -89,6 +89,14 @@ nonisolated extension CongressCalendar {
         date >= endTime(ofCongress: congress)
     }
 
+    /// `date`, or when that is on the wrong side of the end of `congress`, the nearest time that isn't: for a list that
+    /// goes by the server's word on whether the Congress has ended. The server's list and this phone's clock can disagree
+    /// for a while around that noon, and for as long as the clock is wrong.
+    static func time(near date: Date = now(), whenCongress congress: Int, hasEnded: Bool) -> Date {
+        let end = endTime(ofCongress: congress)
+        return hasEnded ? max(date, end) : min(date, end.addingTimeInterval(-1))
+    }
+
     /// The Congress in office at `date`, whose bills are the current ones: it changes at noon Eastern on
     /// January 3 of an odd year, when one Congress ends and the next starts. The masthead's `session(on:)` turns
     /// the page over at midnight that day; a bill's Congress has ended only from noon. So the 119th is current

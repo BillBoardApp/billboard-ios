@@ -14,9 +14,12 @@ enum PublicBillsFixture {
         try! JSONSerialization.data(withJSONObject: object)
     }
 
+    /// The index. `ended` are the Congresses it says have ended, and `groups` how many bills each group of a Congress has.
     static func index(
         recent: String = recentFile,
         congresses: [(number: Int, file: String)] = [(119, congress119File)],
+        ended: Set<Int> = [],
+        groups: [Int: [String: Int]] = [:],
         browseEnabled: Bool = true,
         lastCheckedAt: String = "2026-11-20T16:40:00.000Z",
         houseLists: [[String: Any]]? = nil
@@ -27,9 +30,10 @@ enum PublicBillsFixture {
             "recent": ["file": recent, "since": "2026-10-23", "count": 3],
             "congresses": congresses.map { congress in
                 [
-                    "congress": congress.number, "ended": false, "file": congress.file,
+                    "congress": congress.number, "ended": ended.contains(congress.number), "file": congress.file,
                     "writtenAt": "2026-11-20T12:00:00.000Z", "count": 4,
-                    "groups": [["group": "in_committee", "count": 3], ["group": "approved", "count": 1]]
+                    "groups": groups[congress.number].map { $0.map { ["group": $0, "count": $1] as [String: Any] } }
+                        ?? [["group": "in_committee", "count": 3], ["group": "approved", "count": 1]]
                 ] as [String: Any]
             }
         ]
