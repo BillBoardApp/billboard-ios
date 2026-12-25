@@ -47,6 +47,9 @@ struct BillVoteBar: View {
     /// carries `.accessibilityFocused`, so the render tests pass none.
     var focus: AccessibilityFocusState<VoteFocusTarget?>.Binding? = nil
     let onVote: (VoteChoice) -> Void
+    /// Set where nobody can vote, on the bill page without an account: the one Vote button of the accessibility sizes
+    /// calls this and asks for no choice first.
+    var onVoteButton: (() -> Void)? = nil
     /// Change was tapped: open the buttons over the vote.
     let onChange: () -> Void
     /// The current vote (or Cancel) was tapped while changing: close the buttons, nothing is written.
@@ -208,13 +211,13 @@ struct BillVoteBar: View {
     /// The primary ink capsule "Vote" (or "Checking…", disabled): opens the "Your vote" dialog.
     private func voteButton(title: String, isChecking: Bool) -> some View {
         Button {
-            showsVoteDialog = true
+            if let onVoteButton { onVoteButton() } else { showsVoteDialog = true }
         } label: {
             Text(title)
         }
         .buttonStyle(BillboardButtonStyle(kind: .primary, fullWidth: true, minHeight: controlHeight))
         .disabled(isChecking)
-        .accessibilityHint(isChecking ? "" : BillVoteBarModel.compactHint)
+        .accessibilityHint(isChecking || onVoteButton != nil ? "" : BillVoteBarModel.compactHint)
         .accessibilityIdentifier(BillVoteBarModel.compactIdentifier)
         .accessibilityFocusTarget(focus, equals: .voteButtons)
     }

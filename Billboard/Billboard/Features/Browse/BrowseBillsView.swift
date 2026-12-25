@@ -6,14 +6,9 @@ import SwiftUI
 /// It is not the tabs. None of their stores is made, and nothing signed in is asked for (`BrowseStore`), so a phone that
 /// was signed in before shows nothing of that account. Under the navy bar like the other screens before the tabs.
 struct BrowseBillsView: View {
-    @StateObject private var store: BrowseStore
+    @ObservedObject var store: BrowseStore
     @State private var visibleCount = BillsSearchView.resultPageSize
     @Environment(\.scenePhase) private var scenePhase
-
-    /// `store` is for tests; the app starts with an empty one.
-    init(store: BrowseStore? = nil) {
-        _store = StateObject(wrappedValue: store ?? BrowseStore())
-    }
 
     var body: some View {
         ScrollView {
@@ -23,14 +18,17 @@ struct BrowseBillsView: View {
                 if store.isClosed {
                     BrowseNotice(text: BrowseCopy.closed, onRetry: retry)
                 } else {
-                    BillsSearchEntryCard(identifier: "browse.searchEntry") {
-                        BrowseSearchView(store: store)
+                    NavigationLink(value: SignedOutRoute.search) {
+                        BillsSearchEntryLabel()
                     }
+                    .buttonStyle(RowButtonStyle())
+                    .accessibilityLabel("Search bills")
+                    .accessibilityIdentifier("browse.searchEntry")
                     if let problem = store.problem {
                         BrowseNotice(text: problem, onRetry: retry)
                     }
                     if let bills = store.recent {
-                        BrowseBillCards(bills: bills.listed, list: bills, visibleCount: $visibleCount, store: store)
+                        BrowseBillCards(bills: bills.listed, list: bills, visibleCount: $visibleCount)
                     } else if store.problem == nil {
                         CongressLoadingLine(text: "Getting the latest bills.")
                             .accessibilityIdentifier("browse.loading")
@@ -126,7 +124,6 @@ struct BrowseBillCards: View {
     let bills: [Bill]
     let list: BrowseBills
     @Binding var visibleCount: Int
-    let store: BrowseStore
 
     static func content(of card: BrowseBills.Card) -> BillSlipContent {
         var content = BillSlipContent(bill: card.bill, profile: .placeholder(), companion: card.companion)
@@ -138,9 +135,7 @@ struct BrowseBillCards: View {
         let shown = bills.prefix(visibleCount)
         LazyVStack(alignment: .leading, spacing: BillsSearchLayout.slipSpacing) {
             ForEach(shown) { bill in
-                NavigationLink {
-                    BrowseBillPage(guid: bill.guid ?? "", store: store)
-                } label: {
+                NavigationLink(value: SignedOutRoute.bill(guid: bill.guid ?? "")) {
                     BillSlip(content: Self.content(of: list.card(for: bill)))
                 }
                 .buttonStyle(RowButtonStyle())

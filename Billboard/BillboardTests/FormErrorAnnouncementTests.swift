@@ -95,7 +95,7 @@ final class FormErrorAnnouncementTests: XCTestCase {
         let spoken = SpokenLines()
         let auth = AuthManager(status: .error(AuthErrorMessages.wrongCredentials))
         let host = AccessibilityTreeText.Host(
-            NavigationStack { LoginView() }
+            SignedOutView()
                 .environmentObject(auth)
                 .environment(\.announceToVoiceOver, spoken.announce),
             size: CGSize(width: 390, height: 844),
@@ -122,7 +122,7 @@ final class FormErrorAnnouncementTests: XCTestCase {
         let spoken = SpokenLines()
         let auth = AuthManager(status: .error(AuthErrorMessages.wrongCredentials))
         let host = AccessibilityTreeText.Host(
-            NavigationStack { LoginView() }
+            SignedOutView()
                 .environmentObject(auth)
                 .environment(\.announceToVoiceOver, spoken.announce),
             size: CGSize(width: 390, height: 844),

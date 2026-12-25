@@ -42,7 +42,7 @@ struct BrowseSearchView: View {
                     BillsSearchCoverageNotice(coverage: store.coverage, onRetry: retry)
                     if let query {
                         if let bills, !results.isEmpty {
-                            BrowseBillCards(bills: results, list: bills, visibleCount: $visibleCount, store: store)
+                            BrowseBillCards(bills: results, list: bills, visibleCount: $visibleCount)
                         } else if store.coverage != .loading {
                             BillsSearchNoResults(query: query, coverage: store.coverage)
                         }

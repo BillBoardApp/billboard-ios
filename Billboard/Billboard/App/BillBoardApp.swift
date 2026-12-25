@@ -117,7 +117,8 @@ struct BillBoardApp: App {
                     AppLog.push.info("Ignored unsupported deep link")
                     return
                 }
-                PendingAppDeepLink.saveBillGuid(guid)
+                // With nobody signed in, Browse opens it at once (`SignedOutView`).
+                PendingAppDeepLink().save(guid, waitingFor: auth.status == .signedIn ? .tabs : .browse)
                 NotificationCenter.default.post(
                     name: .billboardDidReceiveBillDeepLink,
                     object: nil,

@@ -118,9 +118,11 @@ final class LinkedBillTests: XCTestCase {
         let url = try XCTUnwrap(URL(string: "billboard://bill?guid=\(guid)"))
         XCTAssertEqual(AppDeepLink(url: url, allowedWebHosts: []), .bill(guid: guid))
         // A link that arrives before navigation is allowed waits in PendingAppDeepLink.
-        let defaults = try isolatedDefaults()
-        PendingAppDeepLink.saveBillGuid(guid, defaults: defaults)
-        let pending = try XCTUnwrap(PendingAppDeepLink.consumeBillGuid(defaults: defaults))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("waiting-bill-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let waitingBill = PendingAppDeepLink(directory: directory, defaults: try isolatedDefaults())
+        waitingBill.save(guid)
+        let pending = try XCTUnwrap(waitingBill.consume())
 
         try await assertOpensOnDemand(guid: pending) { $0.deepLinkTarget(forGUID: pending) }
     }

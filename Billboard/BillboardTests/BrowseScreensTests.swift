@@ -58,6 +58,10 @@ final class BrowseScreensTests: XCTestCase {
         NavigationStack { BrowseBillsView(store: store) }
     }
 
+    private func page(_ store: BrowseStore) -> some View {
+        NavigationStack { BrowseBillPage(guid: Self.house, store: store, onNeedsAccount: {}, onAnswered: {}) }
+    }
+
     /// What `work` gives, while the run loop turns. The tests that host a view are not async: the view's own tasks could not
     /// run while one waits.
     @discardableResult
@@ -94,14 +98,14 @@ final class BrowseScreensTests: XCTestCase {
         XCTAssertNotNil(CongressService.cachedMemberManifestItem(for: UUID.deterministic(from: "D000001")), "precondition")
     }
 
+    /// What needs an account on the bill page: tapping one says so (`BrowseToAccountTests`).
+    private static let needsAccount = ["Vote", "Vote Yea", "Vote Nay", "Abstain", "Watch this bill. Get notified when Congress acts on it.", "Follow Transportation"]
+
     /// Words of the signed-in app that must not show, or that name an age, a place or a person's own members.
-    private func assertNothingNeedsAnAccount(_ strings: [String], file: StaticString = #filePath, line: UInt = #line) {
-        for words in ["your representative", "your senator", "your vote", "address", "district to see", "Watch", "Follow", "In the news", "notif", "13", "18 or older"] {
-            let found = strings.filter { $0.localizedCaseInsensitiveContains(words) }
+    private func assertNothingNeedsAnAccount(_ strings: [String], except allowed: [String] = [], file: StaticString = #filePath, line: UInt = #line) {
+        for words in ["your representative", "your senator", "your vote", "address", "district to see", "Watch", "Follow", "In the news", "notif", "13", "18 or older", "Vote Yea", "Vote Nay", "Abstain"] {
+            let found = strings.filter { !allowed.contains($0) && $0.localizedCaseInsensitiveContains(words) }
             XCTAssertEqual(found, [], words, file: file, line: line)
-        }
-        for button in ["Yea", "Nay", "Abstain"] {
-            XCTAssertFalse(strings.contains(button), button, file: file, line: line)
         }
     }
 
@@ -129,7 +133,10 @@ final class BrowseScreensTests: XCTestCase {
         try APIClient.$current.withValue(signedInAPI.client) {
             let server = server()
             let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-            let host = AccessibilityTreeText.Host(browse(store(server)), size: CGSize(width: 390, height: 2600), scene: scene)
+            let auth = AuthManager()
+            auth.cancelSignIn()
+            let browse = SignedOutView(store: store(server), path: [.browse]).environmentObject(auth)
+            let host = AccessibilityTreeText.Host(browse, size: CGSize(width: 390, height: 2600), scene: scene)
             defer { host.close() }
             let card = "Extends the repair deadline for county bridges. House bill 1234. Passed the House. Last updated November 19."
             XCTAssertTrue(host.run(until: { host.strings().contains(card) }), host.text())
@@ -143,7 +150,7 @@ final class BrowseScreensTests: XCTestCase {
             XCTAssertTrue(host.activate(card))
             XCTAssertTrue(host.run(untilSettled: { host.strings().contains("How Congress voted") }), host.text())
             let page = host.strings()
-            assertNothingNeedsAnAccount(page)
+            assertNothingNeedsAnAccount(page, except: Self.needsAccount)
             XCTAssertTrue(page.contains("Results open after you vote. You need a free account to vote."), "\(page)")
             let sponsor = "Sponsor: Representative Jane Doe, Democrat, California's 12th district"
             let votes = ["Representative Jane Doe, Democrat, California's 12th district, Yea", "Representative Jordan Ellis, Republican, Texas's 7th district, Nay"]
@@ -165,7 +172,7 @@ final class BrowseScreensTests: XCTestCase {
     /// account?
     func testThePagesSections() throws {
         let bill = try loadedBill(from: store(server()))
-        let host = AccessibilityTreeText.Host(NavigationStack { BrowseBillDocument(content: bill) }, size: CGSize(width: 390, height: 4000), settle: 0.3)
+        let host = AccessibilityTreeText.Host(NavigationStack { BrowseBillDocument(content: bill, onNeedsAccount: {}) }, size: CGSize(width: 390, height: 4000), settle: 0.3)
         defer { host.close() }
         let headers = host.strings().filter { host.traits(of: $0)?.contains(.header) == true }
         XCTAssertEqual(headers.filter { $0 != "Bill" }, [
@@ -281,10 +288,10 @@ final class BrowseScreensTests: XCTestCase {
             ("closed", AnyView(browse(closed)), (700, 1500)),
             ("too-many-requests", AnyView(browse(busy)), (700, 1700)),
             ("search", AnyView(NavigationStack { BrowseSearchView(store: open, searchText: "bridges") }), (700, 2000)),
-            ("bill", AnyView(NavigationStack { BrowseBillPage(guid: Self.house, store: open) }), (2000, 2700)),
-            ("bill-middle", AnyView(NavigationStack { BrowseBillPage(guid: Self.house, store: open) }.defaultScrollAnchor(.center)), (900, 2700)),
-            ("bill-end", AnyView(NavigationStack { BrowseBillPage(guid: Self.house, store: open) }.defaultScrollAnchor(.bottom)), (900, 2700)),
-            ("bill-closed", AnyView(NavigationStack { BrowseBillPage(guid: Self.house, store: closed) }), (500, 1000))
+            ("bill", AnyView(page(open)), (2000, 2700)),
+            ("bill-middle", AnyView(page(open).defaultScrollAnchor(.center)), (900, 2700)),
+            ("bill-end", AnyView(page(open).defaultScrollAnchor(.bottom)), (900, 2700)),
+            ("bill-closed", AnyView(page(closed)), (500, 1000))
         ]
         for (name, view, height) in screens {
             for (style, styleName) in [(UIUserInterfaceStyle.light, "light"), (.dark, "dark")] {

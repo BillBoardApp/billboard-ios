@@ -1494,7 +1494,10 @@ private struct SavedAgeAnswer: Equatable {
 
 @MainActor
 enum UserLocalDataPurge {
-    static func purge(userId: String?, defaults: UserDefaults = .standard) {
+    static func purge(userId: String?, defaults: UserDefaults = .standard, waitingBill: PendingAppDeepLink = PendingAppDeepLink()) {
+        // The bill someone made this account for, when they sign out before the tabs could open it: the next account on
+        // this phone may be someone else's.
+        waitingBill.clear(waitingFor: .account)
         // The member pages' records and the account's own votes read with them (UX-39d), held in memory.
         CongressMemberRecordCache.shared.removeAll()
         guard let userId = userId.trimmedNonEmpty else {
