@@ -785,6 +785,8 @@ struct TabsBar: View {
         }
         // Every slip and bill page under the tabs, their sheets included, stamps NEW against the setting (UX-29).
         .environment(\.billNewStampWindow, configuredBillboardHistoryWindow)
+        // The House's weekly lists, for the bill pages and Where bills stand under the tabs.
+        .readsHouseLists()
     }
 }
 

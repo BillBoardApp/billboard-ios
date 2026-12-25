@@ -20,6 +20,11 @@ nonisolated struct BrowseStages: Sendable {
     /// How many bills each group has.
     var counts: [String: Int] { groups.mapValues(\.count) }
 
+    /// The bills of one of the House's lists, in its order.
+    func bills(of week: HouseLists.Week) -> [Bill] {
+        week.bills(companions: bills.companions, find: bills.bill)
+    }
+
     /// Sorts the bills of `file`, a Congress's with `recent` already over it. Nil when the Congress's own file is from before
     /// its bills had stages: the index counts them as soon as they do, but the file can be 6 hours old. The few that `recent`
     /// gives a stage would look like all there are.
@@ -40,7 +45,23 @@ nonisolated struct BrowseStages: Sendable {
 /// The public index says whether a Congress has ended, and can say so some minutes before or after this phone's clock
 /// does. So the list opens as what its row went by: its words, its bills and their stamps then agree, also when the index
 /// moves on during the download. When someone comes back to the list later, it goes by the index again (`onceEnded`).
-struct BrowseStageGroup: Hashable {
+protocol BrowseStagesList: Hashable {
+    var congress: Int { get }
+    var hasEnded: Bool { get }
+    /// The list its bills are in when the Congress ends; nil when there is none.
+    var onceEnded: Self? { get }
+}
+
+/// One of the House's weekly lists. They are of the Congress in office only, and stop counting when it ends.
+struct BrowseHouseList: BrowseStagesList {
+    let congress: Int
+    let week: HouseLists.Week
+    var hasEnded: Bool { false }
+    var onceEnded: BrowseHouseList? { nil }
+}
+
+/// The bills of a group.
+struct BrowseStageGroup: BrowseStagesList {
     let congress: Int
     let hasEnded: Bool
     let group: UserAPIContractsV1.BillStageGroupEntry

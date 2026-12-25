@@ -10,7 +10,8 @@ import SwiftUI
 
 /// The top of the bill page (spec 4.29), like a printed bill: the docket line (number, chamber and the
 /// status stamp, a decided bill's included), the plain-language title, the official "To…" title in upright
-/// New York, "In the news" with its reason, the last-updated time, and the double rule. For a companion
+/// New York, "In the news" with its reason, the last-updated time, a line for a bill on one of the House's weekly lists
+/// (`HouseLists`, from the environment), and the double rule. For a companion
 /// group (APPF-23) the docket line has every member's number and the group's status lead ("S. 456 PASSED"). A Passed
 /// bill, or lead, that has passed only one chamber is stamped PASSED HOUSE or PASSED SENATE (UX-38). A vetoed bill,
 /// or a group whose lead is vetoed, is stamped VETOED (project decision 2026-11-19). A bill whose Congress ended
@@ -144,22 +145,27 @@ struct BillFrontMatter: View {
     }
 
     let content: Content
+    /// The guid of the bill, or of both of a pair: what the House's weekly lists name them by.
+    var guids: [String] = []
     /// Called with where the title ends in the page's content (`pageSpace`), so the page can show its
     /// inline title once the bill's own title has scrolled under the bar.
     var onTitleBottom: ((CGFloat) -> Void)? = nil
 
-    init(_ content: Content, onTitleBottom: ((CGFloat) -> Void)? = nil) {
+    init(_ content: Content, guids: [String] = [], onTitleBottom: ((CGFloat) -> Void)? = nil) {
         self.content = content
+        self.guids = guids
         self.onTitleBottom = onTitleBottom
     }
 
     init(
         bill: Bill,
         companion: BillCompanionDisplay? = nil,
+        guids: [String] = [],
         newWindow: BillboardHistoryWindow = .default,
         onTitleBottom: ((CGFloat) -> Void)? = nil
     ) {
         self.content = Content(bill: bill, companion: companion, newWindow: newWindow)
+        self.guids = guids
         self.onTitleBottom = onTitleBottom
     }
 
@@ -168,6 +174,7 @@ struct BillFrontMatter: View {
     static let numberIdentifier = "bill.detail.number"
     static let officialTitleIdentifier = "bill.detail.officialTitle"
     static let endedNoteIdentifier = "bill.detail.endedNote"
+    static let houseListIdentifier = "bill.detail.houseList"
 
     /// "Last updated Oct 14, 2026 · 11:30 AM" (the docket role sets it in capitals).
     static func lastUpdatedText(_ date: Date, locale: Locale = .current, timeZone: TimeZone = .current) -> String {
@@ -202,6 +209,7 @@ struct BillFrontMatter: View {
     }
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.houseLists) private var houseLists
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -269,6 +277,17 @@ struct BillFrontMatter: View {
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(Self.lastUpdatedSpoken(lastUpdated))
                     .padding(.top, 12)
+            }
+
+            // "On the House's list for this week. The House may vote on it.", in the face of the ended note.
+            if let houseLine = houseLists.line(for: guids) {
+                Text(houseLine)
+                    .textRole(.caption)
+                    .foregroundStyle(BillboardColors.dimText)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier(Self.houseListIdentifier)
+                    .padding(.top, BillboardStyle.Space.s)
             }
 
             DoubleRule()

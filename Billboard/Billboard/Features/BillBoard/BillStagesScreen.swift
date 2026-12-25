@@ -23,7 +23,7 @@ struct BillStagesEntry: View {
 
 /// Where bills stand: every bill of a Congress sorted by how far it got, on a screen of its own (a project decision,
 /// 2026-12-22). The groups, their order and their words are the shared stage table's; each opens its bills. Never sorted
-/// by votes or party.
+/// by votes or party. The House's weekly lists are above the groups, and none of them.
 ///
 /// It loads every bill, as Search's Passed list does, and shows no count until they are all in.
 struct BillStagesScreen: View {
@@ -46,6 +46,11 @@ struct BillStagesScreen: View {
                 coverage: model.isWhole ? .everyBill : billsStore.hasFullManifestCoverage ? .loading : coverage,
                 onRetry: {
                     Task { await BillsSearchView.loadEveryBill(billsStore, historyWindow: appState.sessionBillboardHistoryWindow, coverage: $coverage) }
+                },
+                houseLists: { _ in
+                    HouseListRows { model.isWhole ? model.list(of: $0, limit: 0).total : nil } link: { week, row in
+                        NavigationLink { HouseListScreen(model: model, week: week) } label: { row }
+                    }
                 }
             ) { congress, group in
                 BillStageGroupScreen(model: model, congress: congress, group: group)
@@ -74,14 +79,16 @@ struct BillStagesCongress {
     var title: String { "\(SpokenForm.ordinal(number)) Congress" }
 }
 
-/// What Where bills stand shows: the menu of Congresses, the notice while every bill isn't in, and the groups. Without
-/// the stores, so Browse shows the counts of the public index the same way.
-struct BillStagesContent<RowLink: View>: View {
+/// What Where bills stand shows: the menu of Congresses, the notice while every bill isn't in, the House's lists and the
+/// groups. Without the stores, so Browse shows the counts of the public index the same way.
+struct BillStagesContent<HouseRows: View, RowLink: View>: View {
     /// The newest first, at least one.
     let congresses: [BillStagesCongress]
     @Binding var pickedCongress: Int?
     let coverage: BillsSearch.Coverage
     let onRetry: () -> Void
+    /// The House's lists (`HouseListRows`), for the Congress in office only.
+    @ViewBuilder let houseLists: (_ congress: BillStagesCongress) -> HouseRows
     /// The link around the row of a group of the shown Congress, which opens its bills.
     @ViewBuilder let link: (_ congress: BillStagesCongress, _ group: UserAPIContractsV1.BillStageGroupEntry, _ row: RollLinkRow) -> RowLink
 
@@ -97,6 +104,8 @@ struct BillStagesContent<RowLink: View>: View {
                 )
 
                 BillsSearchCoverageNotice(coverage: coverage, loadingText: BillStagesScreen.loadingText, onRetry: onRetry)
+
+                if !congress.hasEnded { houseLists(congress) }
 
                 groups(of: congress)
             }
@@ -132,9 +141,10 @@ extension BillStagesContent {
         pickedCongress: Binding<Int?>,
         coverage: BillsSearch.Coverage,
         onRetry: @escaping () -> Void,
+        @ViewBuilder houseLists: @escaping (_ congress: BillStagesCongress) -> HouseRows = { _ in EmptyView() },
         @ViewBuilder destination: @escaping (_ congress: Int, _ group: UserAPIContractsV1.BillStageGroupEntry) -> Destination
     ) where RowLink == NavigationLink<RollLinkRow, Destination> {
-        self.init(congresses: congresses, pickedCongress: pickedCongress, coverage: coverage, onRetry: onRetry) { congress, group, row in
+        self.init(congresses: congresses, pickedCongress: pickedCongress, coverage: coverage, onRetry: onRetry, houseLists: houseLists) { congress, group, row in
             NavigationLink { destination(congress.number, group) } label: { row }
         }
     }
@@ -142,8 +152,7 @@ extension BillStagesContent {
 
 // MARK: - A group's bills
 
-/// The bills of one group, 50 at a time, as Search's Passed list looks (`BillCollectionList`). Opened before every bill
-/// is in, it shows the ones already on the phone, with no count and without saying that there are none.
+/// The bills of one group, each with the day of its latest step.
 struct BillStageGroupScreen: View {
     static let emptyTitle = "No bills here yet."
 
@@ -151,20 +160,40 @@ struct BillStageGroupScreen: View {
     let congress: Int
     let group: UserAPIContractsV1.BillStageGroupEntry
 
+    var body: some View {
+        BillStagesListPage(model: model, title: group.title, sentence: group.meaning) { limit in
+            model.list(of: group.group, congress: congress, limit: limit)
+        }
+    }
+}
+
+/// The page of a list that Where bills stand opens, 50 bills at a time, as Search's Passed list looks
+/// (`BillCollectionList`). Opened before every bill is in, it shows the ones already on the phone, with no count and without
+/// saying that there are none.
+struct BillStagesListPage: View {
+    @ObservedObject var model: BillStagesModel
+    let title: String
+    /// The bar's title, for a list whose own is too long for it.
+    var barTitle: String?
+    /// What the list holds.
+    let sentence: String
+    /// The list's first `limit` bills.
+    let list: (_ limit: Int) -> BillStagesModel.BillList
+
     @EnvironmentObject private var billsStore: BillsStore
     @EnvironmentObject private var appState: AppState
     @State private var coverage: BillsSearch.Coverage = .loading
     @State private var limit = BillsSearchView.resultPageSize
 
     var body: some View {
-        let list = model.list(of: group.group, congress: congress, limit: limit)
+        let list = list(limit)
         let bills = billsStore.bills(ofRows: list.rows)
-        let latestSteps = Dictionary(zip(bills.map(\.id), list.latestSteps), uniquingKeysWith: { first, _ in first })
+        let latestSteps = list.latestSteps.map { Dictionary(zip(bills.map(\.id), $0), uniquingKeysWith: { first, _ in first }) }
         ScrollView {
             BillCollectionList(
-                title: group.title,
-                sentence: group.meaning,
-                emptyTitle: Self.emptyTitle,
+                title: title,
+                sentence: sentence,
+                emptyTitle: BillStageGroupScreen.emptyTitle,
                 showMoreIdentifier: "billStages.showMore",
                 bills: bills,
                 total: list.total,
@@ -184,7 +213,7 @@ struct BillStageGroupScreen: View {
             .environment(\.billCardLatestSteps, latestSteps)
         }
         .background(BillboardColors.background.ignoresSafeArea())
-        .navigationTitle(group.title)
+        .navigationTitle(barTitle ?? title)
         .navigationBarTitleDisplayMode(.inline)
         .glassNavigationBar()
         .modifier(BillStagesLoading(model: model, coverage: $coverage))
@@ -239,6 +268,8 @@ final class BillStagesModel: ObservableObject {
         /// The rows the places in `lists` are of: the store's may have changed since.
         let rows: [BillsStore.ManifestEntry]
         let lists: BillStageLists
+        /// Where each bill is in `rows`, by its plain guid.
+        let positions: [String: Int]
     }
 
     @Published private var sorted: Sorted?
@@ -256,12 +287,13 @@ final class BillStagesModel: ObservableObject {
         }
     }
 
-    /// A group's first bills.
-    struct GroupList {
+    /// The first bills of a group, or of one of the House's lists.
+    struct BillList {
         var rows: [BillsStore.ManifestEntry] = []
-        /// The day each of `rows` is sorted by (`BillStageLists.Place.latestStep`).
-        var latestSteps: [String] = []
-        /// How many bills the group has.
+        /// The day each of `rows` is sorted by (`BillStageLists.Place.latestStep`). Nil for the House's lists, which have an
+        /// order of their own.
+        var latestSteps: [String]?
+        /// How many bills the list has.
         var total = 0
         /// Whether every bill was in to sort.
         var isWhole = false
@@ -269,12 +301,20 @@ final class BillStagesModel: ObservableObject {
 
     /// The first `limit` bills of a group. Nothing, and not whole, for a group its Congress does not have: before the
     /// bills are sorted, or when the Congress ended with the list open.
-    func list(of group: String, congress: Int, limit: Int) -> GroupList {
+    func list(of group: String, congress: Int, limit: Int) -> BillList {
         guard let sorted, let places = sorted.lists.congresses.first(where: { $0.number == congress })?.groups[group] else {
-            return GroupList()
+            return BillList()
         }
         let shown = places.prefix(limit)
-        return GroupList(rows: shown.map { sorted.rows[$0.position] }, latestSteps: shown.map(\.latestStep), total: places.count, isWhole: isWhole)
+        return BillList(rows: shown.map { sorted.rows[$0.position] }, latestSteps: shown.map(\.latestStep), total: places.count, isWhole: isWhole)
+    }
+
+    /// The first `limit` of the bills of the House's list for a week that the phone has. None when the list no longer counts
+    /// (`week` is nil).
+    func list(of week: HouseLists.Week?, limit: Int) -> BillList {
+        guard let sorted, let week else { return BillList(isWhole: isWhole) }
+        let positions = week.bills(companions: sorted.source.companions) { sorted.positions[$0] }
+        return BillList(rows: positions.prefix(limit).map { sorted.rows[$0] }, total: positions.count, isWhole: isWhole)
     }
 
     /// Sorts the store's bills when they are not the ones sorted last. The lists stay as they are meanwhile.
@@ -283,10 +323,14 @@ final class BillStagesModel: ObservableObject {
         guard source != sorted?.source else { return }
         let rows = store.manifestRows
         let now = CongressCalendar.now()
-        let lists = await Task.detached(priority: .userInitiated) {
-            BillStageLists(rows.lazy.map(\.placeholderBill), companions: source.companions, now: now)
+        let (lists, positions) = await Task.detached(priority: .userInitiated) {
+            let guids = rows.enumerated().compactMap { position, row in CompanionGroupIndex.plainGuid(row.item.guid).map { ($0, position) } }
+            return (
+                BillStageLists(rows.lazy.map(\.placeholderBill), companions: source.companions, now: now),
+                Dictionary(guids, uniquingKeysWith: { first, _ in first })
+            )
         }.value
         guard !Task.isCancelled else { return }
-        sorted = Sorted(source: source, rows: rows, lists: lists)
+        sorted = Sorted(source: source, rows: rows, lists: lists, positions: positions)
     }
 }

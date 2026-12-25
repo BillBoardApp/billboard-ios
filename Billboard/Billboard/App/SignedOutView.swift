@@ -11,12 +11,13 @@ enum SignedOutRoute: Hashable {
     case search
     case billStages
     case billStageGroup(BrowseStageGroup)
+    case houseList(BrowseHouseList)
     case bill(guid: String)
 
     /// Reading without an account.
     var isReading: Bool {
         switch self {
-        case .browse, .search, .billStages, .billStageGroup, .bill: return true
+        case .browse, .search, .billStages, .billStageGroup, .houseList, .bill: return true
         case .forgotPassword, .createAccount, .confirmEmail: return false
         }
     }
@@ -62,6 +63,7 @@ struct SignedOutView: View {
             LoginView(path: $path)
                 .navigationDestination(for: SignedOutRoute.self) { screen(for: $0) }
         }
+        .houseLists(store.houseLists)
         .sheet(item: $billNeedingAccount) { bill in
             BrowseAccountSheet(
                 canMakeAccount: bill.canMakeAccount,
@@ -107,6 +109,8 @@ struct SignedOutView: View {
             BrowseStagesScreen(store: store)
         case .billStageGroup(let list):
             BrowseStageGroupScreen(list: list, store: store)
+        case .houseList(let list):
+            BrowseHouseListScreen(list: list, store: store)
         case .bill(let guid):
             BrowseBillPage(
                 guid: guid,

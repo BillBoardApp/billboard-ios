@@ -180,13 +180,25 @@ final class BrowseStore: ObservableObject {
         }
     }
 
+    /// The House's weekly lists, as the index has them. None while browsing is switched off, or before there is an index.
+    var houseLists: HouseLists { HouseLists(index?.houseLists) }
+
+    /// How many bills one of the House's lists has: the ones that are in the files, once those are here. Until then the ones it
+    /// names, as the index says that the files have each, with a pair that the recent file knows counted once.
+    func count(of list: BrowseHouseList) -> Int {
+        guard let stages = stages(for: list), isNewest(stages) else {
+            return list.week.bills(companions: recent?.companions ?? CompanionGroupIndex(groups: [])) { $0 }.count
+        }
+        return stages.bills(of: list.week).count
+    }
+
     /// The bills `list` is of, as they came last.
-    func stages(for list: BrowseStageGroup) -> BrowseStages? {
+    func stages(for list: some BrowseStagesList) -> BrowseStages? {
         stages[list.congress].flatMap { $0.source.hasEnded == list.hasEnded ? $0 : nil }
     }
 
     /// `list`, or the group its bills are in by now when the index says that the Congress has ended since the list was opened.
-    func current(_ list: BrowseStageGroup) -> BrowseStageGroup {
+    func current<List: BrowseStagesList>(_ list: List) -> List {
         indexed(list.congress)?.ended == true ? list.onceEnded ?? list : list
     }
 
@@ -210,7 +222,7 @@ final class BrowseStore: ObservableObject {
     /// open before: it goes by what the index says now (`current(_:)`), and not by what its row said.
     ///
     /// Nil when there is nothing to say: browsing is switched off, or the list was left.
-    func loadStages(for tapped: BrowseStageGroup, isRetry: Bool = false, isBack: Bool = false) async -> BillsSearch.Coverage? {
+    func loadStages(for tapped: some BrowseStagesList, isRetry: Bool = false, isBack: Bool = false) async -> BillsSearch.Coverage? {
         if isRetry { await load() } else { await loadIfNeeded() }
         guard !Task.isCancelled, !isClosed else { return nil }
         let list = isBack ? current(tapped) : tapped

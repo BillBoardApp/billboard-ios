@@ -41,6 +41,14 @@ enum PublicBillsFixture {
         return data(index)
     }
 
+    /// One of the House's weekly lists in the index: `guids` in order, with the vote on changes to the ones in `changed`.
+    static func houseList(_ weekOf: String, showUntil: String, _ guids: [String], changesTo changed: Set<String> = []) -> [String: Any] {
+        [
+            "weekOf": weekOf, "readAt": "2027-01-08T14:40:00.000Z", "showUntil": showUntil,
+            "bills": guids.map { changed.contains($0) ? ["guid": $0, "senateChanges": true] : ["guid": $0] as [String: Any] }
+        ]
+    }
+
     static func file(_ bills: [[String: Any]], pairs: [[String]] = []) -> Data {
         data([
             "bills": bills,
