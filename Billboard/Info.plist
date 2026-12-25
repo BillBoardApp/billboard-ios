@@ -39,6 +39,8 @@
 	<true/>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>PUBLIC_BILLS_BASE_URL</key>
+	<string>https://bills.billboard-project.com</string>
 	<key>SHARE_SITE_BASE_URL</key>
 	<string>https://share.billboard-project.com</string>
 	<key>WEBSITE_BASE_URL</key>

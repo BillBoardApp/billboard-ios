@@ -132,8 +132,8 @@ service, not a condition of the licence: Apache-2.0 lets you use the code freely
    `APP_ID_HASH` to the SHA-256 of your App ID (`<team ID>.<bundle ID>`). Use the same team and bundle ID in the
    Xcode project.
 3. In the app, replace the values in `Billboard/Billboard/amplifyconfiguration.json` with your stack outputs
-   `UserPoolId`, `UserPoolClientId` and `UserApiUrl`. Set `WEBSITE_BASE_URL` and `SHARE_SITE_BASE_URL` in
-   `Billboard/Info.plist` to your own domain.
+   `UserPoolId`, `UserPoolClientId` and `UserApiUrl`. Set `WEBSITE_BASE_URL`, `SHARE_SITE_BASE_URL` and
+   `PUBLIC_BILLS_BASE_URL` in `Billboard/Info.plist` to your own domain.
 4. Use your own app name, icon and bundle ID, as [TRADEMARKS.md](TRADEMARKS.md) asks.
 5. Publish your own privacy policy. The project's policy covers only its hosted service.
 

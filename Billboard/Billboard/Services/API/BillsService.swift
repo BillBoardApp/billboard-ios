@@ -169,10 +169,43 @@ enum BillsService {
                 decoder: .convertingFromSnakeCase(dates: .iso8601),
                 label: processedBillLogLabel(guid: guid)
             )
-            return processedBill(from: dto)
+            let bill = processedBill(from: dto)
+            #if DEBUG
+            print("[BillsService] processed-bill mapped guid=\(dto.guid) subCategories=\(dto.subCategories) -> category=\(bill.category) subCategory=\(bill.subCategory ?? "(nil)")")
+            #endif
+            return bill
         } catch {
             throw APIServiceError.invalidPayload(Paths.processedBill)
         }
+    }
+
+    /// The bill in the public address's answer (`PublicBillsService.bill(_:)`): the same payload, for someone without an
+    /// account. Without its In the news mark, which only the signed-in app shows, and nothing is logged or printed that
+    /// names the bill.
+    static func decodePublicBill(from data: Data) throws -> PublicBillsService.Answer {
+        let dto: UserAPIContractsV1.ProcessedBill
+        do {
+            dto = try APIDecoding.decode(
+                UserAPIContractsV1.ProcessedBill.self,
+                from: data,
+                decoder: .convertingFromSnakeCase(dates: .iso8601),
+                label: "PublicBills bill"
+            )
+        } catch {
+            throw PublicBillsError.unreadable
+        }
+        var bill = processedBill(from: dto)
+        // The answer's own guid: the server answers a text version's with the bill itself.
+        let locator = deriveLocator(from: dto.guid)
+        bill.guid = dto.guid
+        bill.congress = locator?.congress
+        bill.billType = locator?.billType
+        bill.billID = locator?.billID
+        bill.isPriority = false
+        bill.priorityRank = nil
+        bill.priorityReason = nil
+        bill.priorityExpiresAt = nil
+        return PublicBillsService.Answer(bill: bill, companionGroup: dto.companionGroup.flatMap(BillCompanionGroup.init(dto:)))
     }
 
     /// The log label of a processed-bill decode: the requested guid when there is one.
@@ -234,7 +267,7 @@ extension BillsService {
             id: UUID.deterministic(from: dto.guid),
             title: dto.title,
             officialTitle: dto.officialTitle,
-            category: processedBillCategory(guid: dto.guid, subCategories: subCategories),
+            category: processedBillCategory(subCategories: subCategories),
             subCategory: subCategory,
             summary: dto.summary ?? "",
             soWhat: dto.soWhat,
@@ -263,18 +296,13 @@ extension BillsService {
 
     /// Category group for the bill's first sub-category, else that sub-category, else "Other".
     /// Expects current topic names (`SubscriptionsConfig.subcategoryGroups` lists only those).
-    private static func processedBillCategory(guid: String, subCategories: [String]) -> String {
+    private static func processedBillCategory(subCategories: [String]) -> String {
         let subCategory = subCategories.first
         let mappedCategory = SubscriptionsConfig.subcategoryGroups
             .first(where: { group in
                 guard let subCategory else { return false }
                 return group.value.contains(subCategory)
             })?.key
-
-        #if DEBUG
-        print("[BillsService] processed-bill mapped guid=\(guid) subCategories=\(subCategories) -> category=\(mappedCategory ?? "(nil)") subCategory=\(subCategory ?? "(nil)")")
-        #endif
-
         return mappedCategory ?? (subCategory ?? "Other")
     }
 
