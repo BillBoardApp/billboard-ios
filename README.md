@@ -95,6 +95,9 @@ default branch of `billboard-backend`.
   Abstain, Watch or Follow on, until they have an account, read on or sign out, and for a day at most; or a shared link
   that has not opened yet. The index there can switch Browse off for everyone (`browseEnabled`); debug builds and
   TestFlight installs ignore that, so Browse can be tried first (`BrowseSwitch` in `Features/Browse/BrowseStore.swift`).
+  With an account the app asks there for the index alone, for the House's weekly lists of the bills it may vote on
+  (`HouseListsStore`): when it becomes active and the last read is over 30 minutes old, never because a bill or a list was
+  opened, and it keeps them in memory only. `browseEnabled` does not matter for that.
 - `SHARE_SITE_BASE_URL` in `Billboard/Info.plist` builds share links: `<SHARE_SITE_BASE_URL>/b/{guid}`. The app's deep
   link is `billboard://bill?guid={guid}`, and it accepts only that scheme and the share host, with a validated guid.
   A link or push to a bill the app has not loaded fetches it from `GET /processed-bill`; the screen says "Bill not

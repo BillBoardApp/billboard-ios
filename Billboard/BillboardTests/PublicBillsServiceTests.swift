@@ -280,7 +280,7 @@ final class PublicBillsServiceTests: XCTestCase {
 
     // MARK: - The contract
 
-    /// The House's weekly lists come with the index. Nothing shows them yet.
+    /// The House's weekly lists come with the index. What the app makes of them is `HouseListsTests`'.
     func testTheIndexCarriesTheHousesWeeklyLists() async throws {
         let server = PublicBillsServer(["v1/index.json": .ok(Fixture.index(houseLists: [[
             "weekOf": "2026-11-16", "readAt": "2026-11-20T16:00:00.000Z", "showUntil": "2026-11-21T16:00:00.000Z",

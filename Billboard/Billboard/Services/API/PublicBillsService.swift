@@ -1,7 +1,8 @@
 import Foundation
 
 /// Reads the public bill files as the contract says to: the index, then the files it names, with the recent file's bills
-/// over a Congress's. For people without an account; nothing here knows about one (`PublicBillsClient`).
+/// over a Congress's. For people without an account, and with one for the House's weekly lists in the index
+/// (`HouseListsStore`); nothing here knows about an account (`PublicBillsClient`).
 ///
 /// A file's name changes with its contents, so a saved one is used until the index names another
 /// (`PublicBillFilesCache`). One bill is never saved: what someone reads leaves no trace on the phone.
