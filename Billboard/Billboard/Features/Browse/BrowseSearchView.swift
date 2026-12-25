@@ -39,6 +39,10 @@ struct BrowseSearchView: View {
                             BillsSearchResultsHeader(total: results.count, shown: min(results.count, visibleCount))
                         }
                     }
+                    // Over the loading line, which goes away while someone reaches for the row.
+                    if query == nil, !store.stageCongresses.isEmpty {
+                        BrowseStagesEntry(identifier: "browse.search.billStages")
+                    }
                     BillsSearchCoverageNotice(coverage: store.coverage, onRetry: retry)
                     if let query {
                         if let bills, !results.isEmpty {
@@ -65,7 +69,7 @@ struct BrowseSearchView: View {
         .task(id: Lookup(text: searchText, bills: bills?.id)) { await lookUp() }
         .task { await store.loadEveryBill() }
         .onAppear {
-            // Nothing else is on this screen yet, so the keyboard is up at once. Not again on the way back from a bill.
+            // People come here to search, so the keyboard is up at once. Not on the way back from a bill they searched for.
             if searchText.isEmpty { isFieldFocused = true }
         }
     }

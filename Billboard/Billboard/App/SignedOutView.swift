@@ -9,12 +9,14 @@ enum SignedOutRoute: Hashable {
     case confirmEmail(PendingSignUpConfirmation)
     case browse
     case search
+    case billStages
+    case billStageGroup(BrowseStageGroup)
     case bill(guid: String)
 
     /// Reading without an account.
     var isReading: Bool {
         switch self {
-        case .browse, .search, .bill: return true
+        case .browse, .search, .billStages, .billStageGroup, .bill: return true
         case .forgotPassword, .createAccount, .confirmEmail: return false
         }
     }
@@ -101,6 +103,10 @@ struct SignedOutView: View {
             BrowseBillsView(store: store)
         case .search:
             BrowseSearchView(store: store)
+        case .billStages:
+            BrowseStagesScreen(store: store)
+        case .billStageGroup(let list):
+            BrowseStageGroupScreen(list: list, store: store)
         case .bill(let guid):
             BrowseBillPage(
                 guid: guid,

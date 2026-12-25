@@ -76,7 +76,7 @@ final class BrowseStoreTests: XCTestCase {
             XCTAssertEqual(store.lastChecked, FlexibleISO8601.parse("2026-11-20T16:40:00.000Z"))
             XCTAssertFalse(store.isListOld)
             XCTAssertNil(store.problem)
-            // The Congress's file is large: only Search asks for it.
+            // The Congress's file is large: only Search and the lists of Where bills stand ask for it.
             XCTAssertEqual(server.paths, [index, recent])
 
             // Showing the screen again a moment later asks nothing.

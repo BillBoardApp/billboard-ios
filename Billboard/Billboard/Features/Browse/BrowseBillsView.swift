@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Browse bills: reading without an account. The bills of the last 4 weeks, the newest change first, and Search for every
-/// bill. A person comes here from Sign in and needs nothing: no account, no place, no permission.
+/// Browse bills: reading without an account. The bills of the last 4 weeks, the newest change first, Search for every
+/// bill, and Where bills stand. A person comes here from Sign in and needs nothing: no account, no place, no permission.
 ///
 /// It is not the tabs. None of their stores is made, and nothing signed in is asked for (`BrowseStore`), so a phone that
 /// was signed in before shows nothing of that account. Under the navy bar like the other screens before the tabs.
@@ -24,6 +24,9 @@ struct BrowseBillsView: View {
                     .buttonStyle(RowButtonStyle())
                     .accessibilityLabel("Search bills")
                     .accessibilityIdentifier("browse.searchEntry")
+                    if !store.stageCongresses.isEmpty {
+                        BrowseStagesEntry(identifier: "browse.billStages")
+                    }
                     if let problem = store.problem {
                         BrowseNotice(text: problem, onRetry: retry)
                     }
@@ -125,8 +128,8 @@ struct BrowseBillCards: View {
     let list: BrowseBills
     @Binding var visibleCount: Int
 
-    static func content(of card: BrowseBills.Card) -> BillSlipContent {
-        var content = BillSlipContent(bill: card.bill, profile: .placeholder(), companion: card.companion)
+    static func content(of card: BrowseBills.Card, now: Date = CongressCalendar.now()) -> BillSlipContent {
+        var content = BillSlipContent(bill: card.bill, profile: .placeholder(), companion: card.companion, now: now)
         content.lastUpdated = card.changedOn
         return content
     }
@@ -135,10 +138,7 @@ struct BrowseBillCards: View {
         let shown = bills.prefix(visibleCount)
         LazyVStack(alignment: .leading, spacing: BillsSearchLayout.slipSpacing) {
             ForEach(shown) { bill in
-                NavigationLink(value: SignedOutRoute.bill(guid: bill.guid ?? "")) {
-                    BillSlip(content: Self.content(of: list.card(for: bill)))
-                }
-                .buttonStyle(RowButtonStyle())
+                BrowseBillCard(content: Self.content(of: list.card(for: bill)), guid: bill.guid)
             }
             if shown.count < bills.count {
                 Button("Show \(BillsSearchView.moreResultsCount(total: bills.count, shown: shown.count)) more") {
@@ -151,5 +151,18 @@ struct BrowseBillCards: View {
                 RecordNotice(.nothingYet, title: "Nothing here yet")
             }
         }
+    }
+}
+
+/// One slip, opening its bill's read-only page.
+struct BrowseBillCard: View {
+    let content: BillSlipContent
+    let guid: String?
+
+    var body: some View {
+        NavigationLink(value: SignedOutRoute.bill(guid: guid ?? "")) {
+            BillSlip(content: content)
+        }
+        .buttonStyle(RowButtonStyle())
     }
 }

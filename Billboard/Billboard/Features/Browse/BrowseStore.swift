@@ -21,6 +21,8 @@ final class BrowseStore: ObservableObject {
     /// Every bill, as far as the Congresses' files have come. Only Search asks for them.
     @Published private(set) var everyBill: BrowseBills?
     @Published private(set) var coverage: BillsSearch.Coverage = .loading
+    /// The lists of Where bills stand, for each Congress one of them was opened of.
+    @Published private var stages: [Int: BrowseStages] = [:]
 
     /// How long an index is good for: the address itself gives the same one for 5 minutes.
     static let indexLasts: TimeInterval = 5 * 60
@@ -32,7 +34,7 @@ final class BrowseStore: ObservableObject {
     private let ignoresSwitch: @Sendable () async -> Bool
     private let now: () -> Date
     /// The index read last with browsing on. The list it names may not have come (`recentFile`).
-    private var index: PublicBillsService.Index?
+    @Published private var index: PublicBillsService.Index?
     /// When a load last got its answer: the index and its list, or that browsing is switched off.
     private var indexReadAt: Date?
     /// The file `recent` was made from.
@@ -118,6 +120,7 @@ final class BrowseStore: ObservableObject {
         lastChecked = nil
         everyBill = nil
         everyBillFiles = []
+        stages = [:]
         indexReadAt = now()
     }
 
@@ -156,6 +159,79 @@ final class BrowseStore: ObservableObject {
         } catch {
             guard !(error is CancellationError) else { return }
             coverage = .failed(message: BrowseCopy.message(for: error, loading: "every bill"))
+        }
+    }
+
+    // MARK: Where bills stand
+
+    /// The Congresses of Where bills stand, the newest first, with how many bills each group has. The index says so, and
+    /// whether each has ended, so they show at once. Once a list of a Congress is here its own counts stand on the rows, until
+    /// the index names newer files: a row and the list it opens never say two numbers for the same bills.
+    ///
+    /// Empty while the public files carry no stages: the app then doesn't offer the screen.
+    var stageCongresses: [BillStagesCongress] {
+        (index?.congresses ?? []).compactMap { congress in
+            let groups = Set(UserAPIContractsV1.billStageTable.groups(hasEnded: congress.ended).map(\.group))
+            let counts = Dictionary(congress.groups.map { ($0.group, $0.count) }, uniquingKeysWith: { first, _ in first })
+                .filter { groups.contains($0.key) }
+            guard counts.values.contains(where: { $0 > 0 }) else { return nil }
+            let listed = stages[congress.congress].flatMap { $0.source.hasEnded == congress.ended && isNewest($0) ? $0.counts : nil }
+            return BillStagesCongress(number: congress.congress, hasEnded: congress.ended, counts: listed ?? counts)
+        }
+    }
+
+    /// The bills `list` is of, as they came last.
+    func stages(for list: BrowseStageGroup) -> BrowseStages? {
+        stages[list.congress].flatMap { $0.source.hasEnded == list.hasEnded ? $0 : nil }
+    }
+
+    /// `list`, or the group its bills are in by now when the index says that the Congress has ended since the list was opened.
+    func current(_ list: BrowseStageGroup) -> BrowseStageGroup {
+        indexed(list.congress)?.ended == true ? list.onceEnded ?? list : list
+    }
+
+    /// Whether `stages` were made from the files the index names now.
+    func isNewest(_ stages: BrowseStages) -> Bool {
+        stages.source == source(of: stages.source.congress, hasEnded: stages.source.hasEnded)
+    }
+
+    /// What the index says of a Congress now.
+    private func indexed(_ congress: Int) -> UserAPIContractsV1.PublicBillsCongress? {
+        index?.congresses.first { $0.congress == congress }
+    }
+
+    private func source(of congress: Int, hasEnded: Bool) -> BrowseStages.Source? {
+        guard let index, let file = indexed(congress)?.file else { return nil }
+        return BrowseStages.Source(congress: congress, hasEnded: hasEnded, files: [index.recent.file, file])
+    }
+
+    /// Loads the bills of the Congress of `list`: its own file, which is large, with the recent file over it. The ones from
+    /// last time stay until then. `isRetry` reads the index again first, whatever its age. `isBack` is for a list that was
+    /// open before: it goes by what the index says now (`current(_:)`), and not by what its row said.
+    ///
+    /// Nil when there is nothing to say: browsing is switched off, or the list was left.
+    func loadStages(for tapped: BrowseStageGroup, isRetry: Bool = false, isBack: Bool = false) async -> BillsSearch.Coverage? {
+        if isRetry { await load() } else { await loadIfNeeded() }
+        guard !Task.isCancelled, !isClosed else { return nil }
+        let list = isBack ? current(tapped) : tapped
+        guard let index, let congress = indexed(list.congress),
+              let source = source(of: list.congress, hasEnded: list.hasEnded) else {
+            return .failed(message: problem ?? BrowseCopy.message(for: PublicBillsError.unreadable, loading: "every bill"))
+        }
+        guard stages[list.congress]?.source != source else { return .everyBill }
+        do {
+            let recent = try await service.recentBills(in: index)
+            let file = try await service.bills(of: congress, under: recent)
+            guard let sorted = await BrowseStages.make(from: file, under: recent, source: source) else { throw PublicBillsError.unreadable }
+            guard !isClosed else { return nil }
+            // Two loads can run at once, such as when someone comes back to the app during the first. A slow one from before
+            // the index moved on doesn't replace the bills of the newer one.
+            if let other = stages[list.congress], let newest = indexed(list.congress),
+               other.source == self.source(of: list.congress, hasEnded: newest.ended) { return .everyBill }
+            stages[list.congress] = sorted
+            return .everyBill
+        } catch {
+            return error is CancellationError ? nil : .failed(message: BrowseCopy.message(for: error, loading: "every bill"))
         }
     }
 
@@ -202,8 +278,10 @@ final class BrowseStore: ObservableObject {
     /// with no row here, opened from a link, reads PASSED HOUSE too, and the stamp agrees with How Congress voted. A day
     /// that is only on the row counts as well.
     private func withListFacts(_ bill: Bill) -> Bill {
-        // The recent file's row first: `everyBill` can be from an older one.
-        let row = bill.guid.flatMap { recent?.bill($0) ?? everyBill?.bill($0) }
+        // The recent file's row first: the others can be from an older one.
+        let row = bill.guid.flatMap { guid in
+            recent?.bill(guid) ?? everyBill?.bill(guid) ?? stages.values.lazy.compactMap { $0.bills.bill(guid) }.first
+        }
         var bill = row.map { BillsStore.mergedBillPreservingExistingContext(incoming: bill, existing: $0) } ?? bill
         let actions = bill.actions
         func passageDay(_ code: String) -> String? {
