@@ -75,15 +75,15 @@ struct BillStagesCongress {
 }
 
 /// What Where bills stand shows: the menu of Congresses, the notice while every bill isn't in, and the groups. Without
-/// the stores, so a list with counts of its own can be shown the same way.
-struct BillStagesContent<Destination: View>: View {
+/// the stores, so Browse shows the counts of the public index the same way.
+struct BillStagesContent<RowLink: View>: View {
     /// The newest first, at least one.
     let congresses: [BillStagesCongress]
     @Binding var pickedCongress: Int?
     let coverage: BillsSearch.Coverage
     let onRetry: () -> Void
-    /// The bills of a group of the shown Congress.
-    @ViewBuilder let destination: (_ congress: Int, _ group: UserAPIContractsV1.BillStageGroupEntry) -> Destination
+    /// The link around the row of a group of the shown Congress, which opens its bills.
+    @ViewBuilder let link: (_ congress: BillStagesCongress, _ group: UserAPIContractsV1.BillStageGroupEntry, _ row: RollLinkRow) -> RowLink
 
     var body: some View {
         VStack(alignment: .leading, spacing: BillboardStyle.Space.m) {
@@ -107,16 +107,12 @@ struct BillStagesContent<Destination: View>: View {
         RollSheet {
             RollRows(UserAPIContractsV1.billStageTable.groups(hasEnded: congress.hasEnded).map(Row.init)) { _, row in
                 let count = congress.counts?[row.group.group]
-                NavigationLink {
-                    destination(congress.number, row.group)
-                } label: {
-                    RollLinkRow(
-                        title: row.group.title,
-                        subtitle: row.group.meaning,
-                        figure: count.map { BillsSearchView.figure($0) },
-                        spokenFigure: count.map { BillsSearchList.spokenCount($0) }
-                    )
-                }
+                link(congress, row.group, RollLinkRow(
+                    title: row.group.title,
+                    subtitle: row.group.meaning,
+                    figure: count.map { BillsSearchView.figure($0) },
+                    spokenFigure: count.map { BillsSearchList.spokenCount($0) }
+                ))
                 .buttonStyle(RowButtonStyle())
                 .accessibilityIdentifier("billStages.group.\(row.group.group)")
             }
@@ -129,11 +125,28 @@ struct BillStagesContent<Destination: View>: View {
     }
 }
 
+extension BillStagesContent {
+    /// Each group opens `destination`, on a stack that doesn't go by values.
+    init<Destination: View>(
+        congresses: [BillStagesCongress],
+        pickedCongress: Binding<Int?>,
+        coverage: BillsSearch.Coverage,
+        onRetry: @escaping () -> Void,
+        @ViewBuilder destination: @escaping (_ congress: Int, _ group: UserAPIContractsV1.BillStageGroupEntry) -> Destination
+    ) where RowLink == NavigationLink<RollLinkRow, Destination> {
+        self.init(congresses: congresses, pickedCongress: pickedCongress, coverage: coverage, onRetry: onRetry) { congress, group, row in
+            NavigationLink { destination(congress.number, group) } label: { row }
+        }
+    }
+}
+
 // MARK: - A group's bills
 
 /// The bills of one group, 50 at a time, as Search's Passed list looks (`BillCollectionList`). Opened before every bill
 /// is in, it shows the ones already on the phone, with no count and without saying that there are none.
 struct BillStageGroupScreen: View {
+    static let emptyTitle = "No bills here yet."
+
     @ObservedObject var model: BillStagesModel
     let congress: Int
     let group: UserAPIContractsV1.BillStageGroupEntry
@@ -151,7 +164,7 @@ struct BillStageGroupScreen: View {
             BillCollectionList(
                 title: group.title,
                 sentence: group.meaning,
-                emptyTitle: "No bills here yet.",
+                emptyTitle: Self.emptyTitle,
                 showMoreIdentifier: "billStages.showMore",
                 bills: bills,
                 total: list.total,
@@ -162,7 +175,7 @@ struct BillStageGroupScreen: View {
                     Task { await BillsSearchView.loadEveryBill(billsStore, historyWindow: appState.sessionBillboardHistoryWindow, coverage: $coverage) }
                 },
                 onShowMore: { limit += BillsSearchView.resultPageSize }
-            )
+            ) { BillCollectionRow(bill: $0) }
             .padding(.horizontal, BillsSearchLayout.gutter)
             .padding(.top, BillboardStyle.Space.l)
             .padding(.bottom, BillboardStyle.Space.xxl)
