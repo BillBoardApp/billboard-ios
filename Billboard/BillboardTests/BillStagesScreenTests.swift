@@ -358,6 +358,32 @@ final class BillStagesScreenTests: XCTestCase {
         XCTAssertTrue(entries[0].contains("S. 4") || entries[0].contains("Senate bill 4"), entries[0])
     }
 
+    /// The cards show the day the list is sorted by, not the day a bill was last updated, so the dates run in order. A
+    /// pair's card has the day of the bill that got furthest, and a bill without a day shows none.
+    func testTheCardsShowTheDayTheListIsSortedBy() throws {
+        let undated = BillsManifestItem(
+            guid: "BILLS-120hr7", congress: "120", billType: "hr", billID: "7", updatedAt: "2027-02-16T20:00:00.000Z",
+            subCategories: [], lifeAreas: [], sponsors: [], cosponsors: [], title: "No day yet", facts: .init(stage: "committee")
+        )
+        let store = fullStore(service(rows + [undated], groups: [pair]))
+        let screen = host(BillStagesScreen(), store)
+        defer { screen.close() }
+        open("in_committee", screen)
+        XCTAssertTrue(screen.run(until: { screen.strings().contains("In committee, 3 bills") }), screen.text())
+        let cards = screen.strings()
+        for (title, date) in [("Rural clinics", "Latest step February 14"), ("Solar loans", "Latest step February 1")] {
+            XCTAssertTrue(cards.contains { $0.contains(title) && $0.contains(date) }, "\(title): \(cards)")
+        }
+        XCTAssertTrue(cards.contains { $0.contains("No day yet") }, "\(cards)")
+        XCTAssertFalse(cards.contains { $0.contains("No day yet") && $0.contains("Latest step") }, "\(cards)")
+        XCTAssertFalse(cards.contains { $0.contains("Last updated") }, "\(cards)")
+
+        let passed = host(BillStagesScreen(), store)
+        defer { passed.close() }
+        open("passed_one", passed)
+        XCTAssertTrue(passed.run(until: { passed.strings().contains { $0.contains("Bridge repairs") && $0.contains("Latest step February 12") } }), passed.text())
+    }
+
     /// Opened before every bill is in, a list shows the bills on the phone, says it is loading, never that there are
     /// none, and finishes the load itself: the screen's own ends when the list covers it.
     func testAListFinishesTheLoadTheScreenBegan() throws {

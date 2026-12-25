@@ -13,12 +13,20 @@ nonisolated struct BillStageLists: Sendable {
         let number: Int
         /// Whether it has ended, which decides which of the table's two lists of groups applies.
         let hasEnded: Bool
-        /// For each group of the table, the empty ones too, where its bills are in the list they were sorted from, in
-        /// the order they show.
-        let positions: [String: [Int]]
+        /// For each group of the table, the empty ones too, its bills in the order they show.
+        let groups: [String: [Place]]
 
         /// How many bills each group has.
-        var counts: [String: Int] { positions.mapValues(\.count) }
+        var counts: [String: Int] { groups.mapValues(\.count) }
+    }
+
+    /// One bill of a group, or a pair of identical ones.
+    struct Place: Equatable, Sendable {
+        /// Where the bill is in the list the groups were sorted from.
+        let position: Int
+        /// The day the group is sorted by, YYYY-MM-DD: the later of the day it reached its stage and the last day a
+        /// chamber took it up. A pair's is of the bill that got furthest. Empty when neither day is known.
+        let latestStep: String
     }
 
     /// The first Congress whose bills Billboard covers in full; the list has a stray bill of an earlier one.
@@ -71,12 +79,13 @@ nonisolated struct BillStageLists: Sendable {
 
         congresses = sorted.map { congress, entries in
             let hasEnded = CongressCalendar.hasEnded(congress, at: now)
-            var positions = Dictionary(uniqueKeysWithValues: table.groups(hasEnded: hasEnded).map { ($0.group, [Int]()) })
+            var groups = Dictionary(uniqueKeysWithValues: table.groups(hasEnded: hasEnded).map { ($0.group, [Place]()) })
             for entry in entries.sorted(by: Entry.isListedBefore) {
                 let stage = table.stages[entry.rank]
-                positions[hasEnded ? stage.endedGroup : stage.group, default: []].append(entry.position)
+                groups[hasEnded ? stage.endedGroup : stage.group, default: []]
+                    .append(Place(position: entry.position, latestStep: entry.newestDay))
             }
-            return Congress(number: congress, hasEnded: hasEnded, positions: positions)
+            return Congress(number: congress, hasEnded: hasEnded, groups: groups)
         }.sorted { $0.number > $1.number }
     }
 

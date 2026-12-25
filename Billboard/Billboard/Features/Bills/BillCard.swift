@@ -14,6 +14,8 @@ struct BillCard: View {
     @Environment(\.billCardCompanions) private var companionsByBillID
     /// The history-window setting, which decides whether a New bill shows NEW (UX-29).
     @Environment(\.billNewStampWindow) private var newStampWindow
+    /// Set on the lists that go by each bill's latest step (Where bills stand).
+    @Environment(\.billCardLatestSteps) private var latestSteps
 
     var body: some View {
         BillSlip(
@@ -23,6 +25,7 @@ struct BillCard: View {
                 companion: companionsByBillID[bill.id],
                 numberSubtitle: numberSubtitle,
                 sponsor: BillSlipContent.Sponsor(sponsorOf: bill),
+                latestStep: latestSteps.map { $0[bill.id] ?? "" },
                 newWindow: newStampWindow
             )
         )
@@ -32,7 +35,7 @@ struct BillCard: View {
 // MARK: - What a slip shows
 
 /// Everything a bill slip shows, worked out once from the bill (spec 3.4): the docket line, the title,
-/// the index tags, the sponsor and the last-updated date, and the one sentence VoiceOver reads. A value,
+/// the index tags, the sponsor and the date, and the one sentence VoiceOver reads. A value,
 /// so the slip can be drawn and tested without a store. No vote data: no counts, no count bucket, no
 /// combined companion count and no vote mark (INT-11; a project decision of 2026-10-17).
 struct BillSlipContent: Equatable {
@@ -133,6 +136,10 @@ struct BillSlipContent: Equatable {
     var sponsor: Sponsor? = nil
     /// When the bill's record was last stored (`Bill.storedAt`): the bill page's "Last updated" date.
     var lastUpdated: Date? = nil
+    /// The day (YYYY-MM-DD) of the bill's latest step in Congress, on a list sorted by it: the slip shows that day in
+    /// place of `lastUpdated`, so the dates run in the list's order (project decision, 2026-12-24). Empty when the day is
+    /// not known, and the slip then shows none. Nil on every other list.
+    var latestStep: String? = nil
     /// False when the bill (or the group's status lead) is New but was not introduced inside the history-window
     /// setting: the slip then has no stamp, and its sentence no status word (UX-29, approved 2026-11-23).
     var showsNewStamp = true
@@ -154,6 +161,7 @@ struct BillSlipContent: Equatable {
         tags: [IndexTag.Kind] = [],
         sponsor: Sponsor? = nil,
         lastUpdated: Date? = nil,
+        latestStep: String? = nil,
         showsNewStamp: Bool = true
     ) {
         self.title = title
@@ -169,6 +177,7 @@ struct BillSlipContent: Equatable {
         self.tags = tags
         self.sponsor = sponsor
         self.lastUpdated = lastUpdated
+        self.latestStep = latestStep
         self.showsNewStamp = showsNewStamp
     }
 
@@ -184,6 +193,7 @@ struct BillSlipContent: Equatable {
         companion: BillCompanionDisplay? = nil,
         numberSubtitle: String? = nil,
         sponsor: Sponsor? = nil,
+        latestStep: String? = nil,
         newWindow: BillboardHistoryWindow = .default,
         now: Date = CongressCalendar.now()
     ) {
@@ -211,6 +221,7 @@ struct BillSlipContent: Equatable {
             tags: tags,
             sponsor: sponsor,
             lastUpdated: FlexibleISO8601.parse(bill.storedAt),
+            latestStep: latestStep,
             showsNewStamp: stamp.showsNew
         )
     }
@@ -277,11 +288,23 @@ struct BillSlipContent: Equatable {
 
     /// Whether the slip has a stub (the perforation, the sponsor and the date).
     var hasStub: Bool {
-        sponsor != nil || lastUpdated != nil
+        sponsor != nil || stubDate() != nil
     }
 
-    /// The stub's date as printed ("Oct 14"; the `docket` role sets it in capitals) and as VoiceOver reads
-    /// it ("October 14"). A date in another year than `now`'s carries the year.
+    /// The stub's date as printed, and the sentence VoiceOver reads for it: "Oct 14" and "Last updated October 14", or
+    /// "Latest step October 14" on a list that goes by that day. Nil when there is no date to show.
+    func stubDate(now: Date = Date(), locale: Locale = .current, timeZone: TimeZone = .current) -> (printed: String, spoken: String)? {
+        guard let latestStep else {
+            return lastUpdatedText(now: now, locale: locale, timeZone: timeZone).map { ($0.printed, "Last updated \($0.spoken)") }
+        }
+        // Congress's calendar day as it is: read and formatted in UTC, so no time zone moves it to the day before.
+        guard let day = VoteTimingFormatting.calendarDay(latestStep) else { return nil }
+        let text = DocketDate.monthDay(day, now: now, locale: locale, timeZone: .gmt, nowTimeZone: EasternDay.timeZone)
+        return (text.printed, "Latest step \(text.spoken)")
+    }
+
+    /// When the bill's record was last stored, as printed ("Oct 14"; the `docket` role sets it in capitals) and as
+    /// VoiceOver reads it ("October 14"). A date in another year than `now`'s carries the year.
     func lastUpdatedText(now: Date = Date(), locale: Locale = .current, timeZone: TimeZone = .current) -> (printed: String, spoken: String)? {
         guard let lastUpdated else { return nil }
         return DocketDate.monthDay(lastUpdated, now: now, locale: locale, timeZone: timeZone)
@@ -313,8 +336,8 @@ struct BillSlipContent: Equatable {
         if let sponsor {
             sentences.append(sponsor.spokenSentence)
         }
-        if let date = lastUpdatedText(now: now, locale: locale, timeZone: timeZone) {
-            sentences.append("Last updated \(date.spoken)")
+        if let date = stubDate(now: now, locale: locale, timeZone: timeZone) {
+            sentences.append(date.spoken)
         }
         return SpokenSentences.join(sentences)
     }
@@ -362,7 +385,7 @@ extension EnvironmentValues {
 /// shadow, stripe or wash. Top to bottom: the `DocketLine` (number, chamber, the watched mark and the
 /// status stamp), the title in the `heading` role, the ink index tags, and the stub under a perforation:
 /// the sponsor's monogram with the party disc, the name and the party letter in text ("Jordan Ellis
-/// · R"), and the last-updated date at the trailing edge. When the sponsor and the date do not fit on
+/// · R"), and the date (`BillSlipContent.stubDate`) at the trailing edge. When the sponsor and the date do not fit on
 /// one line, and at every accessibility size, the date goes under the sponsor. No sponsor: the stub is
 /// the date alone; no sponsor and no date: no stub.
 ///
@@ -381,7 +404,7 @@ struct BillSlip: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: BillboardStyle.Radius.slip, style: .continuous)
         let ground = isPressed ? BillboardColors.secondaryBackground : BillboardColors.cardBackground
-        let date = content.lastUpdatedText()
+        let date = content.stubDate()
 
         VStack(alignment: .leading, spacing: 0) {
             docket
@@ -617,6 +640,10 @@ private nonisolated struct BillCardCompanionsKey: EnvironmentKey {
     static let defaultValue: [UUID: BillCompanionDisplay] = [:]
 }
 
+private nonisolated struct BillCardLatestStepsKey: EnvironmentKey {
+    static let defaultValue: [UUID: String]? = nil
+}
+
 private nonisolated struct BillNewStampWindowKey: EnvironmentKey {
     static let defaultValue = BillboardHistoryWindow.default
 }
@@ -627,6 +654,13 @@ extension EnvironmentValues {
     var billCardCompanions: [UUID: BillCompanionDisplay] {
         get { self[BillCardCompanionsKey.self] }
         set { self[BillCardCompanionsKey.self] = newValue }
+    }
+
+    /// The day of each bill's latest step (YYYY-MM-DD), by the card bill's id, for the `BillCard`s of a list that goes by
+    /// it: they show that day, not when the bill was last updated. Nil (the default) everywhere else.
+    var billCardLatestSteps: [UUID: String]? {
+        get { self[BillCardLatestStepsKey.self] }
+        set { self[BillCardLatestStepsKey.self] = newValue }
     }
 
     /// The history-window setting, against which every slip and the bill page decide whether a New bill shows NEW

@@ -146,6 +146,7 @@ struct BillStageGroupScreen: View {
     var body: some View {
         let list = model.list(of: group.group, congress: congress, limit: limit)
         let bills = billsStore.bills(ofRows: list.rows)
+        let latestSteps = Dictionary(zip(bills.map(\.id), list.latestSteps), uniquingKeysWith: { first, _ in first })
         ScrollView {
             BillCollectionList(
                 title: group.title,
@@ -167,6 +168,7 @@ struct BillStageGroupScreen: View {
             .padding(.bottom, BillboardStyle.Space.xxl)
             // A companion group's entry shows both numbers.
             .environment(\.billCardCompanions, BillCompanionDisplay.lookup(for: bills, in: billsStore))
+            .environment(\.billCardLatestSteps, latestSteps)
         }
         .background(BillboardColors.background.ignoresSafeArea())
         .navigationTitle(group.title)
@@ -221,7 +223,7 @@ final class BillStagesModel: ObservableObject {
 
     private struct Sorted {
         let source: Source
-        /// The rows the positions in `lists` are of: the store's may have changed since.
+        /// The rows the places in `lists` are of: the store's may have changed since.
         let rows: [BillsStore.ManifestEntry]
         let lists: BillStageLists
     }
@@ -241,14 +243,25 @@ final class BillStagesModel: ObservableObject {
         }
     }
 
-    /// The rows of a group's first `limit` bills, how many bills it has, and whether every bill was in to sort. Nothing,
-    /// and not whole, for a group its Congress does not have: before the bills are sorted, or when the Congress ended
-    /// with the list open.
-    func list(of group: String, congress: Int, limit: Int) -> (rows: [BillsStore.ManifestEntry], total: Int, isWhole: Bool) {
-        guard let sorted, let positions = sorted.lists.congresses.first(where: { $0.number == congress })?.positions[group] else {
-            return ([], 0, false)
+    /// A group's first bills.
+    struct GroupList {
+        var rows: [BillsStore.ManifestEntry] = []
+        /// The day each of `rows` is sorted by (`BillStageLists.Place.latestStep`).
+        var latestSteps: [String] = []
+        /// How many bills the group has.
+        var total = 0
+        /// Whether every bill was in to sort.
+        var isWhole = false
+    }
+
+    /// The first `limit` bills of a group. Nothing, and not whole, for a group its Congress does not have: before the
+    /// bills are sorted, or when the Congress ended with the list open.
+    func list(of group: String, congress: Int, limit: Int) -> GroupList {
+        guard let sorted, let places = sorted.lists.congresses.first(where: { $0.number == congress })?.groups[group] else {
+            return GroupList()
         }
-        return (positions.prefix(limit).map { sorted.rows[$0] }, positions.count, isWhole)
+        let shown = places.prefix(limit)
+        return GroupList(rows: shown.map { sorted.rows[$0.position] }, latestSteps: shown.map(\.latestStep), total: places.count, isWhole: isWhole)
     }
 
     /// Sorts the store's bills when they are not the ones sorted last. The lists stay as they are meanwhile.

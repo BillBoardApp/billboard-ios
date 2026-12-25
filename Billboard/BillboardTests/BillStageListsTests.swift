@@ -32,7 +32,7 @@ final class BillStageListsTests: XCTestCase {
     /// The guids of each group with bills, in order.
     private func guids(_ bills: [Bill], companions: CompanionGroupIndex = .empty, congress: Int = 120) -> [String: [String]] {
         BillStageLists(bills, companions: companions, now: now).congresses.first { $0.number == congress }?
-            .positions.filter { !$0.value.isEmpty }.mapValues { $0.compactMap { bills[$0].guid } } ?? [:]
+            .groups.filter { !$0.value.isEmpty }.mapValues { $0.compactMap { bills[$0.position].guid } } ?? [:]
     }
 
     // MARK: - The groups
@@ -61,7 +61,7 @@ final class BillStageListsTests: XCTestCase {
         for (time, hasEnded, group) in [(noon.addingTimeInterval(-1), false, "waiting"), (noon, true, "ended")] {
             let congress = try XCTUnwrap(BillStageLists(bills, companions: .empty, now: time).congresses.first)
             XCTAssertEqual(congress.hasEnded, hasEnded)
-            XCTAssertEqual(congress.positions[group], [0])
+            XCTAssertEqual(congress.groups[group]?.map(\.position), [0])
         }
     }
 
@@ -142,6 +142,21 @@ final class BillStageListsTests: XCTestCase {
         for order in [bills, bills.reversed(), bills.shuffled()] {
             XCTAssertEqual(guids(order)["in_committee"], expected)
         }
+    }
+
+    /// Each bill carries the day it is sorted by. A pair's is of the bill that got furthest, though the House bill's card
+    /// shows it.
+    func testEachBillHasTheDayItIsSortedBy() throws {
+        let bills = [
+            bill("BILLS-120hr3", "committee", on: "2027-01-20", floor: "2027-02-12"),
+            bill("BILLS-120hr4", "committee"),
+            bill("BILLS-120hr1", "committee", on: "2027-02-10"),
+            bill("BILLS-120s2", "passed_senate", on: "2027-02-01")
+        ]
+        let lists = BillStageLists(bills, companions: pair("BILLS-120hr1", "BILLS-120s2"), now: now)
+        let groups = try XCTUnwrap(lists.congresses.first?.groups)
+        XCTAssertEqual(groups["in_committee"], [.init(position: 0, latestStep: "2027-02-12"), .init(position: 1, latestStep: "")])
+        XCTAssertEqual(groups["passed_one"], [.init(position: 2, latestStep: "2027-02-01")])
     }
 
     // MARK: - The server's own count
