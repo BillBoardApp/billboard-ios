@@ -13,6 +13,11 @@ struct ProcessedCongressMember: Decodable {
 
     // Subset of Congress.gov enriched fields (see the Congress.gov member API)
     let imageUrl: URL?
+    /// The credit congress.gov gives with the photo, in its words and as plain text.
+    let photoAttribution: String?
+    /// The office's website and phone number, as `CongressMemberManifestItem`'s.
+    let officialWebsiteUrl: String?
+    let officePhoneNumber: String?
     let sponsoredLegislationCount: Int?
     let cosponsoredLegislationCount: Int?
     let currentCongressBillsSupportedCount: Int?
@@ -91,6 +96,9 @@ struct ProcessedCongressMember: Decodable {
         } else {
             imageUrl = nil
         }
+        photoAttribution = try? container.decodeIfPresent(String.self, forKey: .photoAttribution)
+        officialWebsiteUrl = try? container.decodeIfPresent(String.self, forKey: .officialWebsiteUrl)
+        officePhoneNumber = try? container.decodeIfPresent(String.self, forKey: .officePhoneNumber)
 
         // Accept either nested wrappers ({ sponsoredLegislation: { count } }) or flattened `...Count` fields.
         sponsoredLegislationCount = (try? container.decodeIfPresent(CountWrapper.self, forKey: .sponsoredLegislation))?.count
@@ -153,6 +161,9 @@ struct ProcessedCongressMember: Decodable {
 
         // Flattened payload support
         case depictionImageUrl
+        case photoAttribution
+        case officialWebsiteUrl
+        case officePhoneNumber
         case termCount
         case memberType
     }
@@ -282,6 +293,8 @@ struct ProcessedCongressMember: Decodable {
             stateCode: resolvedStateCode,
             chamber: normalizedChamber,
             imageUrl: imageUrl,
+            photoCredit: photoAttribution,
+            contact: MemberContact(website: officialWebsiteUrl, phoneNumber: officePhoneNumber),
             sponsoredLegislationCount: sponsoredLegislationCount,
             cosponsoredLegislationCount: cosponsoredLegislationCount,
             currentCongressBillsSupportedCount: currentCongressBillsSupportedCount,
@@ -375,6 +388,9 @@ extension ProcessedCongressMember {
         } else {
             imageUrl = nil
         }
+        photoAttribution = dto.photoAttribution
+        officialWebsiteUrl = dto.officialWebsiteUrl
+        officePhoneNumber = dto.officePhoneNumber
         sponsoredLegislationCount = dto.sponsoredLegislationCount
         cosponsoredLegislationCount = dto.cosponsoredLegislationCount
         currentCongressBillsSupportedCount = dto.currentCongressBillsSupportedCount

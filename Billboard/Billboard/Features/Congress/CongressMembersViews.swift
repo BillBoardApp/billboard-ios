@@ -362,6 +362,8 @@ struct CongressDirectorySection<Destination: View>: View {
 /// record (How they voted and Their bills, UX-39d) is read alongside, so it shows in Use basic profile too.
 struct CongressMemberProfileLoaderView: View {
     @EnvironmentObject private var userStore: UserStore
+    /// Read only to tell a member with no phone or website listed from a list that carries none (`carriesContacts`).
+    @EnvironmentObject private var congressManifestStore: CongressMembersManifestStore
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -414,7 +416,13 @@ struct CongressMemberProfileLoaderView: View {
     var body: some View {
         Group {
             if let member {
-                CongressMemberProfileView(member: member, civicProfileMode: civicProfileMode, followError: followError, record: record)
+                CongressMemberProfileView(
+                    member: member,
+                    civicProfileMode: civicProfileMode,
+                    followError: followError,
+                    record: record,
+                    listCarriesContacts: congressManifestStore.items.carriesContacts
+                )
             } else if let errorMessage, !isLoading {
                 CongressMemberLoadErrorView(
                     message: errorMessage,
@@ -490,6 +498,7 @@ struct CongressMemberProfileLoaderView: View {
             state: resolvedState,
             chamber: resolvedChamber,
             imageUrl: manifest.depictionImageUrl,
+            contact: manifest.contact,
             currentCongressBillsSupportedCount: manifest.currentCongressBillsSupportedCount,
             trackedSponsoredCount: manifest.trackedSponsoredCount,
             trackedSupportedCount: manifest.trackedSupportedCount,
@@ -658,6 +667,8 @@ struct CongressMemberProfileView: View {
     var followError: String? = nil
     /// How they voted and Their bills (UX-39d).
     var record: CongressMemberRecordModel? = nil
+    /// The members list carries offices' websites and phone numbers, so a member with neither has none listed.
+    var listCarriesContacts = false
 
     /// The bottom of the front matter in the page's coordinates.
     @State private var nameBottom: CGFloat = 0
@@ -668,7 +679,8 @@ struct CongressMemberProfileView: View {
                 member: member,
                 civicProfileMode: civicProfileMode,
                 followError: followError,
-                record: record
+                record: record,
+                listCarriesContacts: listCarriesContacts
             ) { bottom in
                 nameBottom = bottom
             }
@@ -682,7 +694,7 @@ struct CongressMemberProfileView: View {
 /// The member page's content (spec 4.59), without the scroll view so it can be rendered in tests: the
 /// front matter (the 72 pt monogram or photo with the party disc, the name in `billTitle`, the docket
 /// line led by the party letter) and its double rule, then ruled sections led by the record (UX-39d, approved 2026-11-23):
-/// How they voted, Their bills, Bio, Service, Career activity, Tracked by Billboard, and the Civic Profile
+/// How they voted, Their bills, Contact, Bio, Service, Career activity, Tracked by Billboard, and the Civic Profile
 /// last. The Basics ledger is gone: the docket line says the party, state, district and chamber.
 struct CongressMemberPageContent: View {
     let member: CongressMember
@@ -692,6 +704,9 @@ struct CongressMemberPageContent: View {
     var followError: String? = nil
     /// The member's record (How they voted and Their bills); nil leaves both sections out.
     var record: CongressMemberRecordModel? = nil
+    /// The members list carries offices' websites and phone numbers: a member with neither then says that none is listed.
+    /// Without them (a server that does not send them yet), a member with neither has no Contact section.
+    var listCarriesContacts = false
     /// Told where the front matter ends, in the page's coordinates, for the bar's title.
     var onNameBottomChange: ((CGFloat) -> Void)? = nil
 
@@ -737,17 +752,31 @@ struct CongressMemberPageContent: View {
 
             // The first section under the double rule draws no rule of its own (spec 3.5): How they voted on the
             // page, the first of the rest when there is no record.
+            let showsContact = !member.contact.isEmpty || listCarriesContacts
             let showsBio = !member.biography.isEmpty
             let service = serviceRows
             let careerRows = member.careerActivityRows
             let trackedRows = member.trackedActivityRows
-            let bioRuled = record != nil
+            let contactRuled = record != nil
+            let bioRuled = contactRuled || showsContact
             let serviceRuled = bioRuled || showsBio
             let careerRuled = serviceRuled || !service.isEmpty
             let trackedRuled = careerRuled || !careerRows.isEmpty
 
             if let record {
                 CongressMemberRecordSections(record: record, memberName: member.name)
+            }
+
+            if showsContact {
+                RecordSection(MemberContactCopy.sectionTitle, showsRule: contactRuled) {
+                    MemberContactLinks(
+                        contact: member.contact,
+                        name: member.name,
+                        chamber: CongressMemberLabel.chamber(named: member.chamber)
+                    )
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier(MemberContactCopy.sectionIdentifier)
             }
 
             if showsBio {
@@ -802,14 +831,24 @@ struct CongressMemberPageContent: View {
 }
 
 /// The member page's front matter (spec 4.59), centred: the 72 pt monogram (the photo when there is
-/// one) with the party disc on a ring of the document, the name in `billTitle`, and the docket line led
-/// by the party letter ("D · SENATE · VIRGINIA", "R · HOUSE · TEXAS 7TH DISTRICT"). One VoiceOver
-/// header: "Senator Tim Kaine, Democrat, Virginia".
+/// one) with the party disc on a ring of the document, the photo's credit when congress.gov gives one (a project
+/// decision of 2026-12-22), the name in `billTitle`, and the docket line led by the party letter ("D · SENATE ·
+/// VIRGINIA", "R · HOUSE · TEXAS 7TH DISTRICT"). One VoiceOver header, "Senator Tim Kaine, Democrat, Virginia", then the
+/// credit.
 struct CongressMemberFrontMatter: View {
     let member: CongressMember
 
     private var chamber: CongressChamber? { CongressMemberLabel.chamber(named: member.chamber) }
     private var stateForLabels: String { member.stateCode ?? member.state }
+
+    /// "Photo: Image courtesy of the Member", when there is both a photo and a credit. The credit is someone else's words,
+    /// so its line breaks and runs of spaces become single spaces.
+    static func photoCredit(for member: CongressMember) -> String? {
+        guard member.imageUrl != nil,
+              let credit = member.photoCredit?.split(whereSeparator: \.isWhitespace).joined(separator: " ").trimmedNonEmpty
+        else { return nil }
+        return "Photo: \(credit)"
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -821,6 +860,32 @@ struct CongressMemberFrontMatter: View {
                 groundColor: BillboardColors.document
             )
 
+            if let credit = Self.photoCredit(for: member) {
+                // It wraps, inside a word when one is wider than the page. Four lines hold the usual credit at the
+                // largest size; a longer one is cut there, so it never pushes the name off the screen. VoiceOver
+                // reads all of it.
+                Text(credit)
+                    .textRole(.caption)
+                    .foregroundStyle(BillboardColors.dimText)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(4)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, BillboardStyle.Space.s)
+                    .accessibilityIdentifier("member.photoCredit")
+            }
+
+            identity
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, BillboardStyle.Space.xl)
+        .padding(.top, BillboardStyle.Space.l)
+        .padding(.bottom, BillboardStyle.Space.l)
+        .accessibilityElement(children: .contain)
+    }
+
+    /// The name and the docket line, read first as the page's header.
+    private var identity: some View {
+        VStack(spacing: 0) {
             Text(member.name)
                 .textRole(.billTitle)
                 .foregroundStyle(BillboardColors.primaryText)
@@ -843,9 +908,6 @@ struct CongressMemberFrontMatter: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .padding(.horizontal, BillboardStyle.Space.xl)
-        .padding(.top, BillboardStyle.Space.l)
-        .padding(.bottom, BillboardStyle.Space.l)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(CongressMemberLabel.spokenDescription(
             name: member.name,
@@ -855,6 +917,7 @@ struct CongressMemberFrontMatter: View {
             chamber: chamber
         ))
         .accessibilityAddTraits(.isHeader)
+        .accessibilitySortPriority(1)
     }
 }
 

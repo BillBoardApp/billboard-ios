@@ -10,6 +10,11 @@ struct CongressMember: Identifiable, Hashable {
 
     // Enriched profile (from processed congress member payload)
     let imageUrl: URL?
+    /// Whose photo it is, in congress.gov's words: "Image courtesy of the Member". Nil when it gives none, and from the
+    /// members list, which does not carry it.
+    let photoCredit: String?
+    /// Their office's website and phone number.
+    let contact: MemberContact
     let sponsoredLegislationCount: Int?
     let cosponsoredLegislationCount: Int?
     let currentCongressBillsSupportedCount: Int?
@@ -39,6 +44,8 @@ struct CongressMember: Identifiable, Hashable {
         stateCode: String? = nil,
         chamber: String,
         imageUrl: URL? = nil,
+        photoCredit: String? = nil,
+        contact: MemberContact = MemberContact(),
         sponsoredLegislationCount: Int? = nil,
         cosponsoredLegislationCount: Int? = nil,
         currentCongressBillsSupportedCount: Int? = nil,
@@ -57,6 +64,8 @@ struct CongressMember: Identifiable, Hashable {
         self.stateCode = stateCode
         self.chamber = chamber
         self.imageUrl = imageUrl
+        self.photoCredit = photoCredit
+        self.contact = contact
         self.sponsoredLegislationCount = sponsoredLegislationCount
         self.cosponsoredLegislationCount = cosponsoredLegislationCount
         self.currentCongressBillsSupportedCount = currentCongressBillsSupportedCount
