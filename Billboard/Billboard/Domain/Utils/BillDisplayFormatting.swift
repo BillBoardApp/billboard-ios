@@ -314,6 +314,29 @@ enum BillDisplayFormatting {
         return trimmed
     }
 
+    // MARK: - Short titles (UX-39l)
+
+    /// Congress's short titles that "Also called" names: all of them but one that only says the headline again,
+    /// whatever the case, accents or spaces.
+    nonisolated static func alsoCalledTitles(_ shortTitles: [String]?, headline: String) -> [String] {
+        func bare(_ text: String) -> String {
+            text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: Locale(identifier: "en_US"))
+                .filter { !$0.isWhitespace }
+        }
+        let shown = bare(headline)
+        return (shortTitles ?? []).filter { !bare($0).isEmpty && bare($0) != shown }
+    }
+
+    /// "Also called: SAVE Act", as printed; nil when there is no title to name.
+    nonisolated static func alsoCalledLine(_ titles: [String]) -> String? {
+        titles.isEmpty ? nil : "Also called: \(naturalList(titles))"
+    }
+
+    /// The same as VoiceOver reads it: "Also called SAVE Act".
+    nonisolated static func spokenAlsoCalled(_ titles: [String]) -> String? {
+        titles.isEmpty ? nil : "Also called \(naturalList(titles))"
+    }
+
     // MARK: - Companion bills (APPF-23)
 
     /// "H.R. 900 · S. 456" and the other group labels come from `CompanionGroupIndex.numbersLabel(for:)`
@@ -432,6 +455,11 @@ enum BillDisplayFormatting {
 }
 
 extension Bill {
+    /// The short titles this bill is also called by, as its manifest row gives them (UX-39l).
+    nonisolated var alsoCalledTitles: [String] {
+        BillDisplayFormatting.alsoCalledTitles(manifestFacts?.shortTitles, headline: title)
+    }
+
     /// Official bill number derived from the bill type/number or the GovInfo guid.
     nonisolated var officialBillNumber: String? {
         BillDisplayFormatting.officialBillNumber(billType: billType, billNumber: billID, guid: guid)

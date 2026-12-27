@@ -244,7 +244,7 @@ struct BillsSearchView: View {
                         // manifest's copy, loads the rest and adds it when the person votes.
                         Self.billPage(bill.id, initialBill: bill)
                     } label: {
-                        BillCard(bill: bill)
+                        BillCard(bill: bill, alsoCalled: alsoCalledTitles(for: bill))
                     }
                     .buttonStyle(RowButtonStyle())
                 }
@@ -255,6 +255,14 @@ struct BillsSearchView: View {
             }
             .environment(\.billCardCompanions, BillCompanionDisplay.lookup(for: shownResults, in: billsStore))
         }
+    }
+
+    /// The short titles a result's card names: its own, or its companion's when the search found the pair by that one
+    /// (`BillsSearch.alsoCalledTitles`).
+    private func alsoCalledTitles(for bill: Bill) -> [String] {
+        guard let query else { return [] }
+        let groupBills = companions.group(for: bill).map { billsStore.companionBills(of: $0) } ?? []
+        return BillsSearch.alsoCalledTitles(for: bill, companions: groupBills, query: query)
     }
 
     private func retryLoadingEveryBill() {
