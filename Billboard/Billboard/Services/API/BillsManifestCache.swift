@@ -50,6 +50,13 @@ import os
 /// whole manifest is fetched again (`claimFullRefresh`, `BillsStore.refreshFullManifestIfTooOld`); the copy stays in
 /// use until the new one is written, and for as long as that fails.
 ///
+/// 1.3's copy (`data.v6`, `coverage.v4`) has no short titles, which 1.3 did not read. Windowed fetches would add them
+/// to the window's rows alone, and Search, which trusts a full copy, would not find the other bills by theirs. So 1.4
+/// reads `data.v7` and `coverage.v5`, and drops 1.3's copy as 1.3 did 1.2's; Search and the topic pages then fetch
+/// every bill when they next open. The first App Store build that reads `data.v7` ships only after the server's replay
+/// has put the short titles on every row; otherwise bump again. `BillsStore.vetoedFlagFullLoadKeyBase` did not move:
+/// until one of those fetches, a bill outside the window only goes without the "Also called" line on its page.
+///
 /// Writes are serialized (`writeLock`) and the coverage is only reported for the file it was
 /// recorded with, so the coverage and the file always match.
 ///
@@ -106,11 +113,11 @@ nonisolated struct BillsManifestCache: Sendable {
     @TaskLocal static var current = BillsManifestCache()
 
     let namespace: String
-    var dataKey: String { "\(namespace).data.v6" }
-    var timestampKey: String { "\(namespace).timestamp.v6" }
-    var coverageKey: String { "\(namespace).coverage.v4" }
+    var dataKey: String { "\(namespace).data.v7" }
+    var timestampKey: String { "\(namespace).timestamp.v7" }
+    var coverageKey: String { "\(namespace).coverage.v5" }
     /// The size of the file the coverage was recorded for.
-    var byteCountKey: String { "\(namespace).bytes.v3" }
+    var byteCountKey: String { "\(namespace).bytes.v4" }
     /// When a full copy is to be fetched again (`claimFullRefresh`), in seconds since 1970.
     var fullRefreshDueKey: String { "\(namespace).fullRefreshDue.v1" }
     /// The companion groups of the latest response that listed them (a file under Caches).
@@ -118,16 +125,17 @@ nonisolated struct BillsManifestCache: Sendable {
 
     /// The keys of earlier caches, removed at launch and by the next write: the unversioned keys of the
     /// first cache (its items were a UserDefaults blob), the capped v3 cache, 1.1's v4 cache (INT-11:
-    /// ranked by vote count, counts included) and 1.2's v5 cache (no veto flags, UX-51). Data keys are
-    /// removed from both UserDefaults and Caches.
+    /// ranked by vote count, counts included), 1.2's v5 cache (no veto flags, UX-51) and 1.3's v6 cache (no short titles).
+    /// Data keys are removed from both UserDefaults and Caches.
     var legacyDataKeys: [String] {
-        ["\(namespace).data", "\(namespace).data.v3", "\(namespace).data.v4", "\(namespace).data.v5"]
+        ["\(namespace).data", "\(namespace).data.v3", "\(namespace).data.v4", "\(namespace).data.v5", "\(namespace).data.v6"]
     }
     var legacyDefaultsKeys: [String] {
         [
             "\(namespace).timestamp", "\(namespace).timestamp.v3", "\(namespace).coverage.v1",
             "\(namespace).timestamp.v4", "\(namespace).coverage.v2", "\(namespace).bytes.v1",
-            "\(namespace).timestamp.v5", "\(namespace).coverage.v3", "\(namespace).bytes.v2"
+            "\(namespace).timestamp.v5", "\(namespace).coverage.v3", "\(namespace).bytes.v2",
+            "\(namespace).timestamp.v6", "\(namespace).coverage.v4", "\(namespace).bytes.v3"
         ]
     }
 
@@ -344,7 +352,7 @@ nonisolated struct BillsManifestCache: Sendable {
     }
 
     /// Whether an earlier version's cache of this namespace is still on the device (`legacyDataKeys`,
-    /// `legacyDefaultsKeys`): 1.2's `data.v5` or `coverage.v3`, or an older one. True at the first launch after
+    /// `legacyDefaultsKeys`): 1.3's `data.v6` or `coverage.v4`, or an older one. True at the first launch after
     /// an update, until `removeLegacyCache` runs, so the launch reads it first (UX-51). Checks the file's
     /// attributes, not its contents.
     func holdsEarlierCache() -> Bool {

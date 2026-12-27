@@ -49,6 +49,10 @@ nonisolated struct BillsManifestItem: Codable, Hashable, Sendable {
         let passedSenateOn: String?
         /// Congress's latest action on it.
         let latestAction: LatestAction?
+        /// Congress's short titles of it ("SAVE Act"), so Search finds it by them and the bill page can say "Also
+        /// called". Nil from a server before them, and for a bill that has none. The cache moved to `data.v7` for them:
+        /// 1.3's list is dropped, and Search and the topic pages fetch every bill, titles included, when they next open.
+        let shortTitles: [String]?
 
         nonisolated struct LatestAction: Codable, Hashable, Sendable {
             let actionDate: String
@@ -77,13 +81,15 @@ nonisolated struct BillsManifestItem: Codable, Hashable, Sendable {
             introducedDate: String? = nil,
             passedHouseOn: String? = nil,
             passedSenateOn: String? = nil,
-            latestAction: LatestAction? = nil
+            latestAction: LatestAction? = nil,
+            shortTitles: [String]? = nil
         ) {
             self.isCommemorative = isCommemorative
             self.introducedDate = introducedDate
             self.passedHouseOn = passedHouseOn
             self.passedSenateOn = passedSenateOn
             self.latestAction = latestAction
+            self.shortTitles = shortTitles
         }
 
         /// The facts with their strings trimmed: an empty one, a latest action without a day and a flag that is not
@@ -98,7 +104,8 @@ nonisolated struct BillsManifestItem: Codable, Hashable, Sendable {
                 introducedDate: Self.trimmedOrNil(introducedDate),
                 passedHouseOn: Self.trimmedOrNil(passedHouseOn),
                 passedSenateOn: Self.trimmedOrNil(passedSenateOn),
-                latestAction: action
+                latestAction: action,
+                shortTitles: Self.trimmedOrNil(shortTitles)
             )
         }
 
@@ -115,7 +122,8 @@ nonisolated struct BillsManifestItem: Codable, Hashable, Sendable {
                 introducedDate: (try? container.decodeIfPresent(String.self, forKey: .introducedDate)) ?? nil,
                 passedHouseOn: (try? container.decodeIfPresent(String.self, forKey: .passedHouseOn)) ?? nil,
                 passedSenateOn: (try? container.decodeIfPresent(String.self, forKey: .passedSenateOn)) ?? nil,
-                latestAction: (try? container.decodeIfPresent(LatestAction.self, forKey: .latestAction)) ?? nil
+                latestAction: (try? container.decodeIfPresent(LatestAction.self, forKey: .latestAction)) ?? nil,
+                shortTitles: (try? container.decodeIfPresent([String].self, forKey: .shortTitles)) ?? nil
             )
         }
 
@@ -126,6 +134,7 @@ nonisolated struct BillsManifestItem: Codable, Hashable, Sendable {
             try container.encodeIfPresent(passedHouseOn, forKey: .passedHouseOn)
             try container.encodeIfPresent(passedSenateOn, forKey: .passedSenateOn)
             try container.encodeIfPresent(latestAction, forKey: .latestAction)
+            try container.encodeIfPresent(shortTitles, forKey: .shortTitles)
         }
 
         private enum CodingKeys: String, CodingKey {
@@ -134,6 +143,7 @@ nonisolated struct BillsManifestItem: Codable, Hashable, Sendable {
             case passedHouseOn
             case passedSenateOn
             case latestAction
+            case shortTitles
         }
 
         /// How many facts are present, for the cache's choice between two copies of one date.
@@ -143,6 +153,13 @@ nonisolated struct BillsManifestItem: Codable, Hashable, Sendable {
                 + (passedHouseOn == nil ? 0 : 1)
                 + (passedSenateOn == nil ? 0 : 1)
                 + (latestAction == nil ? 0 : 1)
+                + (shortTitles == nil ? 0 : 1)
+        }
+
+        /// The titles with their strings trimmed, without the empty ones; nil when none is left.
+        private static func trimmedOrNil(_ values: [String]?) -> [String]? {
+            let kept = (values ?? []).compactMap { trimmedOrNil($0) }
+            return kept.isEmpty ? nil : kept
         }
 
         private static func trimmedOrNil(_ value: String?) -> String? {
@@ -258,7 +275,8 @@ nonisolated struct BillsManifestItem: Codable, Hashable, Sendable {
             introducedDate: (try? container.decodeIfPresent(String.self, forKey: .introducedDate)) ?? nil,
             passedHouseOn: (try? container.decodeIfPresent(String.self, forKey: .passedHouseOn)) ?? nil,
             passedSenateOn: (try? container.decodeIfPresent(String.self, forKey: .passedSenateOn)) ?? nil,
-            latestAction: (try? container.decodeIfPresent(Facts.LatestAction.self, forKey: .latestAction)) ?? nil
+            latestAction: (try? container.decodeIfPresent(Facts.LatestAction.self, forKey: .latestAction)) ?? nil,
+            shortTitles: (try? container.decodeIfPresent([String].self, forKey: .shortTitles)) ?? nil
         )
         civicProfile = try container.decodeIfPresent([String: Double].self, forKey: .civicProfile)
     }
@@ -286,6 +304,7 @@ nonisolated struct BillsManifestItem: Codable, Hashable, Sendable {
         try container.encodeIfPresent(facts.passedHouseOn, forKey: .passedHouseOn)
         try container.encodeIfPresent(facts.passedSenateOn, forKey: .passedSenateOn)
         try container.encodeIfPresent(facts.latestAction, forKey: .latestAction)
+        try container.encodeIfPresent(facts.shortTitles, forKey: .shortTitles)
         try container.encodeIfPresent(civicProfile, forKey: .civicProfile)
     }
 
@@ -311,6 +330,7 @@ nonisolated struct BillsManifestItem: Codable, Hashable, Sendable {
         case passedHouseOn
         case passedSenateOn
         case latestAction
+        case shortTitles
         case civicProfile
     }
 
@@ -340,6 +360,7 @@ nonisolated struct BillsManifestItem: Codable, Hashable, Sendable {
         case passedHouseOn
         case passedSenateOn
         case latestAction
+        case shortTitles
         case civicProfile
     }
 }
@@ -368,7 +389,8 @@ nonisolated extension BillsManifestItem {
                 introducedDate: dto.introducedDate,
                 passedHouseOn: dto.passedHouseOn,
                 passedSenateOn: dto.passedSenateOn,
-                latestAction: dto.latestAction.map { Facts.LatestAction(actionDate: $0.actionDate, text: $0.text) }
+                latestAction: dto.latestAction.map { Facts.LatestAction(actionDate: $0.actionDate, text: $0.text) },
+                shortTitles: dto.shortTitles
             ),
             civicProfile: dto.civicProfile
         )

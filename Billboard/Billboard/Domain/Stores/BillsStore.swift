@@ -512,7 +512,7 @@ final class BillsStore: ObservableObject {
 
     // MARK: - The one-time full load after the update (UX-51)
 
-    /// Whether an earlier version's manifest cache (1.2's `data.v5` or `coverage.v3`, or an older one) was on the
+    /// Whether an earlier version's manifest cache (1.3's `data.v6` or `coverage.v4`, or an older one) was on the
     /// device when this launch started, so the launch follows an update. `BillBoardApp` reads it before
     /// `discardEarlierCachesInBackground` deletes that cache.
     static var earlierManifestCacheFoundAtLaunch = false

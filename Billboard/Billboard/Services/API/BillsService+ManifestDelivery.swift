@@ -195,7 +195,7 @@ extension BillsService {
         return CFGetTypeID(number) == CFBooleanGetTypeID()
     }
 
-    /// The manifest JSON without any bill fact of the wrong type: a bad `isCommemorative`, date or
+    /// The manifest JSON without any bill fact of the wrong type: a bad `isCommemorative`, date, list of short titles or
     /// `latestAction` is removed (a `latestAction` keeps only a string `text`, and goes without a string
     /// `actionDate`). Nil when the payload is not a manifest object.
     nonisolated private static func droppingMalformedFacts(from data: Data) -> Data? {
@@ -208,6 +208,7 @@ extension BillsService {
                 row["isCommemorative"] = nil
             }
             for key in dates where row[key] != nil && !(row[key] is String) { row[key] = nil }
+            if row["shortTitles"] != nil, !(row["shortTitles"] is [String]) { row["shortTitles"] = nil }
             if var action = row["latestAction"] as? [String: Any], action["actionDate"] is String {
                 if action["text"] != nil, !(action["text"] is String) { action["text"] = nil }
                 row["latestAction"] = action
