@@ -23,13 +23,14 @@ final class YourSeatsOnRollCallTests: XCTestCase {
         return try JSONDecoder().decode(CongressMemberManifestItem.self, from: JSONSerialization.data(withJSONObject: fields))
     }
 
-    /// Virginia's members now: the reader's House member (VA-11) and two senators, and Texas's TX-7.
+    /// Virginia's members now: the reader's House member (VA-11) and two senators, Texas's TX-7, and DC's delegate.
     private static func roster() throws -> [CongressMemberManifestItem] {
         [
             try member("N000001", "Jordan Ellis"),
             try member("S000001", "Riley Hart", chamber: "Senate"),
             try member("S000002", "Avery Stone", chamber: "Senate"),
-            try member("X000007", "Casey Moore", state: "TX", district: "07")
+            try member("X000007", "Casey Moore", state: "TX", district: "07"),
+            try member("N000003", "Sky Cedar", state: "DC", district: nil)
         ]
     }
 
@@ -218,6 +219,38 @@ final class YourSeatsOnRollCallTests: XCTestCase {
         }
     }
 
+    /// DC's and the territories' delegates never vote when the House passes a bill, so that is what the page says of one who
+    /// is not on a roll call, from a list that stops short too. An empty seat, and a day nobody knows of, stay as they are,
+    /// and an at-large state's member votes as any other.
+    func testADelegatesSeatSaysTheyCannotVote() throws {
+        for state in ["DC", "PR", "GU", "VI", "AS", "MP"] {
+            let manifest = [try Self.member("N000003", "Sky Cedar", state: state, district: nil)]
+            func seats(_ ids: [String] = [], on date: String, history: CongressSeatHistory?, yea: Int? = nil) throws -> YourSeatsOnRollCall {
+                try self.seats(ids, on: date, state: state, district: "At-Large", manifest: manifest, history: history, yea: yea)
+            }
+            check(try seats(on: "2025-06-01", history: Self.history()), [:], [.houseDelegateCannotVote], state)
+            check(try seats(on: "2025-06-01", history: Self.history(), yea: 218), [:], [.houseDelegateCannotVote], state)
+            check(try seats(on: "2025-01-02", history: Self.history()), [:], [], "\(state), before the history begins")
+            check(try seats(on: "2025-06-01", history: nil), [:], [], "\(state), no history")
+            let changed = Self.history(house: [Seat(
+                state: state, district: "00",
+                holders: [Self.holder("P000003", "2025-01-03", "2026-02-01"), Self.holder("N000003", "2026-04-01")],
+                empty: [Self.empty("2026-02-02", "2026-03-31")]
+            )])
+            check(try seats(on: "2026-01-15", history: changed), [:], [.houseDelegateCannotVote], state)
+            check(try seats(on: "2026-03-01", history: changed), [:], [.houseSeatEmpty], state)
+            // After the day the history was read, while a delegate is listed: the line is true of whoever holds the seat.
+            for history in [Self.history(), changed] {
+                check(try seats(on: "2026-12-11", history: history), [:], [.houseDelegateCannotVote], state)
+                check(try self.seats([], on: "2026-12-11", state: state, district: "At-Large", manifest: [], history: history), [:], [], "\(state), nobody listed")
+            }
+            // Were one on it, the row would say how they voted.
+            check(try seats(["P000003"], on: "2026-01-15", history: changed), ["P000003": .heldHouseSeat], [], state)
+        }
+        let alaska = [try Self.member("N000003", "Sky Cedar", state: "AK", district: nil)]
+        check(try seats([], on: "2025-06-01", state: "AK", district: "At-Large", manifest: alaska, history: Self.history()), [:], [.houseHolderNotOnRollCall])
+    }
+
     // MARK: - New House maps
 
     /// From January 3, 2027, a House vote from before it cannot be tied to a district in a state with a new map: nobody is
@@ -336,6 +369,7 @@ final class YourSeatsOnRollCallTests: XCTestCase {
         XCTAssertEqual(YourSeatsOnRollCall.Line.houseSeatEmpty.text, "No one held your House seat on the day of this vote.")
         XCTAssertEqual(YourSeatsOnRollCall.Line.senateSeatEmpty(stateName: "Virginia").text, "One of Virginia's Senate seats was empty on the day of this vote.")
         XCTAssertEqual(YourSeatsOnRollCall.Line.houseHolderNotOnRollCall.text, "The person who held your House seat isn't on this roll call.")
+        XCTAssertEqual(YourSeatsOnRollCall.Line.houseDelegateCannotVote.text, "Your member of the House can't vote when the House passes a bill.")
         XCTAssertEqual(
             YourSeatsOnRollCall.Line.houseMapChanged(stateName: "Texas", since: "2027-01-03").text,
             "House maps in Texas changed in January 2027, so we can't show who held your seat."
@@ -476,6 +510,7 @@ final class YourSeatsOnRollCallTests: XCTestCase {
             ))),
             ("not-on-roll-call", AnyView(try section(Self.bill(houseHolder: false, wholeHouse: true), history: Self.bothHistories))),
             ("new-house-map", AnyView(try section(Self.bill(), history: Self.history(), state: "TX", district: "7", now: Self.january))),
+            ("delegate", AnyView(try section(Self.bill(), history: Self.history(), state: "DC", district: "At-Large"))),
             ("no-history", AnyView(try section(Self.bill(), history: nil)))
         ]
         for (name, view) in cases {

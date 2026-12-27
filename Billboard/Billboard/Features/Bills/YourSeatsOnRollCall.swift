@@ -12,7 +12,9 @@ import Foundation
 /// 4. someone held the House seat that day and is not on the roll call: a line that says only that, since the Speaker is
 ///    usually left off. Only from a whole list of members: one that stops short can't say who isn't on it. And only up to
 ///    the day the history was read: by a later vote, the member listed may have left, and the seat been empty or its next
-///    holder's;
+///    holder's. In DC and the territories, whose delegates never vote when the House passes a bill, the line says that
+///    instead, whatever the list, and after that day too, since it is true of whoever holds the seat (the Clerk of the
+///    House, https://clerk.house.gov/Help/ViewMemberFAQs, read 2026-12-25);
 /// 5. not known: nothing. That is a day before the history begins, a day it says nothing of, or no history at all (the
 ///    members list has not loaded, or its server does not send one).
 ///
@@ -24,6 +26,7 @@ struct YourSeatsOnRollCall: Equatable {
         case houseSeatEmpty
         case senateSeatEmpty(stateName: String)
         case houseHolderNotOnRollCall
+        case houseDelegateCannotVote
         /// `since` is the new map's first day.
         case houseMapChanged(stateName: String, since: String)
 
@@ -36,6 +39,8 @@ struct YourSeatsOnRollCall: Equatable {
                 return "One of \(stateName)'s Senate seats was empty on the day of this vote."
             case .houseHolderNotOnRollCall:
                 return "The person who held your House seat isn't on this roll call."
+            case .houseDelegateCannotVote:
+                return "Your member of the House can't vote when the House passes a bill."
             case .houseMapChanged(let stateName, let since):
                 return "House maps in \(stateName) changed in \(Self.monthAndYear(of: since)), so we can't show who held your seat."
             }
@@ -95,6 +100,8 @@ struct YourSeatsOnRollCall: Equatable {
             let voted = holders.filter(onRollCall.contains)
             if !voted.isEmpty {
                 for id in voted { roles[id] = .heldHouseSeat }
+            } else if !holders.isEmpty, DistrictPickerModel.state(forCode: state)?.hasDelegateOnly == true {
+                lines = [.houseDelegateCannotVote]
             } else if !holders.isEmpty {
                 // The server reads the list in pages, so one that holds fewer people than voted has stopped short.
                 if day <= history.asOf, vote.members.count >= vote.yea + vote.nay { lines = [.houseHolderNotOnRollCall] }
