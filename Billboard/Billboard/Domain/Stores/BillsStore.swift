@@ -947,6 +947,32 @@ final class BillsStore: ObservableObject {
         return loadedBills(ofPlainGuid: plain).lazy.compactMap(\.oneChamberPassage).first
     }
 
+    /// The same for a row that carries its own passage days (Updates and a member's Their bills): those come first,
+    /// so the stamp is right before the bill list loads. A row with neither day (an older server) is answered as
+    /// above. When what is held says both chambers passed the bill, or has the other chamber's day, the answer is nil
+    /// (plain PASSED), so loading the list never takes back a PASSED that the row alone would have narrowed.
+    func oneChamberPassage(forGUID guid: String, typeCode: String?, passedHouseOn: String?, passedSenateOn: String?) -> PassedChamber? {
+        guard passedHouseOn?.trimmedNonEmpty != nil || passedSenateOn?.trimmedNonEmpty != nil else {
+            return oneChamberPassage(forGUID: guid)
+        }
+        let rowDays = BillsManifestItem.Facts(passedHouseOn: passedHouseOn, passedSenateOn: passedSenateOn)
+        guard let chamber = BillsManifestItem.Facts.oneChamberPassage(typeCode: typeCode, facts: rowDays) else { return nil }
+        let trimmed = guid.trimmingCharacters(in: .whitespacesAndNewlines)
+        let plain = CompanionGroupIndex.plainGuid(trimmed) ?? trimmed
+        let heldSaysBoth: Bool
+        if let fromRow = manifestPassages()[plain] {
+            // The bill's manifest row has a day: the other chamber, or none (it has both), means both passed it.
+            heldSaysBoth = fromRow != chamber
+        } else {
+            heldSaysBoth = loadedBills(ofPlainGuid: plain).contains { bill in
+                let facts = bill.manifestFacts
+                let hasDay = facts?.passedHouseOn?.trimmedNonEmpty != nil || facts?.passedSenateOn?.trimmedNonEmpty != nil
+                return hasDay && bill.oneChamberPassage != chamber
+            }
+        }
+        return heldSaysBoth ? nil : chamber
+    }
+
     /// The passages of the manifest rows that have a passage day, by plain guid, built once per `manifestRevision`:
     /// the member page, the Weekly Brief and Updates ask once per row on every redraw. A row that says both chambers
     /// passed the bill holds nil, so a loaded copy's older days do not stand over it.

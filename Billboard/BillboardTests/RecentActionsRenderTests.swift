@@ -102,6 +102,56 @@ final class RecentActionsRenderTests: XCTestCase {
         }
     }
 
+    /// The rows that carry their own passage days, before any bill list loads: PASSED HOUSE, PASSED SENATE and, with
+    /// both days, plain PASSED, on Updates rows and a member's Their bills rows.
+    func testRowsWithTheirOwnPassageDaysDrawTheChamber() throws {
+        let store = BillsStore(bills: [], service: FakeBillsService(), preferencesService: FakePreferencesService())
+        var house = row(date: "2026-11-19", text: "Received in the Senate")
+        house.passedHouseOn = "2026-11-19"
+        var senate = row("senate", guid: "BILLS-119s88", number: "S. 88", type: "s", date: "2026-11-20", text: "Received in the House")
+        senate.passedSenateOn = "2026-11-20"
+        var both = row("both", guid: "BILLS-119hr12", number: "H.R. 12", date: "2026-11-21", text: "Presented to President")
+        both.passedHouseOn = "2026-11-18"
+        both.passedSenateOn = "2026-11-20"
+        let rows = [house, senate, both]
+        let chambers = rows.map {
+            store.oneChamberPassage(forGUID: $0.billGuid, typeCode: $0.billType, passedHouseOn: $0.passedHouseOn, passedSenateOn: $0.passedSenateOn)
+        }
+        XCTAssertEqual(chambers, [.house, .senate, nil])
+        let theirs = MemberRecordBill(
+            guid: "BILLS-119hr12", congress: 119, typeCode: "hr", number: "H.R. 12",
+            title: "Extends a school meals program", status: .passed, vetoed: false, passedHouseOn: "2026-11-18"
+        )
+        for variant in Self.variants + [Variant(scheme: .dark, size: .accessibility5, width: 375)] {
+            let view = VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(zip(rows, chambers)), id: \.0.id) { item, chamber in
+                    UpdatesBillRow(item: item, vote: .yea, passedChamber: chamber, now: Self.november)
+                }
+                CongressMemberRecordBillRow(bill: theirs, now: Self.november, passedChamber: .house)
+                    .padding(.vertical, 10)
+            }
+            let image = try render(listPage(view), variant: variant)
+            attach(image, name: "passage-days-rows-\(variant.name)")
+            XCTAssertGreaterThan(image.height, 300, variant.name)
+        }
+    }
+
+    /// The Updates tab hands a row's own passage days to the store, so a bill only the House passed says so while the
+    /// store holds no bill at all.
+    func testUpdatesNamesTheChamberFromTheRowsOwnDays() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        var item = row(date: "2026-11-19", text: "Received in the Senate")
+        item.passedHouseOn = "2026-11-19"
+        let (store, service) = try await recentActions(.loading)
+        service.result = .success([item])
+        await store.refresh()
+        let size = CGSize(width: scene.screen.bounds.width, height: 1200)
+        let host = AccessibilityTreeText.Host(updatesTab(store), size: size, settle: 0.5, scene: scene)
+        defer { host.close() }
+        let text = host.text()
+        XCTAssertTrue(text.contains("Rural Broadband Access Act. House bill 77. Passed the House. Received in the Senate"), text)
+    }
+
     /// No line limits at accessibility sizes (spec 2.5): at AX5 the row is at least as tall as its title and action
     /// set in full, while at the default size the 2-line title and 3-line action cut the same words short.
     func testTheRowWrapsInFullAtAX5() throws {

@@ -64,8 +64,9 @@ struct UpdatesBillRow: View {
     var isVoteUnsaved = false
     /// Whether the row says Watching (`RecentActionsStore.shown`).
     var isWatched = false
-    /// The one chamber that passed the row's bill when only one has (`BillsStore.oneChamberPassage(forGUID:)`): a
-    /// Passed bill's stamp then reads PASSED HOUSE or PASSED SENATE. Nil when not known.
+    /// The one chamber that passed the row's bill when only one has (`BillsStore.oneChamberPassage`, which reads the
+    /// row's own passage days first): a Passed bill's stamp then reads PASSED HOUSE or PASSED SENATE. Nil when not
+    /// known.
     var passedChamber: PassedChamber? = nil
     /// Decides the older-Congress tag, the ended stamp (REL-46) and whether the date needs its year. The past-Congress
     /// rules' clock by default (`CongressCalendar.now()`), which the tests pin.

@@ -104,7 +104,12 @@ struct NotificationsView: View {
                 vote: shown.vote,
                 isVoteUnsaved: billsStore.heldVoteIsUnsaved(forBillGUID: row.billGuid, listLoadedAt: recentActionsStore.lastLoadedAt),
                 isWatched: shown.isWatched,
-                passedChamber: billsStore.oneChamberPassage(forGUID: row.billGuid)
+                passedChamber: billsStore.oneChamberPassage(
+                    forGUID: row.billGuid,
+                    typeCode: row.billType,
+                    passedHouseOn: row.passedHouseOn,
+                    passedSenateOn: row.passedSenateOn
+                )
             )
         }
         .buttonStyle(RowButtonStyle())

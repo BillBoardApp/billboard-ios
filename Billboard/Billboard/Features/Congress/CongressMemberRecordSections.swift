@@ -155,7 +155,12 @@ struct CongressMemberRecordSections: View {
                                     within: newStampWindow,
                                     now: now
                                 ),
-                                passedChamber: billsStore.oneChamberPassage(forGUID: bill.guid)
+                                passedChamber: billsStore.oneChamberPassage(
+                                    forGUID: bill.guid,
+                                    typeCode: bill.typeCode,
+                                    passedHouseOn: bill.passedHouseOn,
+                                    passedSenateOn: bill.passedSenateOn
+                                )
                             )
                             NavigationLink {
                                 Self.billDestination(guid: bill.guid)
@@ -349,8 +354,9 @@ struct CongressMemberRecordBillRow: View {
     /// The bill was introduced inside the history-window setting (`BillsStore.introducedDate(forGUID:)`): only then
     /// may a New bill show NEW. False when the day is not known.
     var showsNewStamp = false
-    /// The one chamber that passed the bill when only one has (`BillsStore.oneChamberPassage(forGUID:)`): a Passed
-    /// bill's stamp then reads PASSED HOUSE or PASSED SENATE. Nil when not known.
+    /// The one chamber that passed the bill when only one has (`BillsStore.oneChamberPassage`, which reads the
+    /// bill's own passage days first): a Passed bill's stamp then reads PASSED HOUSE or PASSED SENATE. Nil when not
+    /// known.
     var passedChamber: PassedChamber? = nil
 
     private var stampKind: StatusStamp.Kind? {

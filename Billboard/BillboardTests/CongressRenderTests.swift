@@ -739,7 +739,14 @@ final class CongressRenderTests: XCTestCase {
         )
     }
 
-    private func recordBill(_ number: Int, congress: Int, title: String?, status: String?, vetoed: Bool? = nil) -> RecordBill {
+    private func recordBill(
+        _ number: Int,
+        congress: Int,
+        title: String?,
+        status: String?,
+        vetoed: Bool? = nil,
+        passedHouseOn: String? = nil
+    ) -> RecordBill {
         RecordBill(
             billGuid: "BILLS-\(congress)hr\(number)",
             congress: "\(congress)",
@@ -748,6 +755,8 @@ final class CongressRenderTests: XCTestCase {
             title: title,
             billStatus: status,
             vetoed: vetoed,
+            passedHouseOn: passedHouseOn,
+            passedSenateOn: nil,
             updatedAt: nil
         )
     }
@@ -1014,6 +1023,25 @@ final class CongressRenderTests: XCTestCase {
         XCTAssertEqual(label(recordBillsStore(daysAgo: 30)), plain, "introduced a month ago")
         XCTAssertEqual(label(recordBillsStore(daysAgo: 30), window: BillboardHistoryWindow(rawValue: 35)), stamped, "a wider setting reaches it")
         XCTAssertEqual(label(recordBillsStore(introduced: [])), plain, "a day the store does not know is not new")
+    }
+
+    /// Their bills hands a row's own passage days to the store, so a bill only the House passed says so while the store
+    /// holds no bill at all.
+    func testTheirBillsNamesTheChamberFromTheRowsOwnDays() {
+        let voteStore = recordVoteStore()
+        let bills = [recordBill(12, congress: 120, title: "Extends a school meals program", status: "Passed", passedHouseOn: "2026-11-19")]
+        let record = loadedRecord(votes: [], bills: bills, voteStore: voteStore)
+        let sections = NavigationStack {
+            CongressMemberRecordSections(record: record, memberName: "Jordan Ellis")
+        }
+        .environmentObject(voteStore)
+        .environmentObject(recordBillsStore(introduced: []))
+        let host = AccessibilityTreeText.Host(sections, size: CGSize(width: 390, height: 4000), settle: 0.3)
+        defer { host.close() }
+        XCTAssertEqual(
+            host.label(ofIdentifier: CongressMemberRecordCopy.billRowIdentifier("BILLS-120hr12")),
+            "House bill 12, Extends a school meals program. Passed the House."
+        )
     }
 
     /// Ten rows, then ten more for each Show more, in both sections.
