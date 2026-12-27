@@ -210,16 +210,20 @@ final class FakeCongressService: CongressServicing {
     /// Any cached manifest, and the cached manifest while it is still fresh.
     var cachedManifest: [CongressMemberManifestItem]?
     var cacheIsFresh = false
+    /// The seat history that comes with the members of `manifestResult` and of `cachedManifest`.
+    var seatHistory: CongressSeatHistory?
 
-    func getCongressMembersManifest() async throws -> [CongressMemberManifestItem] {
+    func getCongressMembersManifest() async throws -> CongressMembersManifest {
         manifestRequestCount += 1
-        return try manifestResult.get()
+        return CongressMembersManifest(members: try manifestResult.get(), seatHistory: seatHistory)
     }
 
-    func cachedCongressMembersManifest() -> [CongressMemberManifestItem]? { cachedManifest }
+    func cachedCongressMembersManifest() -> CongressMembersManifest? {
+        cachedManifest.map { CongressMembersManifest(members: $0, seatHistory: seatHistory) }
+    }
 
-    func cachedCongressMembersManifest(maxAge: TimeInterval) -> [CongressMemberManifestItem]? {
-        cacheIsFresh ? cachedManifest : nil
+    func cachedCongressMembersManifest(maxAge: TimeInterval) -> CongressMembersManifest? {
+        cacheIsFresh ? cachedCongressMembersManifest() : nil
     }
 
     /// One `GET /congress-member-record` as asked.

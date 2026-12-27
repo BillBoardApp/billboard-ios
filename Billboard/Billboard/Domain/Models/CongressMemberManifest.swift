@@ -1,5 +1,15 @@
 import Foundation
 
+/// The members list as one answer of the server gives it: its members, and who held the seats they cannot tell, which
+/// goes with the members of the same answer only. So the two are cached, loaded and replaced together.
+struct CongressMembersManifest: Codable, Equatable {
+    let members: [CongressMemberManifestItem]
+    /// Nil from a server that does not send it and from a cache written before app 1.4.
+    var seatHistory: CongressSeatHistory?
+
+    var isEmpty: Bool { members.isEmpty }
+}
+
 struct CongressMemberManifestItem: Codable, Identifiable, Equatable, Hashable {
     let id: String
     let name: String

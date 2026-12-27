@@ -52,7 +52,7 @@ final class CongressServiceMemberLookupTests: XCTestCase {
                     CongressService.cacheCongressMembersManifest(previousItems)
                 } else {
                     // Caching drops the index; then the file goes, so nothing is left to find.
-                    CongressService.cacheCongressMembersManifest([])
+                    CongressService.cacheCongressMembersManifest(CongressMembersManifest(members: []))
                     DiskJSONCache.removeData(forKey: Self.manifestDataKey)
                 }
                 if let previousTimestamp {
@@ -62,7 +62,7 @@ final class CongressServiceMemberLookupTests: XCTestCase {
                 }
             }
         }
-        CongressService.cacheCongressMembersManifest(items)
+        CongressService.cacheCongressMembersManifest(CongressMembersManifest(members: items))
     }
 
     private func roster() throws -> [CongressMemberManifestItem] {

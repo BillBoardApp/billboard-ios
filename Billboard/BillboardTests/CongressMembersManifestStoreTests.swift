@@ -148,7 +148,7 @@ final class CongressMembersManifestCacheCountsTests: XCTestCase {
         let fetched = try await APIClient.$current.withValue(transport.client) {
             try await CongressService.getCongressMembersManifest()
         }
-        XCTAssertEqual(fetched.map(\.currentCongressCounts), [TrackedCongressCounts(congress: 120, sponsored: 1, supported: 4), nil])
+        XCTAssertEqual(fetched.members.map(\.currentCongressCounts), [TrackedCongressCounts(congress: 120, sponsored: 1, supported: 4), nil])
 
         XCTAssertEqual(CongressService.cachedCongressMembersManifest(), fetched)
         let store = CongressMembersManifestStore(service: CongressService.Live())
@@ -174,5 +174,87 @@ final class CongressMembersManifestCacheCountsTests: XCTestCase {
         XCTAssertNil(item.currentCongressCounts)
         XCTAssertEqual(item.trackedSponsoredCount, 2)
         XCTAssertEqual(item.trackedSupportedCount, 7)
+        XCTAssertNil(store.seatHistory, "written before app 1.4: the members alone")
+    }
+
+    // MARK: Who held the seats
+
+    /// contracts/fixtures/entities/congress-member-manifest.v1.valid.json's seatHistory in billboard-backend.
+    private static let seatHistoryFixture = #"""
+    {
+      "from": "2025-01-03",
+      "asOf": "2026-12-22",
+      "house": [
+        {
+          "state": "CA",
+          "district": "12",
+          "holders": [
+            { "bioguideId": "F000001", "from": "2025-01-03", "through": "2025-03-13" },
+            { "bioguideId": "D000001", "from": "2025-11-12" }
+          ],
+          "empty": [{ "from": "2025-03-14", "through": "2025-11-11" }]
+        }
+      ],
+      "senate": [
+        { "state": "NY", "senateClass": 1, "holders": [{ "bioguideId": "S000002", "from": "2025-01-03" }], "empty": [] },
+        {
+          "state": "NY",
+          "senateClass": 3,
+          "holders": [
+            { "bioguideId": "F000002", "from": "2025-01-03", "through": "2026-11-30" },
+            { "bioguideId": "S000001", "from": "2026-11-30" }
+          ],
+          "empty": []
+        }
+      ],
+      "houseMapChanges": [{ "from": "2027-01-03", "states": ["CA", "TX"] }]
+    }
+    """#
+
+    /// The seat history goes with the members of its own answer: fetched, cached and read back with them, and gone with the
+    /// next answer that has none.
+    @MainActor
+    func testTheSeatHistoryStaysWithTheMembersOfItsAnswer() async throws {
+        let transport = RecordingTransport()
+        let members = #"{"bioguideId": "D000001", "name": "Jane Doe", "chamber": "House of Representatives", "state": "CA", "party": "D", "district": "12"}"#
+        transport.responses = [
+            Data(#"{"generatedAt": "2026-12-22T20:00:00.000Z", "count": 1, "members": [\#(members)], "seatHistory": \#(Self.seatHistoryFixture)}"#.utf8),
+            Data(#"{"generatedAt": "2026-12-23T20:00:00.000Z", "count": 1, "members": [\#(members)]}"#.utf8)
+        ]
+        let expected = CongressSeatHistory(
+            from: "2025-01-03",
+            asOf: "2026-12-22",
+            house: [.init(
+                state: "CA", district: "12",
+                holders: [.init(bioguideId: "F000001", from: "2025-01-03", through: "2025-03-13"), .init(bioguideId: "D000001", from: "2025-11-12", through: nil)],
+                empty: [.init(from: "2025-03-14", through: "2025-11-11")]
+            )],
+            senate: [
+                .init(state: "NY", district: nil, holders: [.init(bioguideId: "S000002", from: "2025-01-03", through: nil)], empty: []),
+                .init(
+                    state: "NY", district: nil,
+                    holders: [.init(bioguideId: "F000002", from: "2025-01-03", through: "2026-11-30"), .init(bioguideId: "S000001", from: "2026-11-30", through: nil)],
+                    empty: []
+                )
+            ],
+            houseMapChanges: [.init(from: "2027-01-03", states: ["CA", "TX"])]
+        )
+        await APIClient.$current.withValue(transport.client) {
+            let store = CongressMembersManifestStore(service: CongressService.Live())
+            await store.load(forceRefresh: true)
+            XCTAssertEqual(store.items.map(\.id), ["D000001"])
+            XCTAssertEqual(store.seatHistory, expected)
+
+            let relaunched = CongressMembersManifestStore(service: CongressService.Live())
+            XCTAssertEqual(relaunched.items.map(\.id), ["D000001"])
+            XCTAssertEqual(relaunched.seatHistory, expected, "from the cache")
+
+            await store.load(forceRefresh: true)
+            XCTAssertEqual(store.items.map(\.id), ["D000001"])
+            XCTAssertNil(store.seatHistory, "the next answer has none")
+            // Its own copy is now older than the cache the first store wrote.
+            await relaunched.load()
+            XCTAssertNil(relaunched.seatHistory, "the fresh cache replaces both")
+        }
     }
 }

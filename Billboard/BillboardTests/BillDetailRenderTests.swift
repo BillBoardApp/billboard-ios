@@ -1812,7 +1812,7 @@ final class BillDetailRenderTests: XCTestCase {
             }
             CongressService.invalidateMemberIndex()
         }
-        CongressService.cacheCongressMembersManifest(members)
+        CongressService.cacheCongressMembersManifest(CongressMembersManifest(members: members))
     }
 
     /// A sponsor the members list does not name is named from the bill's own details (REL-46 A3; project decisions

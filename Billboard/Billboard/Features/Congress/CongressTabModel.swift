@@ -39,15 +39,20 @@ enum CongressRepresentativesState: Equatable {
 /// Which of the user's own members a roll-call row is (UX-39a): one of their senators, or their House member. The
 /// same match as the Congress tab's Your representatives (`CongressTabModel.representatives`), so an at-large seat,
 /// DC's delegate and a territory's member are found as there. DC and the territories have no senators.
+///
+/// Or a person who held one of the user's seats on the day of the vote and does not now (`YourSeatsOnRollCall`).
 enum YourMemberRole: Equatable {
     case senator
     case representative
+    case heldSenateSeat
+    case heldHouseSeat
 
     /// The tag under the member's name.
     var tagTitle: String {
         switch self {
         case .senator: return "Your senator"
         case .representative: return "Your representative"
+        case .heldSenateSeat, .heldHouseSeat: return "Held your seat then"
         }
     }
 
@@ -56,6 +61,8 @@ enum YourMemberRole: Equatable {
         switch self {
         case .senator: return "your senator"
         case .representative: return "your representative"
+        case .heldSenateSeat: return "held one of your Senate seats then"
+        case .heldHouseSeat: return "held your House seat then"
         }
     }
 
@@ -63,8 +70,8 @@ enum YourMemberRole: Equatable {
     /// a House one.
     var chamber: CongressChamber {
         switch self {
-        case .senator: return .senate
-        case .representative: return .house
+        case .senator, .heldSenateSeat: return .senate
+        case .representative, .heldHouseSeat: return .house
         }
     }
 

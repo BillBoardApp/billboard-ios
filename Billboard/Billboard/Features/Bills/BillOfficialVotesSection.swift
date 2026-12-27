@@ -10,10 +10,14 @@ import SwiftUI
 
 /// How Congress voted (spec 4.45): each chamber's roll call as a tally in the TallySheet style, then how
 /// its members voted, the user's representatives first, tagged "Your senator" or "Your representative"
-/// (UX-39a), each only in their own chamber's roll call (`YourMembersOnRollCalls`). A member in the members
-/// manifest opens their page; one who has left Congress stays a plain row. Each is named first name first, as on the
-/// Congress tab (`RollCallMemberNames`), in last-name order. Official Congress data, so never sealed (INT-11 gates only
-/// other Billboard users' votes).
+/// (UX-39a), each only in their own chamber's roll call (`YourMembersOnRollCalls`). Beside them come the people who held
+/// the user's seats on the day of the vote and do not now, tagged "Held your seat then", or a line at the head of the
+/// list when the seat was empty, its holder isn't on the roll call or the House map has changed since
+/// (`YourSeatsOnRollCall`, a project decision of 2026-12-22).
+///
+/// A member in the members manifest opens their page; one who has left Congress stays a plain row. Each is named first
+/// name first, as on the Congress tab (`RollCallMemberNames`), in last-name order. Official Congress data, so never
+/// sealed (INT-11 gates only other Billboard users' votes).
 ///
 /// When the user holds a vote on the bill, a caption above each chamber's member list says it: "Your vote on
 /// Billboard: Yea" (UX-41 concept 2, approved 2026-11-23). It is the user's own vote from this device's vote store
@@ -93,6 +97,11 @@ struct BillOfficialVotesSection: View {
     /// The caption's id in each chamber: "bill.congress.house.yourVote".
     static func yourVoteIdentifier(for chamber: CongressChamber) -> String {
         "\(CongressChamberTallyView.identifier(for: chamber)).yourVote"
+    }
+
+    /// The id of a line about the user's seat in each chamber: "bill.congress.house.yourSeat".
+    static func yourSeatIdentifier(for chamber: CongressChamber) -> String {
+        "\(CongressChamberTallyView.identifier(for: chamber)).yourSeat"
     }
 
     @EnvironmentObject private var congressManifestStore: CongressMembersManifestStore
@@ -311,7 +320,18 @@ struct BillOfficialVotesSection: View {
         pages: [String: CongressMemberManifestItem]
     ) -> some View {
         // The tags on this chamber's rows only: a senator is never tagged on the House roll call.
-        let roles = yours.roles(of: vote?.members ?? [], in: chamber)
+        let current = yours.roles(of: vote?.members ?? [], in: chamber)
+        let seats = YourSeatsOnRollCall(
+            chamber: chamber,
+            vote: vote,
+            current: current,
+            state: userStateCode,
+            district: userDistrictValue,
+            manifest: congressManifestStore.items,
+            history: congressManifestStore.seatHistory,
+            now: now ?? CongressCalendar.now()
+        )
+        let roles = current.merging(seats.roles) { tagged, _ in tagged }
         let members = prioritizedMembers(for: vote, roles: roles)
         if !members.isEmpty {
             let names = RollCallMemberNames(members, date: vote?.actionDate, manifest: pages)
@@ -322,6 +342,16 @@ struct BillOfficialVotesSection: View {
                 if let caption = Self.yourVoteCaption(yourVote) {
                     YourBillboardVoteCaption(text: caption)
                         .accessibilityIdentifier(Self.yourVoteIdentifier(for: chamber))
+                }
+                ForEach(seats.lines, id: \.self) { line in
+                    Text(line.text)
+                        .textRole(.body)
+                        .foregroundStyle(BillboardColors.secondaryText)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.vertical, 10)
+                        .accessibilityIdentifier(Self.yourSeatIdentifier(for: chamber))
+                    HairlineRule()
                 }
                 ForEach(Array(visible.enumerated()), id: \.element.id) { index, member in
                     if index > 0 {
@@ -731,15 +761,16 @@ struct CongressChamberLineView: View {
 /// How one member voted (spec 4.45): the party disc, the name, the docket affiliation led by the party
 /// letter ("D · SENATE · VA"), and the position: "✓ Yea" or "✕ Nay" in the vote colour, Present and Not
 /// voting as plain words. The user's own members carry an ink tag under the name, "Your senator" or "Your
-/// representative" (UX-39a), and a row that opens the member's page ends in the chevron. At accessibility sizes
-/// each part takes its own line. One VoiceOver element: "Senator Tim Kaine, Democrat, Virginia, your senator, Yea".
+/// representative" (UX-39a), or "Held your seat then", and a row that opens the member's page ends in the chevron. At
+/// accessibility sizes each part takes its own line. One VoiceOver element: "Senator Tim Kaine, Democrat, Virginia, your
+/// senator, Yea".
 struct CongressMemberVoteRow: View {
     let member: Bill.OfficialVoteMember
     /// The member's name as the row prints and VoiceOver reads it, "Tim Kaine" (`RollCallMemberNames`). The roll call's
     /// party and state stay only on two members who would otherwise read the same.
     let name: String
     let chamber: CongressChamber
-    /// The user's senator or House member, tagged as such.
+    /// The user's senator or House member, now or on the day of the vote, tagged as such.
     var yourRole: YourMemberRole?
     /// The row is a link to the member's page.
     var opensPage = false

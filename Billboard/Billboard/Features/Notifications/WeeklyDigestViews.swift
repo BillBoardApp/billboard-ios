@@ -1025,7 +1025,7 @@ private struct WeeklyDigestMemberDestinationView: View {
             return
         }
 
-        if let cachedManifest = CongressService.cachedCongressMembersManifest(),
+        if let cachedManifest = CongressService.cachedCongressMembersManifest()?.members,
            let cached = lookupManifestItem(bioguideID: bioguideID, in: cachedManifest) {
             manifestItem = cached
             return
