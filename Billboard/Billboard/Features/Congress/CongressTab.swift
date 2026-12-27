@@ -270,6 +270,8 @@ enum CongressRoute: Hashable {
     case allMembers(filter: CongressMemberFilter, state: String?, searchText: String)
     case parties
     case chamber(CongressChamber)
+    /// "Where federal money goes".
+    case federalSpending
 
     /// "See all members" for the current search: My state opens on the user's state.
     static func seeAllMembers(filter: CongressMemberFilter, userState: String, searchText: String) -> CongressRoute {
@@ -295,6 +297,8 @@ enum CongressRoute: Hashable {
             PoliticalPartiesView()
         case .chamber(let chamber):
             CongressChamberInfoView(chamber: chamber)
+        case .federalSpending:
+            FederalSpendingView()
         }
     }
 }
@@ -621,8 +625,8 @@ struct CongressMemberSearchResults: View {
 
 // MARK: - How Congress works
 
-/// One slip of ruled rows (Civic Record spec 4.58): Parties, House of Representatives and Senate, each
-/// with a line under it and a chevron. No flag or columns symbols, no glow borders.
+/// One slip of ruled rows (Civic Record spec 4.58): Parties, House of Representatives, Senate and Where
+/// federal money goes, each with a line under it and a chevron. No flag or columns symbols, no glow borders.
 struct CongressHowItWorksSection: View {
     let houseCount: Int
     let senateCount: Int
@@ -658,6 +662,14 @@ struct CongressHowItWorksSection: View {
                     )
                 }
                 .accessibilityIdentifier("congress.nav.senate")
+                .buttonStyle(RowButtonStyle())
+
+                HairlineRule()
+
+                NavigationLink(value: CongressRoute.federalSpending) {
+                    RollLinkRow(title: FederalSpendingCopy.title, subtitle: FederalSpendingCopy.rowSubtitle)
+                }
+                .accessibilityIdentifier("congress.nav.federalSpending")
                 .buttonStyle(RowButtonStyle())
             }
         }

@@ -1606,6 +1606,7 @@ final class CongressRenderTests: XCTestCase {
             "Parties, Members and bills by party": "congress.nav.politicalParties",
             "House of Representatives, 435 members": "congress.nav.house",
             "Senate, 100 members": "congress.nav.senate",
+            "Where federal money goes, What each dollar is spent on": "congress.nav.federalSpending",
             "Details": "member.civicProfile.details"
         ]
         for (label, id) in expected {
