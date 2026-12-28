@@ -19,7 +19,8 @@ final class FederalSpendingTests: XCTestCase {
           "name": "Social Security",
           "sourceName": "Social Security",
           "amountCents": 400000000000050,
-          "laws": [{ "billGuid": "BILLS-119hr7148", "parts": ["Labor, Health and Human Services, and Education"] }]
+          "laws": [{ "billGuid": "BILLS-119hr7148", "parts": ["Labor, Health and Human Services, and Education"] }],
+          "setBy": "lastingLaws"
         },
         {
           "id": "nationalDefense",
@@ -29,7 +30,8 @@ final class FederalSpendingTests: XCTestCase {
           "laws": [
             { "billGuid": "BILLS-119hr6938", "parts": ["Commerce, Justice, Science", "Energy and Water Development"] },
             { "billGuid": "BILLS-119hr7148", "parts": ["Defense"] }
-          ]
+          ],
+          "setBy": "yearlyBills"
         },
         {
           "id": "netInterest",
@@ -71,6 +73,15 @@ final class FederalSpendingTests: XCTestCase {
           "title": "Historical Budget Data, February 2026",
           "url": "https://github.com/US-CBO/cbo-data",
           "readOn": "2026-12-23"
+        }
+      },
+      "areasSetBy": {
+        "fiscalYear": 2025,
+        "source": {
+          "publisher": "Office of Management and Budget",
+          "title": "Historical Tables, Table 8.7",
+          "url": "https://www.whitehouse.gov/omb/information-resources/budget/historical-tables/",
+          "readOn": "2026-12-27"
         }
       },
       "source": {
@@ -124,6 +135,9 @@ final class FederalSpendingTests: XCTestCase {
             ("offsettingReceipts", "Money that comes back", "Undistributed Offsetting Receipts", -150)
         ]
         let laws: [String: [FederalSpending.Law]] = ["netInterest": [], "offsettingReceipts": [], "agriculture": [longestLaw]]
+        let lastingLaws = ["socialSecurity", "medicare", "health", "incomeSecurity", "veterans"]
+        let both = ["agriculture", "generalGovernment", "energy"]
+        let notSaid = ["netInterest", "commerceAndHousing", "offsettingReceipts"]
         return FederalSpending.Year(
             fiscalYear: 2026,
             totalCents: areas.reduce(0) { $0 + $1.billions } * centsPerBillion,
@@ -133,9 +147,16 @@ final class FederalSpendingTests: XCTestCase {
                     name: area.name,
                     sourceName: area.sourceName,
                     amountCents: area.billions * centsPerBillion,
-                    laws: laws[area.id] ?? [law, largeLaw]
+                    laws: laws[area.id] ?? [law, largeLaw],
+                    setBy: notSaid.contains(area.id) ? nil
+                        : lastingLaws.contains(area.id) ? .lastingLaws
+                        : both.contains(area.id) ? .both : .yearlyBills
                 )
             },
+            areasSetBy: .init(
+                fiscalYear: 2025,
+                source: .init(publisher: "Office of Management and Budget", title: "Historical Tables, Table 8.7")
+            ),
             source: .init(publisher: "U.S. Treasury", title: "Monthly Treasury Statement, September 2026")
         )
     }()
@@ -250,6 +271,11 @@ final class FederalSpendingTests: XCTestCase {
         ], "each law with its title and the parts that cover this area")
         XCTAssertEqual(year.areas[2].laws, [])
         XCTAssertEqual(year.areas[3].amountCents, -15_000_000_000_050)
+        XCTAssertEqual(year.areas.map(\.setBy), [.lastingLaws, .yearlyBills, nil, nil])
+        XCTAssertEqual(year.areasSetBy, .init(
+            fiscalYear: 2025,
+            source: .init(publisher: "Office of Management and Budget", title: "Historical Tables, Table 8.7")
+        ))
         XCTAssertEqual(year.source, .init(publisher: "U.S. Treasury", title: "Monthly Treasury Statement, September 2026"))
 
         let whoDecides = try XCTUnwrap(spending.whoDecides)
@@ -281,10 +307,27 @@ final class FederalSpendingTests: XCTestCase {
 
     func testTheAnswerMayHaveNoWhoDecides() throws {
         let start = try XCTUnwrap(Self.backendFixture.range(of: "\"whoDecides\""))
-        let end = try XCTUnwrap(Self.backendFixture.range(of: "\"source\": {\n    \"publisher\": \"U.S. Treasury\""))
+        let end = try XCTUnwrap(Self.backendFixture.range(of: "\"areasSetBy\""))
         let spending = try FederalSpendingService.decode(Data((Self.backendFixture[..<start.lowerBound] + Self.backendFixture[end.lowerBound...]).utf8))
         XCTAssertNotNil(spending.year)
         XCTAssertNil(spending.whoDecides)
+    }
+
+    /// An older server says nothing about who sets an area's money, and a newer one may say something this version does
+    /// not know. Neither costs the page its areas.
+    func testAnAreaMayNotSayWhoSetsItsMoney() throws {
+        let start = try XCTUnwrap(Self.backendFixture.range(of: "\"areasSetBy\""))
+        let end = try XCTUnwrap(Self.backendFixture.range(of: "\"source\": {\n    \"publisher\": \"U.S. Treasury\""))
+        let older = (Self.backendFixture[..<start.lowerBound] + Self.backendFixture[end.lowerBound...])
+            .replacingOccurrences(of: ",\n      \"setBy\": \"lastingLaws\"", with: "")
+            .replacingOccurrences(of: ",\n      \"setBy\": \"yearlyBills\"", with: "")
+        XCTAssertFalse(older.lowercased().contains("setby"), older)
+        let olderYear = try XCTUnwrap(FederalSpendingService.decode(Data(older.utf8)).year)
+        XCTAssertEqual(olderYear.areas.map(\.setBy), [nil, nil, nil, nil])
+        XCTAssertNil(olderYear.areasSetBy)
+
+        let newerYear = try XCTUnwrap(FederalSpendingService.decode(fixture("\"setBy\": \"lastingLaws\"", "\"setBy\": \"aNewWay\"")).year)
+        XCTAssertEqual(newerYear.areas.map(\.setBy), [nil, .yearlyBills, nil, nil])
     }
 
     /// A law the answer does not describe has no title to show, so its row is left out.
@@ -347,7 +390,8 @@ final class FederalSpendingTests: XCTestCase {
             FederalSpending.Year(
                 fiscalYear: 2026,
                 totalCents: amounts.reduce(0, +),
-                areas: amounts.enumerated().map { .init(id: "\($0.offset)", name: "", sourceName: "", amountCents: $0.element, laws: []) },
+                areas: amounts.enumerated().map { .init(id: "\($0.offset)", name: "", sourceName: "", amountCents: $0.element, laws: [], setBy: nil) },
+                areasSetBy: nil,
                 source: .init(publisher: "", title: "")
             )
         }
@@ -407,17 +451,30 @@ final class FederalSpendingTests: XCTestCase {
             Copy.note(on: try XCTUnwrap(areas["offsettingReceipts"]), fiscalYear: 2026),
             "Some money comes back to the government, such as what agencies pay toward workers' retirement. It is subtracted from spending, so the areas add up to a little more than a dollar."
         )
+        XCTAssertEqual(Copy.setBy(.yearlyBills), "Most of this money is set each year in spending bills.")
+        XCTAssertEqual(Copy.setBy(.lastingLaws), "Most of this money is set by laws that stay in place.")
+        XCTAssertEqual(Copy.setBy(.both), "Yearly bills and lasting laws both set this money.")
+        XCTAssertEqual(Copy.setByYear(2025), "Based on fiscal 2025.")
         XCTAssertEqual(Copy.sourceName(of: try XCTUnwrap(areas["nationalDefense"])), "Treasury calls this area National Defense.")
         XCTAssertNil(Copy.sourceName(of: try XCTUnwrap(areas["medicare"])), "the same name")
 
         XCTAssertEqual(
             Copy.sources(Self.sample),
+            "Sources: U.S. Treasury, Monthly Treasury Statement, September 2026. Congressional Budget Office, fiscal 2025. Office of Management and Budget, fiscal 2025."
+        )
+        // Only the sources of what the pages show.
+        XCTAssertEqual(
+            Copy.sources(FederalSpending(year: Self.sampleYear, whoDecides: nil)),
+            "Sources: U.S. Treasury, Monthly Treasury Statement, September 2026. Office of Management and Budget, fiscal 2025."
+        )
+        XCTAssertEqual(
+            Copy.sources(FederalSpending(year: Self.sampleYear.withoutAreasSetBy, whoDecides: Self.sample.whoDecides)),
             "Sources: U.S. Treasury, Monthly Treasury Statement, September 2026. Congressional Budget Office, fiscal 2025."
         )
         XCTAssertEqual(
-            Copy.sources(FederalSpending(year: Self.sampleYear, whoDecides: nil)),
-            "Sources: U.S. Treasury, Monthly Treasury Statement, September 2026.",
-            "only the sources of what the page shows"
+            Copy.sources(FederalSpending(year: nil, whoDecides: Self.sample.whoDecides)),
+            "Sources: Congressional Budget Office, fiscal 2025.",
+            "no areas, so nothing says who sets their money"
         )
     }
 
@@ -444,6 +501,33 @@ final class FederalSpendingTests: XCTestCase {
         await relaunched.load()
         XCTAssertEqual(offline.fetchCount, 1, "each new page asks for the server's answer")
         XCTAssertEqual(relaunched.state, .loaded(Self.sample), "a failed read keeps it")
+    }
+
+    /// An answer kept before the server said who sets each area's money still shows, without it.
+    func testAnAnswerKeptByAnEarlierVersionStillLoads() throws {
+        let kept = #"""
+        {
+          "year": {
+            "fiscalYear": 2026,
+            "totalCents": 5000000000000,
+            "areas": [{ "id": "energy", "name": "Energy", "sourceName": "Energy", "amountCents": 5000000000000, "laws": [] }],
+            "source": { "publisher": "U.S. Treasury", "title": "Monthly Treasury Statement, September 2026" }
+          }
+        }
+        """#
+        let defaults = try makeDefaults()
+        defaults.set(Data(kept.utf8), forKey: "BillBoard.federalSpending.v1")
+        let store = FederalSpendingStore(defaults: defaults, service: FakeFederalSpendingService(Self.sample))
+        XCTAssertEqual(store.state, .loaded(FederalSpending(
+            year: .init(
+                fiscalYear: 2026,
+                totalCents: 5_000_000_000_000,
+                areas: [.init(id: "energy", name: "Energy", sourceName: "Energy", amountCents: 5_000_000_000_000, laws: [], setBy: nil)],
+                areasSetBy: nil,
+                source: .init(publisher: "U.S. Treasury", title: "Monthly Treasury Statement, September 2026")
+            ),
+            whoDecides: nil
+        )))
     }
 
     func testANewAnswerReplacesTheKeptOne() async throws {
@@ -552,6 +636,13 @@ final class FederalSpendingTests: XCTestCase {
             await store.refresh()
             XCTAssertEqual(FederalSpendingStore(defaults: defaults, service: later).state, .loading, "\(userId ?? "no account")")
         }
+    }
+}
+
+extension FederalSpending.Year {
+    /// The same year from a server that does not send where the areas' `setBy` comes from.
+    var withoutAreasSetBy: Self {
+        .init(fiscalYear: fiscalYear, totalCents: totalCents, areas: areas, areasSetBy: nil, source: source)
     }
 }
 

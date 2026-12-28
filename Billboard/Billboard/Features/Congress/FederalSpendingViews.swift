@@ -145,9 +145,9 @@ struct FederalSpendingSmallerAreasContent: View {
     }
 }
 
-/// An area's page: its amount and share, Treasury's own name for it when that differs, and the yearly spending laws that
-/// cover it. An area with no law listed has no such section: the server lists only laws that were checked, so none
-/// listed does not mean there is none.
+/// An area's page: its amount and share, Treasury's own name for it when that differs, what sets most of its money when
+/// the server says, and the yearly spending laws that cover it. An area with no law listed has no such section: the
+/// server lists only laws that were checked, so none listed does not mean there is none.
 struct FederalSpendingAreaView: View {
     let area: FederalSpending.Area
     let year: FederalSpending.Year
@@ -174,6 +174,10 @@ struct FederalSpendingAreaContent: View {
                 }
                 if let sourceName = Copy.sourceName(of: area) {
                     FederalSpendingNote(sourceName)
+                }
+                if let setBy = area.setBy, let areasSetBy = year.areasSetBy {
+                    FederalSpendingBody(Copy.setBy(setBy))
+                    FederalSpendingNote(Copy.setByYear(areasSetBy.fiscalYear))
                 }
             }
             if !area.laws.isEmpty {
@@ -461,6 +465,19 @@ enum FederalSpendingCopy {
         "This area took in more than it spent in fiscal \(fiscalYear)."
     }
 
+    /// What sets most of an area's money.
+    static func setBy(_ setBy: FederalSpending.Area.SetBy) -> String {
+        switch setBy {
+        case .yearlyBills: "Most of this money is set each year in spending bills."
+        case .lastingLaws: "Most of this money is set by laws that stay in place."
+        case .both: "Yearly bills and lasting laws both set this money."
+        }
+    }
+
+    static func setByYear(_ fiscalYear: Int) -> String {
+        "Based on fiscal \(fiscalYear)."
+    }
+
     /// Treasury's own name for the area, or nil when the app shows it already.
     static func sourceName(of area: FederalSpending.Area) -> String? {
         area.sourceName == area.name ? nil : "Treasury calls this area \(area.sourceName)."
@@ -470,7 +487,8 @@ enum FederalSpendingCopy {
     static func sources(_ spending: FederalSpending) -> String {
         let year = spending.year.map { "\($0.source.publisher), \($0.source.title)." }
         let whoDecides = spending.whoDecides.map { "\($0.source.publisher), fiscal \($0.fiscalYear)." }
-        return "Sources: " + [year, whoDecides].compactMap { $0 }.joined(separator: " ")
+        let areasSetBy = spending.year?.areasSetBy.map { "\($0.source.publisher), fiscal \($0.fiscalYear)." }
+        return "Sources: " + [year, whoDecides, areasSetBy].compactMap { $0 }.joined(separator: " ")
     }
 
     static let retryIdentifier = "congress.spending.retry"

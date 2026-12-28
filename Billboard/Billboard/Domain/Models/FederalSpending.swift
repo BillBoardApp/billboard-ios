@@ -18,6 +18,16 @@ nonisolated struct FederalSpending: Codable, Equatable, Sendable {
     }
 
     struct Area: Codable, Equatable, Identifiable, Sendable {
+        /// What sets most of an area's money. The server works it out; the app never does.
+        enum SetBy: String, Codable, Sendable {
+            /// The spending bills Congress passes each year.
+            case yearlyBills
+            /// Laws that stay in place until Congress changes them.
+            case lastingLaws
+            /// A large part each.
+            case both
+        }
+
         /// The server's own name for money that comes back to the government as a whole rather than to one area.
         static let moneyThatComesBackID = "offsettingReceipts"
 
@@ -28,6 +38,8 @@ nonisolated struct FederalSpending: Codable, Equatable, Sendable {
         /// Below zero when the area took in more than it spent.
         let amountCents: Int
         let laws: [Law]
+        /// Nil when the server does not say, or says something this version of the app does not know.
+        let setBy: SetBy?
 
         /// Whether the area has a share of each dollar to name: what was spent on it, or the money that comes back,
         /// which is subtracted. Any other area below zero took in more than it spent, so no part of a dollar went there.
@@ -39,11 +51,19 @@ nonisolated struct FederalSpending: Codable, Equatable, Sendable {
         let title: String
     }
 
+    /// The year and the source of the areas' `setBy`. The year can be earlier than the amounts'.
+    struct AreasSetBy: Codable, Equatable, Sendable {
+        let fiscalYear: Int
+        let source: Source
+    }
+
     /// Where the year's money went, by area, in the server's order: largest first, those below zero last.
     struct Year: Codable, Equatable, Sendable {
         let fiscalYear: Int
         let totalCents: Int
         let areas: [Area]
+        /// Nil when the server sends none. No area says who sets its money then.
+        let areasSetBy: AreasSetBy?
         let source: Source
     }
 
@@ -92,9 +112,11 @@ extension FederalSpending.Year {
                     amountCents: area.amountCents,
                     laws: area.laws.compactMap { law in
                         titles[law.billGuid].map { .init(billGuid: law.billGuid, title: $0, parts: law.parts) }
-                    }
+                    },
+                    setBy: area.setBy.flatMap(FederalSpending.Area.SetBy.init(rawValue:))
                 )
             },
+            areasSetBy: dto.areasSetBy.map { .init(fiscalYear: $0.fiscalYear, source: .init(dto: $0.source)) },
             source: .init(dto: dto.source)
         )
     }

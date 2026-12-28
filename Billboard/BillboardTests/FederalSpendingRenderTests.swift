@@ -45,7 +45,7 @@ final class FederalSpendingRenderTests: XCTestCase {
             ("could-not-load", Copy.title, nil, first(.failed(message: noConnection))),
             ("everything-else", Copy.everythingElse, Copy.fiscalYear(2026), AnyView(FederalSpendingSmallerAreasContent(year: year)))
         ]
-        for id in ["nationalDefense", "agriculture", "netInterest", "commerceAndHousing", FederalSpending.Area.moneyThatComesBackID] {
+        for id in ["nationalDefense", "medicare", "agriculture", "netInterest", "commerceAndHousing", FederalSpending.Area.moneyThatComesBackID] {
             let area = try self.area(id)
             pages.append(("area-\(id)", area.name, Copy.fiscalYear(2026), AnyView(FederalSpendingAreaContent(area: area, year: year))))
         }
@@ -84,7 +84,8 @@ final class FederalSpendingRenderTests: XCTestCase {
             (names + laws.map(\.title), .name, row),
             (laws.flatMap(\.parts), .caption, row),
             (year.areas.map { SpendingShare.money($0.amountCents) }, .figureLarge, page),
-            (year.areas.compactMap { Copy.sourceName(of: $0) }, .caption, page)
+            ([FederalSpending.Area.SetBy.yearlyBills, .lastingLaws, .both].map { Copy.setBy($0) }, .body, page),
+            (year.areas.compactMap { Copy.sourceName(of: $0) } + [Copy.sources(FederalSpendingTests.sample)], .caption, page)
         ]
         for size in [DynamicTypeSize.accessibility3, .accessibility4, .accessibility5] {
             for (texts, role, column) in set {
@@ -195,7 +196,7 @@ final class FederalSpendingRenderTests: XCTestCase {
             "About 14 cents is interest on money the government borrowed.",
             "These three shares are for fiscal 2025.",
             "Numbers are rounded, so they may not add up exactly.",
-            "Sources: U.S. Treasury, Monthly Treasury Statement, September 2026. Congressional Budget Office, fiscal 2025."
+            "Sources: U.S. Treasury, Monthly Treasury Statement, September 2026. Congressional Budget Office, fiscal 2025. Office of Management and Budget, fiscal 2025."
         ])
         for header in [Copy.title, Copy.whoDecidesTitle] {
             XCTAssertTrue(host.traits(of: header)?.contains(.header) ?? false, header)
@@ -207,7 +208,7 @@ final class FederalSpendingRenderTests: XCTestCase {
         }
     }
 
-    func testAnAreasPageReadsItsAmountItsTreasuryNameAndItsLaws() throws {
+    func testAnAreasPageReadsItsAmountWhoSetsItAndItsLaws() throws {
         let defense = try area("nationalDefense")
         let host = AccessibilityTreeText.Host(NavigationStack { FederalSpendingAreaView(area: defense, year: year) })
         defer { host.close() }
@@ -219,6 +220,8 @@ final class FederalSpendingRenderTests: XCTestCase {
             "Fiscal 2026",
             "$950 billion. About 13 cents of every dollar.",
             "Treasury calls this area National Defense.",
+            "Most of this money is set each year in spending bills.",
+            "Based on fiscal 2025.",
             "Yearly spending laws that cover this area",
             "Commerce, Justice, Science; Energy and Water Development; and Interior and Environment Appropriations Act, 2026. Commerce, Justice, Science. Energy and Water Development.",
             "Consolidated Appropriations Act, 2026. Defense.",
@@ -229,6 +232,31 @@ final class FederalSpendingRenderTests: XCTestCase {
             let identifier = Copy.lawIdentifier(guid)
             XCTAssertTrue(host.traits(ofIdentifier: identifier)?.contains(.button) ?? false, "\(identifier) opens the bill")
             XCTAssertGreaterThanOrEqual(host.frame(ofIdentifier: identifier)?.height ?? 0, 44, identifier)
+        }
+    }
+
+    /// Who sets an area's money comes last under its amount, with the year it is for, and only when the server gives both.
+    func testAnAreasPageSaysWhoSetsItsMoneyOnlyWhenTheServerDoes() throws {
+        func strings(_ id: String, in year: FederalSpending.Year) throws -> [String] {
+            let area = try XCTUnwrap(year.areas.first { $0.id == id }, id)
+            return AccessibilityTreeText.strings(of: FederalSpendingAreaContent(area: area, year: year))
+        }
+        for (id, sentence) in [
+            ("nationalDefense", "Most of this money is set each year in spending bills."),
+            ("medicare", "Most of this money is set by laws that stay in place."),
+            ("energy", "Yearly bills and lasting laws both set this money.")
+        ] {
+            let page = try strings(id, in: year)
+            let index = try XCTUnwrap(page.firstIndex(of: sentence), "\(page)")
+            XCTAssertEqual(page.dropFirst(index + 1).first, "Based on fiscal 2025.", "\(page)")
+            XCTAssertEqual(page.filter { $0.contains("this money") }, [sentence], "one sentence")
+
+            let without = try strings(id, in: year.withoutAreasSetBy)
+            XCTAssertFalse(without.contains { $0.contains("this money") || $0.contains("Based on") }, "\(without)")
+        }
+        for id in ["netInterest", "commerceAndHousing", FederalSpending.Area.moneyThatComesBackID] {
+            let page = try strings(id, in: year)
+            XCTAssertFalse(page.contains { $0.contains("this money") || $0.contains("Based on") }, "\(page)")
         }
     }
 
