@@ -455,6 +455,7 @@ final class FederalSpendingTests: XCTestCase {
         XCTAssertEqual(Copy.setBy(.lastingLaws), "Most of this money is set by laws that stay in place.")
         XCTAssertEqual(Copy.setBy(.both), "Yearly bills and lasting laws both set this money.")
         XCTAssertEqual(Copy.setByYear(2025), "Based on fiscal 2025.")
+        XCTAssertEqual(Copy.setByYear(2024), "Based on fiscal 2024.", "the server's year")
         XCTAssertEqual(Copy.sourceName(of: try XCTUnwrap(areas["nationalDefense"])), "Treasury calls this area National Defense.")
         XCTAssertNil(Copy.sourceName(of: try XCTUnwrap(areas["medicare"])), "the same name")
 
@@ -475,6 +476,12 @@ final class FederalSpendingTests: XCTestCase {
             Copy.sources(FederalSpending(year: nil, whoDecides: Self.sample.whoDecides)),
             "Sources: Congressional Budget Office, fiscal 2025.",
             "no areas, so nothing says who sets their money"
+        )
+        // The year and the publisher are the server's, each block's own.
+        let otherSource = FederalSpending.AreasSetBy(fiscalYear: 2024, source: .init(publisher: "Another Office", title: ""))
+        XCTAssertEqual(
+            Copy.sources(FederalSpending(year: Self.sampleYear.with(areasSetBy: otherSource), whoDecides: Self.sample.whoDecides)),
+            "Sources: U.S. Treasury, Monthly Treasury Statement, September 2026. Congressional Budget Office, fiscal 2025. Another Office, fiscal 2024."
         )
     }
 
@@ -641,8 +648,10 @@ final class FederalSpendingTests: XCTestCase {
 
 extension FederalSpending.Year {
     /// The same year from a server that does not send where the areas' `setBy` comes from.
-    var withoutAreasSetBy: Self {
-        .init(fiscalYear: fiscalYear, totalCents: totalCents, areas: areas, areasSetBy: nil, source: source)
+    var withoutAreasSetBy: Self { with(areasSetBy: nil) }
+
+    func with(areasSetBy: FederalSpending.AreasSetBy?) -> Self {
+        .init(fiscalYear: fiscalYear, totalCents: totalCents, areas: areas, areasSetBy: areasSetBy, source: source)
     }
 }
 
