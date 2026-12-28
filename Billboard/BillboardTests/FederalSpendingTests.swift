@@ -377,11 +377,15 @@ final class FederalSpendingTests: XCTestCase {
         XCTAssertEqual(Copy.ofEveryDollar(share, spoken: true), "About 23 cents of every dollar")
         XCTAssertEqual(Copy.ofEveryDollar(small, spoken: true), "Less than 1 cent of every dollar")
         XCTAssertEqual(Copy.ofEveryDollar(one, spoken: true), "About 1 cent of every dollar")
+        // Money that comes back is subtracted, so its share is never worded as spent.
         let back = SpendingShare(amountCents: -2, totalCents: 100)
         let oneBack = SpendingShare(amountCents: -1, totalCents: 100)
-        XCTAssertEqual(Copy.ofEveryDollar(back), "About \u{2212}2¢ of every dollar", "subtracted, so never worded as spent")
-        XCTAssertEqual(Copy.ofEveryDollar(back, spoken: true), "About minus 2 cents of every dollar")
-        XCTAssertEqual(Copy.ofEveryDollar(oneBack, spoken: true), "About minus 1 cent of every dollar")
+        let smallBack = SpendingShare(amountCents: -1, totalCents: 1000)
+        XCTAssertEqual(Copy.ofEveryDollar(back), "Subtracts about 2¢ from every dollar")
+        XCTAssertEqual(Copy.ofEveryDollar(smallBack), "Subtracts less than 1¢ from every dollar")
+        XCTAssertEqual(Copy.ofEveryDollar(back, spoken: true), "Subtracts about 2 cents from every dollar")
+        XCTAssertEqual(Copy.ofEveryDollar(oneBack, spoken: true), "Subtracts about 1 cent from every dollar")
+        XCTAssertEqual(Copy.ofEveryDollar(smallBack, spoken: true), "Subtracts less than 1 cent from every dollar")
 
         let whoDecides = try XCTUnwrap(Self.sample.whoDecides)
         XCTAssertEqual(Copy.whoDecidesTitle, "Who decides")

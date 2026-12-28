@@ -187,7 +187,7 @@ final class FederalSpendingRenderTests: XCTestCase {
             "Veterans: About 6 cents of every dollar.",
             "Everything else: About 9 cents of every dollar.",
             "Business, mail and housing loans: This area took in more than it spent in fiscal 2026.",
-            "Money that comes back: About minus 2 cents of every dollar.",
+            "Money that comes back: Subtracts about 2 cents from every dollar.",
             Copy.moneyThatComesBack,
             "Who decides",
             "About 27 cents is set in spending bills Congress passes each year.",
@@ -245,7 +245,7 @@ final class FederalSpendingRenderTests: XCTestCase {
         XCTAssertFalse(business.contains("of every dollar"), business)
 
         let back = try text(FederalSpending.Area.moneyThatComesBackID)
-        XCTAssertTrue(back.contains("minus $150 billion. About minus 2 cents of every dollar."), back)
+        XCTAssertTrue(back.contains("minus $150 billion. Subtracts about 2 cents from every dollar."), back)
         XCTAssertTrue(back.contains(Copy.moneyThatComesBack), back)
         XCTAssertTrue(back.contains("Treasury calls this area Undistributed Offsetting Receipts."), back)
         XCTAssertFalse(back.contains(Copy.lawsTitle), back)

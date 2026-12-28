@@ -419,17 +419,17 @@ enum FederalSpendingCopy {
         "Fiscal \(year)"
     }
 
-    /// "About 23¢", "Less than 1¢", and "About −2¢" for money that comes back, so it never reads as money spent;
-    /// `spoken` says "cents" and "minus".
+    /// "About 23¢" and "Less than 1¢", the same for money that comes back; `spoken` says "cents".
     private static func cents(_ share: SpendingShare, spoken: Bool) -> String {
-        guard let count = share.centsOfADollar else { return spoken ? "Less than 1 cent" : "Less than 1¢" }
-        let sign = count < 0 ? (spoken ? "minus " : "\u{2212}") : ""
-        let unit = spoken ? (count.magnitude == 1 ? " cent" : " cents") : "¢"
-        return "About \(sign)\(count.magnitude)\(unit)"
+        guard let count = share.centsOfADollar?.magnitude else { return spoken ? "Less than 1 cent" : "Less than 1¢" }
+        return "About \(count)\(spoken ? (count == 1 ? " cent" : " cents") : "¢")"
     }
 
+    /// "About 23¢ of every dollar", and "Subtracts about 2¢ from every dollar" for money that comes back, so it never
+    /// reads as money spent (project decision, 2026-12-27).
     static func ofEveryDollar(_ share: SpendingShare, spoken: Bool = false) -> String {
-        "\(cents(share, spoken: spoken)) of every dollar"
+        let words = cents(share, spoken: spoken)
+        return share.amountCents < 0 ? "Subtracts \(words.lowercased()) from every dollar" : "\(words) of every dollar"
     }
 
     /// "$1.7 trillion. About 23 cents of every dollar."
