@@ -53,6 +53,11 @@ struct RecentAction: Codable, Equatable, Identifiable, Sendable {
     /// Whether the server holds a watch on the bill (either member of a group). It can lag a vote, so the app's own
     /// watch state comes first (`isWatched(localWatch:localWatchIsKnown:)`).
     let watched: Bool
+    /// The days the bill the row shows passed the House and the Senate ("2026-11-19"), when the server sends them
+    /// (`BillsStore.oneChamberPassage(forGUID:typeCode:passedHouseOn:passedSenateOn:)`). Nil from an older server and
+    /// in a list an older app kept.
+    var passedHouseOn: String? = nil
+    var passedSenateOn: String? = nil
 }
 
 extension RecentAction {
@@ -80,7 +85,9 @@ extension RecentAction {
             voteTiming: dto.voteTiming.map {
                 VoteTiming(chamber: $0.chamber, rollCallDate: $0.rollCallDate, daysBefore: $0.daysBefore)
             },
-            watched: dto.watched
+            watched: dto.watched,
+            passedHouseOn: dto.passedHouseOn?.trimmedNonEmpty,
+            passedSenateOn: dto.passedSenateOn?.trimmedNonEmpty
         )
     }
 

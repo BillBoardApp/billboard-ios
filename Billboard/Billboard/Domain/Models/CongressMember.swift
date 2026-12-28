@@ -267,10 +267,24 @@ struct MemberRecordBill: Identifiable, Equatable {
     let status: BillStatus?
     /// The bill's veto stands.
     let vetoed: Bool
+    /// The days the bill passed the House and the Senate, when the server sends them
+    /// (`BillsStore.oneChamberPassage(forGUID:typeCode:passedHouseOn:passedSenateOn:)`). Nil from an older server.
+    var passedHouseOn: String? = nil
+    var passedSenateOn: String? = nil
 
     var id: String { guid }
 
-    init(guid: String, congress: Int?, typeCode: String?, number: String, title: String?, status: BillStatus?, vetoed: Bool) {
+    init(
+        guid: String,
+        congress: Int?,
+        typeCode: String?,
+        number: String,
+        title: String?,
+        status: BillStatus?,
+        vetoed: Bool,
+        passedHouseOn: String? = nil,
+        passedSenateOn: String? = nil
+    ) {
         self.guid = guid
         self.congress = congress
         self.typeCode = typeCode
@@ -278,6 +292,8 @@ struct MemberRecordBill: Identifiable, Equatable {
         self.title = title
         self.status = status
         self.vetoed = vetoed
+        self.passedHouseOn = passedHouseOn
+        self.passedSenateOn = passedSenateOn
     }
 
     init(dto: UserAPIContractsV1.CongressMemberRecordBill) {
@@ -289,7 +305,9 @@ struct MemberRecordBill: Identifiable, Equatable {
                 ?? dto.billGuid,
             title: dto.title?.trimmedNonEmpty,
             status: dto.billStatus.flatMap(BillStatus.init(rawValue:)),
-            vetoed: dto.vetoed == true
+            vetoed: dto.vetoed == true,
+            passedHouseOn: dto.passedHouseOn?.trimmedNonEmpty,
+            passedSenateOn: dto.passedSenateOn?.trimmedNonEmpty
         )
     }
 

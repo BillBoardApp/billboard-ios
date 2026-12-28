@@ -712,4 +712,82 @@ final class OneChamberBillsTests: XCTestCase {
         let vetoedRow = RecentActionsStoreTests.row("r2", vetoed: true, actionText: "Vetoed by President")
         XCTAssertEqual(UpdatesBillRow(item: vetoedRow, passedChamber: .house, now: now).docketLine.accessibilityText, "House bill 77. Vetoed.")
     }
+
+    // MARK: - (k) Rows that carry their own passage days
+
+    /// `GET /recent-actions` rows and a member's sponsored bills decode the two passage days, and a row without them
+    /// (an older server) decodes as before. The kept Updates list keeps them.
+    func testUpdatesAndTheirBillsRowsCarryThePassageDays() throws {
+        func action(_ extra: String) throws -> RecentAction {
+            let json = #"{"id":"r1","billGuid":"BILLS-119hr77","congress":"119","billType":"hr","billNumber":"77","# +
+                #""officialNumber":"H.R. 77","title":"Rural Broadband Access Act","billStatus":"Passed","# + extra +
+                #""action":{"date":"2026-11-19","text":"Passed the House","billGuid":"BILLS-119hr77","officialNumber":"H.R. 77"},"watched":true}"#
+            let dto = try JSONDecoder().decode(UserAPIContractsV1.RecentActionItem.self, from: Data(json.utf8))
+            return try XCTUnwrap(RecentAction(dto: dto))
+        }
+        let dated = try action(#""passedHouseOn":"2026-11-19","passedSenateOn":"2026-11-30","#)
+        XCTAssertEqual(dated.passedHouseOn, "2026-11-19")
+        XCTAssertEqual(dated.passedSenateOn, "2026-11-30")
+        XCTAssertEqual(try JSONDecoder().decode(RecentAction.self, from: JSONEncoder().encode(dated)), dated)
+        let old = try action("")
+        XCTAssertNil(old.passedHouseOn)
+        XCTAssertNil(old.passedSenateOn)
+
+        let json = #"{"billGuid":"BILLS-119s456","congress":"119","billType":"s","billNumber":"456","passedSenateOn":"2026-11-19"}"#
+        let bill = MemberRecordBill(dto: try JSONDecoder().decode(UserAPIContractsV1.CongressMemberRecordBill.self, from: Data(json.utf8)))
+        XCTAssertNil(bill.passedHouseOn)
+        XCTAssertEqual(bill.passedSenateOn, "2026-11-19")
+    }
+
+    /// The row's days come first, so the stamp is right before the bill list loads; with neither day the store answers
+    /// as before. Both chambers by either source reads plain PASSED, and loading the list never takes that back.
+    func testARowsPassageDaysComeBeforeTheStoresLookup() async throws {
+        let scope = "one-chamber-row-days-\(UUID().uuidString)"
+        addTeardownBlock { BillsStore.clearCachedBills(scope: scope) }
+        let service = FakeBillsService()
+        service.cachedManifest = []
+        service.manifestResults = [.success([
+            row("BILLS-119hr77", facts: facts(house: true)),
+            row("BILLS-119hr6", facts: facts(house: true, senate: true)),
+            row("BILLS-119hr8", facts: facts(senate: true)),
+            row("BILLS-119hr9", facts: facts())
+        ])]
+        let store = BillsStore(bills: [], cacheScope: scope, service: service, preferencesService: FakePreferencesService())
+        func passage(_ number: Int, house: Bool = false, senate: Bool = false) -> PassedChamber? {
+            store.oneChamberPassage(
+                forGUID: "BILLS-119hr\(number)",
+                typeCode: "hr",
+                passedHouseOn: house ? "2026-11-18" : nil,
+                passedSenateOn: senate ? "2026-11-19" : nil
+            )
+        }
+
+        XCTAssertEqual(passage(77, house: true), .house, "before the list loads")
+        XCTAssertNil(passage(6, house: true, senate: true), "both days on the row")
+        XCTAssertNil(passage(77), "no days and no list yet")
+
+        await store.load(loadFullManifest: true, historyWindow: .oneWeek)
+        XCTAssertEqual(passage(77, house: true), .house, "the list agrees")
+        XCTAssertEqual(passage(77), .house, "no days: the lookup")
+        XCTAssertNil(passage(6, house: true), "the list says both passed it")
+        XCTAssertNil(passage(8, house: true), "the row and the list each have one chamber")
+        XCTAssertNil(passage(77, house: true, senate: true), "the row says both, an older list does not")
+        XCTAssertEqual(passage(9, house: true), .house, "the list's row has no day")
+        XCTAssertEqual(passage(1, house: true), .house, "no list row")
+        XCTAssertNil(passage(6), "no days: the lookup says both")
+        await settleBillsCache(scope: scope)
+
+        // No list at all, only a loaded copy of the bill.
+        func passageOfSenateBill(heldAs held: Bill) -> PassedChamber? {
+            BillsStore(bills: [held], service: FakeBillsService(), preferencesService: FakePreferencesService())
+                .oneChamberPassage(forGUID: Self.senate, typeCode: "s", passedHouseOn: nil, passedSenateOn: "2026-11-20")
+        }
+        XCTAssertNil(passageOfSenateBill(heldAs: passedBoth(Self.senate)), "the loaded copy says both passed it")
+        XCTAssertNil(
+            passageOfSenateBill(heldAs: bill(Self.senate, status: .passed, facts: facts(house: true))),
+            "the row and the loaded copy each have one chamber"
+        )
+        XCTAssertEqual(passageOfSenateBill(heldAs: passed(Self.senate)), .senate, "the loaded copy agrees")
+        XCTAssertEqual(passageOfSenateBill(heldAs: bill(Self.senate, status: .passed)), .senate, "the loaded copy has no day")
+    }
 }
