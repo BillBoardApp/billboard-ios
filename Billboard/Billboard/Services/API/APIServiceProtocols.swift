@@ -87,9 +87,9 @@ extension BillVotesService {
 // MARK: - Congress
 
 protocol CongressServicing: Sendable {
-    func getCongressMembersManifest() async throws -> [CongressMemberManifestItem]
-    func cachedCongressMembersManifest() -> [CongressMemberManifestItem]?
-    func cachedCongressMembersManifest(maxAge: TimeInterval) -> [CongressMemberManifestItem]?
+    func getCongressMembersManifest() async throws -> CongressMembersManifest
+    func cachedCongressMembersManifest() -> CongressMembersManifest?
+    func cachedCongressMembersManifest(maxAge: TimeInterval) -> CongressMembersManifest?
     /// One page of a member's public record (UX-39d, `GET /congress-member-record`); `cursor` is the page before's
     /// `nextCursor`, nil for the first page.
     func getCongressMemberRecord(bioguideId: String, limit: Int, cursor: String?) async throws -> UserAPIContractsV1.CongressMemberRecord
@@ -99,7 +99,7 @@ extension CongressService {
     struct Live: CongressServicing {
         nonisolated init() {}
 
-        func getCongressMembersManifest() async throws -> [CongressMemberManifestItem] {
+        func getCongressMembersManifest() async throws -> CongressMembersManifest {
             try await CongressService.getCongressMembersManifest()
         }
 
@@ -107,11 +107,11 @@ extension CongressService {
             try await CongressService.getCongressMemberRecord(bioguideId: bioguideId, limit: limit, cursor: cursor)
         }
 
-        func cachedCongressMembersManifest() -> [CongressMemberManifestItem]? {
+        func cachedCongressMembersManifest() -> CongressMembersManifest? {
             CongressService.cachedCongressMembersManifest()
         }
 
-        func cachedCongressMembersManifest(maxAge: TimeInterval) -> [CongressMemberManifestItem]? {
+        func cachedCongressMembersManifest(maxAge: TimeInterval) -> CongressMembersManifest? {
             CongressService.cachedCongressMembersManifest(maxAge: maxAge)
         }
     }

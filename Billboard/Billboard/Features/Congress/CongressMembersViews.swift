@@ -265,7 +265,7 @@ struct CongressMembersDirectoryView: View {
            manifest.isEmpty,
            let cachedAny = CongressService.cachedCongressMembersManifest(),
            !cachedAny.isEmpty {
-            await MainActor.run { manifest = sorted(cachedAny) }
+            await MainActor.run { manifest = sorted(cachedAny.members) }
 
             // Only skip the network refresh if the cached manifest is still fresh.
             if let cachedFresh = CongressService.cachedCongressMembersManifest(maxAge: ManifestCachePolicy.ttl),
@@ -281,7 +281,7 @@ struct CongressMembersDirectoryView: View {
         }
 
         do {
-            let items = try await CongressService.getCongressMembersManifest()
+            let items = try await CongressService.getCongressMembersManifest().members
             await MainActor.run {
                 manifest = sorted(items)
                 isLoading = false

@@ -471,11 +471,11 @@ struct LocationEditorView: View {
     /// Any cached members manifest at once, then a fresh one when the cache is stale or missing.
     private func loadManifest() async {
         if manifest.isEmpty, let cached = congressService.cachedCongressMembersManifest(), !cached.isEmpty {
-            manifest = cached
+            manifest = cached.members
         }
         guard congressService.cachedCongressMembersManifest(maxAge: ManifestCachePolicy.ttl)?.isEmpty != false else { return }
         if let fresh = try? await congressService.getCongressMembersManifest(), !fresh.isEmpty {
-            manifest = fresh
+            manifest = fresh.members
         }
     }
 

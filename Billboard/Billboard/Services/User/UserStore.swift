@@ -1086,7 +1086,7 @@ extension UserStore {
         let removed = Set(memberIds).intersection(profile.subscribedMemberIDs)
         guard !removed.isEmpty else { return true }
         // A profile cached before 1.3 has no stored values: the member's id in the list, else in the archive.
-        let manifestIDs = FollowedMembersArchive.manifestIDs(for: removed, manifest: congressService.cachedCongressMembersManifest() ?? [], entries: archivedFollowedMembers)
+        let manifestIDs = FollowedMembersArchive.manifestIDs(for: removed, manifest: congressService.cachedCongressMembersManifest()?.members ?? [], entries: archivedFollowedMembers)
         let values = profile.congressMemberDeleteValues(for: removed, manifestIDs: manifestIDs)
         setProfile(profile.updating(subscribedMemberIDs: profile.subscribedMemberIDs.filter { !removed.contains($0) }))
 
@@ -1137,7 +1137,7 @@ extension UserStore {
 
     /// `archiveFollowedMembers(listedIn:)` with the members list on disk, the one `CongressMembersManifestStore` reads.
     private func archiveFollowedMembersFromCachedManifest() {
-        guard !profile.subscribedMemberIDs.isEmpty, let manifest = congressService.cachedCongressMembersManifest() else { return }
+        guard !profile.subscribedMemberIDs.isEmpty, let manifest = congressService.cachedCongressMembersManifest()?.members else { return }
         archiveFollowedMembers(listedIn: manifest)
     }
 

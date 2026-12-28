@@ -692,17 +692,19 @@ private final class HeldCongressService: CongressServicing {
         self.cachedManifest = cachedManifest
     }
 
-    func getCongressMembersManifest() async throws -> [CongressMemberManifestItem] {
+    func getCongressMembersManifest() async throws -> CongressMembersManifest {
         if let hold { try await hold.wait() }
-        return try result.get()
+        return CongressMembersManifest(members: try result.get())
     }
 
-    func cachedCongressMembersManifest() -> [CongressMemberManifestItem]? { cachedManifest }
+    func cachedCongressMembersManifest() -> CongressMembersManifest? { cachedManifest.map { CongressMembersManifest(members: $0) } }
 
     /// The list on disk while it is still fresh: none until a test sets one.
     var freshCache: [CongressMemberManifestItem]?
 
-    func cachedCongressMembersManifest(maxAge: TimeInterval) -> [CongressMemberManifestItem]? { freshCache }
+    func cachedCongressMembersManifest(maxAge: TimeInterval) -> CongressMembersManifest? {
+        freshCache.map { CongressMembersManifest(members: $0) }
+    }
 
     /// No test here reads a member's record.
     func getCongressMemberRecord(bioguideId: String, limit: Int, cursor: String?) async throws -> UserAPIContractsV1.CongressMemberRecord {

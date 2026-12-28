@@ -5,6 +5,8 @@ import Foundation
 final class CongressMembersManifestStore: ObservableObject {
     /// Kept in roster order (last name, then first name), so filtered lists need no re-sort.
     @Published private(set) var items: [CongressMemberManifestItem] = []
+    /// Who held the seats `items` cannot tell, from the same answer; nil when it had none.
+    @Published private(set) var seatHistory: CongressSeatHistory?
     @Published private(set) var isLoading: Bool = false
     @Published private(set) var hasLoadedOnce: Bool = false
     @Published private(set) var errorMessage: String?
@@ -25,7 +27,8 @@ final class CongressMembersManifestStore: ObservableObject {
         self.service = service
         if let cachedAny = service.cachedCongressMembersManifest(),
            !cachedAny.isEmpty {
-            items = Self.sortedItems(cachedAny)
+            items = Self.sortedItems(cachedAny.members)
+            seatHistory = cachedAny.seatHistory
 
             if let cachedFresh = service.cachedCongressMembersManifest(maxAge: ManifestCachePolicy.ttl),
                !cachedFresh.isEmpty {
@@ -44,8 +47,9 @@ final class CongressMembersManifestStore: ObservableObject {
            !cachedFresh.isEmpty {
             // The list on hand may be one kept after a failed load: the fresh cache replaces it, so the list and
             // `loadedWithoutError` always agree, and the failure it said is over.
-            let fresh = sorted(cachedFresh)
+            let fresh = sorted(cachedFresh.members)
             if fresh != items { items = fresh }
+            if cachedFresh.seatHistory != seatHistory { seatHistory = cachedFresh.seatHistory }
             errorMessage = nil
             hasLoadedOnce = true
             loadedWithoutError = true
@@ -56,7 +60,8 @@ final class CongressMembersManifestStore: ObservableObject {
            items.isEmpty,
            let cachedAny = service.cachedCongressMembersManifest(),
            !cachedAny.isEmpty {
-            items = sorted(cachedAny)
+            items = sorted(cachedAny.members)
+            seatHistory = cachedAny.seatHistory
 
             if let cachedFresh = service.cachedCongressMembersManifest(maxAge: ManifestCachePolicy.ttl),
                !cachedFresh.isEmpty {
@@ -78,7 +83,8 @@ final class CongressMembersManifestStore: ObservableObject {
 
         do {
             let fresh = try await service.getCongressMembersManifest()
-            items = sorted(fresh)
+            items = sorted(fresh.members)
+            seatHistory = fresh.seatHistory
             loadedWithoutError = true
         } catch {
             // Leaving the screen mid-load is not a failure (APPF-22).

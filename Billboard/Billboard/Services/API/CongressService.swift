@@ -36,41 +36,46 @@ enum CongressService {
 
     /// Fetches the manifest of Congress members (IDs and basic display fields).
     /// This endpoint is expected to be exposed at `GET /congress-members-manifest` on the `myapi` REST API.
-    static func getCongressMembersManifest() async throws -> [CongressMemberManifestItem] {
+    static func getCongressMembersManifest() async throws -> CongressMembersManifest {
         let data = try await APIClient.current.payload(
             .get,
             Paths.manifest,
             label: "CongressService congress-members-manifest",
             authMode: .autoFetch
         )
-        guard !data.isEmpty else { return [] }
+        guard !data.isEmpty else { return CongressMembersManifest(members: []) }
 
-        let items: [CongressMemberManifestItem]
+        let manifest: CongressMembersManifest
         do {
-            let manifest = try APIDecoding.decode(
+            let dto = try APIDecoding.decode(
                 UserAPIContractsV1.CongressMembersManifest.self,
                 from: data,
                 decoder: .convertingFromSnakeCase(),
                 label: "CongressService congress-members-manifest"
             )
-            items = manifest.members.map(CongressMemberManifestItem.init(dto:))
+            manifest = CongressMembersManifest(
+                members: dto.members.map(CongressMemberManifestItem.init(dto:)),
+                seatHistory: dto.seatHistory.map(CongressSeatHistory.init(dto:))
+            )
         } catch {
             throw APIServiceError.invalidPayload(Paths.manifest)
         }
 
-        cacheCongressMembersManifest(items)
-        return items
+        cacheCongressMembersManifest(manifest)
+        return manifest
     }
 
-    /// Returns the last cached manifest if available.
-    static func cachedCongressMembersManifest() -> [CongressMemberManifestItem]? {
+    /// Returns the last cached manifest if available. A cache written before app 1.4 is the members alone.
+    static func cachedCongressMembersManifest() -> CongressMembersManifest? {
         guard let data = DiskJSONCache.data(forKey: CacheKeys.manifestData) else { return nil }
-        return try? JSONDecoder.convertingFromSnakeCase().decode([CongressMemberManifestItem].self, from: data)
+        let decoder = JSONDecoder.convertingFromSnakeCase()
+        if let manifest = try? decoder.decode(CongressMembersManifest.self, from: data) { return manifest }
+        return (try? decoder.decode([CongressMemberManifestItem].self, from: data)).map { CongressMembersManifest(members: $0) }
     }
 
     /// Returns the cached manifest only if it is within `maxAge` seconds.
     /// Use this to avoid network refreshes when the cache is still fresh.
-    static func cachedCongressMembersManifest(maxAge: TimeInterval) -> [CongressMemberManifestItem]? {
+    static func cachedCongressMembersManifest(maxAge: TimeInterval) -> CongressMembersManifest? {
         let defaults = UserDefaults.standard
         let ts = defaults.double(forKey: CacheKeys.manifestTimestamp)
         guard ts > 0 else { return nil }
@@ -79,10 +84,10 @@ enum CongressService {
         return cachedCongressMembersManifest()
     }
 
-    static func cacheCongressMembersManifest(_ items: [CongressMemberManifestItem]) {
+    static func cacheCongressMembersManifest(_ manifest: CongressMembersManifest) {
         let encoder = JSONEncoder()
         encoder.outputFormatting = []
-        if let data = try? encoder.encode(items) {
+        if let data = try? encoder.encode(manifest) {
             let defaults = UserDefaults.standard
             DiskJSONCache.store(data, forKey: CacheKeys.manifestData)
             defaults.set(Date().timeIntervalSince1970, forKey: CacheKeys.manifestTimestamp)
@@ -297,7 +302,7 @@ enum CongressService {
         if let membersByID = current.membersByID { return membersByID[id] }
 
         // The file is read outside the lock.
-        guard let manifest = cachedCongressMembersManifest() else { return nil }
+        guard let manifest = cachedCongressMembersManifest()?.members else { return nil }
         let membersByID = Dictionary(
             manifest.map { (UUID.deterministic(from: $0.id), $0) },
             uniquingKeysWith: { first, _ in first }
