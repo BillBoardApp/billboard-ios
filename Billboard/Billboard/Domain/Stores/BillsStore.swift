@@ -512,7 +512,7 @@ final class BillsStore: ObservableObject {
 
     // MARK: - The one-time full load after the update (UX-51)
 
-    /// Whether an earlier version's manifest cache (1.2's `data.v5` or `coverage.v3`, or an older one) was on the
+    /// Whether an earlier version's manifest cache (1.3's `data.v6` or `coverage.v4`, or an older one) was on the
     /// device when this launch started, so the launch follows an update. `BillBoardApp` reads it before
     /// `discardEarlierCachesInBackground` deletes that cache.
     static var earlierManifestCacheFoundAtLaunch = false
@@ -1127,12 +1127,16 @@ extension BillsStore {
     /// had opened counted as New, with no stamp, and once its Congress ended with a note that it did not become law.
     /// `now` decides whether the Congress has ended.
     func companionStatusLead(for group: BillCompanionGroup, now: Date = CongressCalendar.now()) -> CompanionStatusLead {
-        let memberBills = group.memberGuids.flatMap { member -> [Bill] in
+        companionGroupIndex.statusLead(for: group, memberBills: companionBills(of: group), now: now)
+    }
+
+    /// The bills of `group` in group order: a member's loaded bills, or its manifest row's when none is loaded.
+    func companionBills(of group: BillCompanionGroup) -> [Bill] {
+        group.memberGuids.flatMap { member -> [Bill] in
             let loaded = loadedBills(ofMember: member)
             guard loaded.isEmpty, let row = manifestRowBill(ofMember: member) else { return loaded }
             return [row]
         }
-        return companionGroupIndex.statusLead(for: group, memberBills: memberBills, now: now)
     }
 
     /// The placeholder bill of a group member's manifest row (`member` is its plain guid), the one Search shows for a

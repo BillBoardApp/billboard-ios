@@ -10,6 +10,9 @@ import XCTest
 /// UX-51 (project decision 2026-11-19): 1.2's copy has no veto flags, so 1.3 reads `data.v6` and `coverage.v4`
 /// and deletes 1.2's the same way, having first noted that it was there: once after the update, the app loads
 /// the full manifest so the bills held from 1.2 take their flags (`VetoedFlagFullLoadTests`).
+///
+/// 1.3's copy lacks facts 1.4 reads (`ShortTitleSearchTests`), so 1.4 reads `data.v7` and `coverage.v5` and deletes
+/// 1.3's the same way.
 final class ManifestCacheUpgradeTests: XCTestCase {
     private var cache = BillsManifestCache(namespace: "manifest-cache-upgrade-tests")
 
@@ -86,10 +89,10 @@ final class ManifestCacheUpgradeTests: XCTestCase {
     // MARK: - Not read
 
     func testTheKeysAreNotThoseOf11() {
-        XCTAssertEqual(cache.dataKey, "\(cache.namespace).data.v6")
-        XCTAssertEqual(cache.coverageKey, "\(cache.namespace).coverage.v4")
-        XCTAssertEqual(cache.timestampKey, "\(cache.namespace).timestamp.v6")
-        XCTAssertEqual(cache.byteCountKey, "\(cache.namespace).bytes.v3")
+        XCTAssertEqual(cache.dataKey, "\(cache.namespace).data.v7")
+        XCTAssertEqual(cache.coverageKey, "\(cache.namespace).coverage.v5")
+        XCTAssertEqual(cache.timestampKey, "\(cache.namespace).timestamp.v7")
+        XCTAssertEqual(cache.byteCountKey, "\(cache.namespace).bytes.v4")
 
         let keys = keysOf11
         XCTAssertEqual(Set([keys.data]).intersection([cache.dataKey, cache.companionGroupsKey]), [])
@@ -153,7 +156,7 @@ final class ManifestCacheUpgradeTests: XCTestCase {
         XCTAssertFalse(cacheOf12Exists())
     }
 
-    func testTheFirstWriteAfterTheUpdateIsV6WithTheFlags() throws {
+    func testTheFirstWriteAfterTheUpdateHasTheFlags() throws {
         try writeCacheOf12()
         var object: [String: Any] = [
             "guid": "BILLS-119hr131", "congress": "119", "billType": "hr", "billID": "131",
@@ -167,7 +170,7 @@ final class ManifestCacheUpgradeTests: XCTestCase {
 
         XCTAssertEqual(cache.store([vetoed, plain], fetched: .full), .full)
 
-        XCTAssertNotNil(DiskJSONCache.data(forKey: "\(cache.namespace).data.v6"))
+        XCTAssertNotNil(DiskJSONCache.data(forKey: "\(cache.namespace).data.v7"))
         XCTAssertEqual(cache.items()?.map(\.vetoed), [true, nil])
         XCTAssertFalse(cacheOf12Exists(), "the first write removes it too")
     }
@@ -193,7 +196,7 @@ final class ManifestCacheUpgradeTests: XCTestCase {
 
     func testTheCacheThatIsReadIsNotAnEarlierOne() throws {
         XCTAssertEqual(cache.store([try item("BILLS-119hr9", daysAgo: 1)], fetched: .full), .full)
-        XCTAssertFalse(cache.holdsEarlierCache(), "1.3's own copy does not make a launch an update")
+        XCTAssertFalse(cache.holdsEarlierCache(), "the app's own copy does not make a launch an update")
     }
 
     // MARK: - Deleted at launch

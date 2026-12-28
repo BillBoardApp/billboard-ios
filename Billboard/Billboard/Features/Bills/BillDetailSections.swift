@@ -36,6 +36,8 @@ struct BillFrontMatter: View {
         var passedChamber: PassedChamber? = nil
         var title: String
         var officialTitle: String? = nil
+        /// Congress's short titles, "Also called: SAVE Act", under the official title (UX-39l).
+        var alsoCalled: [String] = []
         var isInTheNews = false
         /// Why the bill is in the news ("Featured in the news this week"), when the bill says.
         var newsReason: String? = nil
@@ -60,6 +62,7 @@ struct BillFrontMatter: View {
             passedChamber: PassedChamber? = nil,
             title: String,
             officialTitle: String? = nil,
+            alsoCalled: [String] = [],
             isInTheNews: Bool = false,
             newsReason: String? = nil,
             lastUpdated: Date? = nil,
@@ -76,6 +79,7 @@ struct BillFrontMatter: View {
             self.passedChamber = passedChamber
             self.title = title
             self.officialTitle = officialTitle
+            self.alsoCalled = alsoCalled
             self.isInTheNews = isInTheNews
             self.newsReason = newsReason
             self.lastUpdated = lastUpdated
@@ -110,6 +114,7 @@ struct BillFrontMatter: View {
                 passedChamber: stamp.passedChamber,
                 title: bill.title,
                 officialTitle: bill.displayOfficialTitle,
+                alsoCalled: bill.alsoCalledTitles,
                 isInTheNews: bill.hasActivePriority,
                 newsReason: bill.hasActivePriority && reason?.isEmpty == false ? reason : nil,
                 lastUpdated: FlexibleISO8601.parse(bill.storedAt),
@@ -167,6 +172,7 @@ struct BillFrontMatter: View {
     static let pageSpace = "bill.page"
     static let numberIdentifier = "bill.detail.number"
     static let officialTitleIdentifier = "bill.detail.officialTitle"
+    static let alsoCalledIdentifier = "bill.detail.alsoCalled"
     static let endedNoteIdentifier = "bill.detail.endedNote"
 
     /// "Last updated Oct 14, 2026 · 11:30 AM" (the docket role sets it in capitals).
@@ -247,6 +253,18 @@ struct BillFrontMatter: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityLabel("Official title: \(officialTitle)")
                     .accessibilityIdentifier(Self.officialTitleIdentifier)
+                    .padding(.top, 10)
+            }
+
+            if let line = BillDisplayFormatting.alsoCalledLine(content.alsoCalled),
+               let spoken = BillDisplayFormatting.spokenAlsoCalled(content.alsoCalled) {
+                Text(line)
+                    .textRole(.subheadline)
+                    .foregroundStyle(BillboardColors.secondaryText)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityLabel(spoken)
+                    .accessibilityIdentifier(Self.alsoCalledIdentifier)
                     .padding(.top, 10)
             }
 

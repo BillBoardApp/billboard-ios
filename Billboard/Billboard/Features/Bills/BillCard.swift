@@ -9,6 +9,8 @@ struct BillCard: View {
     /// Shown as a second docket line under the bill number, e.g. "Identical to H.R. 900" on a member
     /// page (APPF-23).
     var numberSubtitle: String?
+    /// The short titles to name under the headline, where a search found the bill by one (UX-39l).
+    var alsoCalled: [String] = []
     @EnvironmentObject private var userStore: UserStore
     /// Set where the card stands for a companion group (APPF-23): Home, search and the quick lists.
     @Environment(\.billCardCompanions) private var companionsByBillID
@@ -23,6 +25,7 @@ struct BillCard: View {
                 companion: companionsByBillID[bill.id],
                 numberSubtitle: numberSubtitle,
                 sponsor: BillSlipContent.Sponsor(sponsorOf: bill),
+                alsoCalled: alsoCalled,
                 newWindow: newStampWindow
             )
         )
@@ -136,6 +139,8 @@ struct BillSlipContent: Equatable {
     /// False when the bill (or the group's status lead) is New but was not introduced inside the history-window
     /// setting: the slip then has no stamp, and its sentence no status word (UX-29, approved 2026-11-23).
     var showsNewStamp = true
+    /// Short titles named under the headline, "Also called: SAVE Act", on a search result found by one (UX-39l).
+    var alsoCalled: [String] = []
 
     /// The most interest tags a slip shows (In the news, Member you follow, the topic, the life areas).
     static let maximumInterestTags = 3
@@ -184,6 +189,7 @@ struct BillSlipContent: Equatable {
         companion: BillCompanionDisplay? = nil,
         numberSubtitle: String? = nil,
         sponsor: Sponsor? = nil,
+        alsoCalled: [String] = [],
         newWindow: BillboardHistoryWindow = .default,
         now: Date = CongressCalendar.now()
     ) {
@@ -213,6 +219,7 @@ struct BillSlipContent: Equatable {
             lastUpdated: FlexibleISO8601.parse(bill.storedAt),
             showsNewStamp: stamp.showsNew
         )
+        self.alsoCalled = alsoCalled
     }
 
     /// Why the bill is on the reader's list, in R2's order: In the news, Member you follow, the topic,
@@ -296,6 +303,9 @@ struct BillSlipContent: Equatable {
     /// Energy. …" (UX-29). Never a vote.
     func accessibilityLabel(now: Date = Date(), locale: Locale = .current, timeZone: TimeZone = .current) -> String {
         var sentences = [title]
+        if let spoken = BillDisplayFormatting.spokenAlsoCalled(alsoCalled) {
+            sentences.append(spoken)
+        }
         if !numbers.isEmpty {
             let spoken = BillDisplayFormatting.naturalList(numbers.map(SpokenForm.billNumber))
             sentences.append(SpokenForm.withCongress(spoken, congressTag: congressTag))
@@ -394,6 +404,15 @@ struct BillSlip: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, BillboardStyle.Space.s)
+
+            if let line = BillDisplayFormatting.alsoCalledLine(content.alsoCalled) {
+                Text(line)
+                    .textRole(.subheadline)
+                    .foregroundStyle(BillboardColors.secondaryText)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, BillboardStyle.Space.xs)
+            }
 
             if !content.tags.isEmpty {
                 FlowLayout(spacing: 6) {

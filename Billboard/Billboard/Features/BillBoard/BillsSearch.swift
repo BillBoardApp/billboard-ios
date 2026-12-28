@@ -2,7 +2,7 @@ import Combine
 import Foundation
 
 /// What Search finds (UX-39, feature review N9): every bill in the full manifest, by its number in the usual
-/// spellings ("H.R. 1", "hr1", "HR-1", "House bill 1"), or by words in its headline, official title, topic (as
+/// spellings ("H.R. 1", "hr1", "HR-1", "House bill 1"), or by words in its headline, official and short titles, topic (as
 /// the app shows and people follow it), topic group, life areas, summary and breakdown. Case, accents and
 /// word order don't matter: a bill matches when every word of the search is in it. No vote data is searched
 /// or ranked (INT-11): matches keep the manifest's order.
@@ -45,14 +45,33 @@ enum BillsSearch {
         text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: Locale(identifier: "en_US"))
     }
 
-    /// Everything a bill is found by, folded, one field per line: the headline, the official title, the topic
-    /// shown on the bill, the topic group, the life areas, the summary and the breakdown. The manifest carries
-    /// the headline, topic and life areas of every bill; the rest is there once a bill has been opened.
+    /// Everything a bill is found by, folded, one field per line: the headline, the official title, the short titles,
+    /// the topic shown on the bill, the topic group, the life areas, the summary and the breakdown. The manifest
+    /// carries the headline, short titles, topic and life areas of every bill; the rest is there once a bill has been
+    /// opened.
     static func searchableText(of bill: Bill) -> String {
         var fields = [bill.title, bill.officialTitle ?? "", bill.subCategory ?? "", bill.category]
+        fields += bill.manifestFacts?.shortTitles ?? []
         fields += bill.lifeAreas
         fields += [bill.summary, bill.billBreakdown?.searchableText ?? ""]
         return fold(fields.filter { !$0.isEmpty }.joined(separator: "\n"))
+    }
+
+    /// The short titles a result for `query` names, so people see why it is there: only when what was typed is in one
+    /// of them and not in the headline. Matched as `matches` matches. A companion group's card has one bill's headline
+    /// and stands for all of them, so when only another of the group's bills (`companions`) has the title, that one's
+    /// are named.
+    static func alsoCalledTitles(for bill: Bill, companions: [Bill] = [], query: Query) -> [String] {
+        func holds(_ text: String) -> Bool {
+            let folded = fold(text)
+            if query.numberKey != nil { return containsWhole(query.foldedText, in: folded) }
+            return query.words.allSatisfy { folded.contains($0) }
+        }
+        let found = ([bill] + companions).lazy
+            .map { BillDisplayFormatting.alsoCalledTitles($0.manifestFacts?.shortTitles, headline: bill.title) }
+            .first { $0.contains(where: holds) }
+        guard let found, !holds(bill.title) else { return [] }
+        return found
     }
 
     /// Whether `bill` (whose folded text is `text`) matches: its number, or a companion's (APPF-23), when the

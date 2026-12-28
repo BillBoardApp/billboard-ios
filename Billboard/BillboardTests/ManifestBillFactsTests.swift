@@ -281,6 +281,23 @@ final class ManifestBillFactsTests: XCTestCase {
         ])
     }
 
+    /// Short titles come through the network answer, a list of the wrong type never fails the manifest, and the
+    /// store trims them like the other facts.
+    @MainActor
+    func testShortTitlesComeThroughTheNetworkAnswer() async throws {
+        let fetched = try await getManifest(updatedAfter: Self.daysAgo(7), responses: [try manifestData([
+            row(Self.house, ["shortTitles": ["SAVE Act", "Safeguard Act"]]),
+            row(Self.resolution, ["shortTitles": "SAVE Act"]),
+            row("BILLS-119hr504", ["shortTitles": ["SAVE Act", 5], "passedSenateOn": "2026-02-19"])
+        ])]).items
+
+        XCTAssertEqual(fetched.map(\.facts), [
+            .init(shortTitles: ["SAVE Act", "Safeguard Act"]), .empty, .init(passedSenateOn: "2026-02-19")
+        ])
+        let untidy = [item(Self.house, facts: .init(shortTitles: [" SAVE Act ", ""])), item(Self.resolution, facts: .init(shortTitles: ["  "]))]
+        XCTAssertEqual(BillsStore.deduplicateManifest(untidy).map(\.facts), [.init(shortTitles: ["SAVE Act"]), .empty])
+    }
+
     func testAWindowedRowOfTheSameDateBringsTheFactsIntoAFullCopyWrittenBeforeThem() throws {
         // A full copy from before the replay, then a windowed fetch that reaches back to it: the replay rewrote the
         // row at its own date, and the copy takes the row as it is now.
