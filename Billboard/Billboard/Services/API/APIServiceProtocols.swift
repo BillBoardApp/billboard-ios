@@ -227,3 +227,19 @@ extension DeviceNotificationSettingsService {
         }
     }
 }
+
+// MARK: - Federal spending
+
+protocol FederalSpendingServicing: Sendable {
+    func fetchFederalSpending() async throws -> FederalSpending
+}
+
+extension FederalSpendingService {
+    struct Live: FederalSpendingServicing {
+        nonisolated init() {}
+
+        func fetchFederalSpending() async throws -> FederalSpending {
+            try await FederalSpendingService.fetchFederalSpending()
+        }
+    }
+}

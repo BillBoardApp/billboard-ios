@@ -1163,6 +1163,8 @@ enum UserLocalDataPurge {
     static func purge(userId: String?, defaults: UserDefaults = .standard) {
         // The member pages' records and the account's own votes read with them (UX-39d), held in memory.
         CongressMemberRecordCache.shared.removeAll()
+        // The last spending figures: public, with one copy for every account.
+        FederalSpendingStore.clearCache(defaults: defaults)
         guard let userId = userId.trimmedNonEmpty else {
             clearAllKnownUserData(defaults: defaults)
             return
