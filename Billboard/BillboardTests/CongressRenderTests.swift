@@ -1409,7 +1409,8 @@ final class CongressRenderTests: XCTestCase {
             let host = AccessibilityTreeText.Host(
                 NavigationStack { CongressMemberProfileLoaderView(manifest: manifest) }
                     .environmentObject(user)
-                    .environmentObject(civicStore),
+                    .environmentObject(civicStore)
+                    .environmentObject(CongressMembersManifestStore(service: FakeCongressService())),
                 size: CGSize(width: 390, height: 2400),
                 settle: 0.5
             )

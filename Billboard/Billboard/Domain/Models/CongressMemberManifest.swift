@@ -8,6 +8,10 @@ struct CongressMemberManifestItem: Codable, Identifiable, Equatable, Hashable {
     let district: String?
     let party: String?
     let depictionImageUrl: URL?
+    /// The office's website and phone number as the server sent them; `contact` checks them. Absent for a member with
+    /// none listed, from a server that does not send them yet and from caches written before app 1.4.
+    let officialWebsiteUrl: String?
+    let officePhoneNumber: String?
     let currentCongressBillsSupportedCount: Int?
     /// BillBoard's tracked 119th Congress counts; absent from services before APPF-03 and when the
     /// member stats could not be read.
@@ -25,6 +29,8 @@ struct CongressMemberManifestItem: Codable, Identifiable, Equatable, Hashable {
         case district
         case party
         case depictionImageUrl
+        case officialWebsiteUrl
+        case officePhoneNumber
         case currentCongressBillsSupportedCount
         case trackedSponsoredCount
         case trackedSupportedCount
@@ -58,6 +64,8 @@ struct CongressMemberManifestItem: Codable, Identifiable, Equatable, Hashable {
         } else {
             depictionImageUrl = nil
         }
+        officialWebsiteUrl = try container.decodeIfPresent(String.self, forKey: .officialWebsiteUrl)
+        officePhoneNumber = try container.decodeIfPresent(String.self, forKey: .officePhoneNumber)
         currentCongressBillsSupportedCount = try container.decodeIfPresent(Int.self, forKey: .currentCongressBillsSupportedCount)
         trackedSponsoredCount = try container.decodeIfPresent(Int.self, forKey: .trackedSponsoredCount)
         trackedSupportedCount = try container.decodeIfPresent(Int.self, forKey: .trackedSupportedCount)
@@ -74,6 +82,8 @@ struct CongressMemberManifestItem: Codable, Identifiable, Equatable, Hashable {
         try container.encodeIfPresent(district, forKey: .district)
         try container.encodeIfPresent(party, forKey: .party)
         try container.encodeIfPresent(depictionImageUrl?.absoluteString, forKey: .depictionImageUrl)
+        try container.encodeIfPresent(officialWebsiteUrl, forKey: .officialWebsiteUrl)
+        try container.encodeIfPresent(officePhoneNumber, forKey: .officePhoneNumber)
         try container.encodeIfPresent(currentCongressBillsSupportedCount, forKey: .currentCongressBillsSupportedCount)
         try container.encodeIfPresent(trackedSponsoredCount, forKey: .trackedSponsoredCount)
         try container.encodeIfPresent(trackedSupportedCount, forKey: .trackedSupportedCount)
@@ -145,6 +155,8 @@ extension CongressMemberManifestItem {
         } else {
             self.depictionImageUrl = nil
         }
+        self.officialWebsiteUrl = dto.officialWebsiteUrl
+        self.officePhoneNumber = dto.officePhoneNumber
         self.currentCongressBillsSupportedCount = dto.currentCongressBillsSupportedCount
         self.trackedSponsoredCount = dto.trackedSponsoredCount
         self.trackedSupportedCount = dto.trackedSupportedCount

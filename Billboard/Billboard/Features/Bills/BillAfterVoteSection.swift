@@ -21,7 +21,7 @@ import SwiftUI
 /// not loaded.
 ///
 /// Neutral by construction: only the "You" row depends on the vote, the members come in roster order, and nothing
-/// compares the vote with theirs.
+/// compares the vote with theirs. The link to their offices is the same after every vote and names no bill.
 struct AfterVoteSummary: Equatable {
     /// What the page knows of the person's members of Congress.
     enum Representatives {
@@ -121,6 +121,9 @@ struct AfterVoteSummary: Equatable {
     /// "You'll get notified when Congress acts on it.", or why this device won't be; nil when the bill is watched (the
     /// Watch row says it), while the vote is not saved yet (APPF-30), and on a bill of a Congress that has ended.
     let promise: String?
+    /// The person's senators and House member, for the sheet that Contact your representatives opens. Empty, and then there
+    /// is no link, while they are not known and while the members manifest carries nobody's website or phone number.
+    let contacts: [CongressMemberManifestItem]
 
     /// - Parameters:
     ///   - companions: a companion group's other members, each with its loaded bill with details, or nil while it is
@@ -160,6 +163,12 @@ struct AfterVoteSummary: Equatable {
         )
         chamberLines = Self.chamberLines(records, isFromEndedCongress: isFromEndedCongress)
         promise = isWatching || !isVoteSaved || isFromEndedCongress ? nil : AfterVoteCopy.promise(blockedBy: block)
+        contacts = Self.contacts(representatives)
+    }
+
+    private static func contacts(_ representatives: Representatives) -> [CongressMemberManifestItem] {
+        guard case let .known(state, district, manifest) = representatives, manifest.carriesContacts else { return [] }
+        return CongressTabModel.representatives(state: state, district: district, in: manifest)
     }
 
     // MARK: Latest action
@@ -455,20 +464,23 @@ struct AfterVoteSummary: Equatable {
 
 /// What happens next (UX-41 concept 1): right after a vote made on the page, between Results and Done. LATEST ACTION
 /// as the page's ledgers set it; Your representatives, a subhead over the "You" row and the person's members, each a
-/// name, the docket affiliation led by the party letter and the position; the chamber lines; the promise. Ink only,
-/// but for the vote symbols and words in their colours: no party colour, no agree or disagree words. It fades in with
-/// the post-vote block (nothing moves) and the promise with the not-saved strip's 0.2 s cross-fade; with Reduce Motion
-/// both appear at once. No haptic.
+/// name, the docket affiliation led by the party letter and the position; the chamber lines; the promise; and last a text
+/// link that opens the offices of the person's members in a sheet (`ContactRepresentativesSheet`). Ink only, but for the
+/// vote symbols and words in their colours: no party colour, no agree or disagree words. It fades in with the post-vote
+/// block (nothing moves) and the promise with the not-saved strip's 0.2 s cross-fade; with Reduce Motion both appear at
+/// once. No haptic.
 ///
 /// VoiceOver reads the title (a header), the latest action, the subhead (a header), "You, Yea.", each member
-/// ("Senator Tim Kaine, Democrat, Virginia, Nay"), then the lines.
+/// ("Senator Tim Kaine, Democrat, Virginia, Nay"), then the lines and the link.
 struct BillAfterVoteSection: View {
     let summary: AfterVoteSummary
     var showsRule = true
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var showsContacts = false
 
     static let youIdentifier = "bill.afterVote.you"
+    static let contactIdentifier = "bill.afterVote.contact"
 
     var body: some View {
         RecordSection(AfterVoteCopy.title, showsRule: showsRule) {
@@ -492,9 +504,29 @@ struct BillAfterVoteSection: View {
                     note(promise)
                         .transition(reduceMotion ? .identity : .opacity)
                 }
+                if !summary.contacts.isEmpty {
+                    contactLink
+                }
             }
         }
         .transition(reduceMotion ? .identity : .opacity)
+    }
+
+    /// "Contact your representatives" (a project decision of 2026-12-22).
+    private var contactLink: some View {
+        Button {
+            showsContacts = true
+        } label: {
+            Text(MemberContactCopy.representativesTitle)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(BillboardButtonStyle(kind: .textLink))
+        .accessibilityIdentifier(Self.contactIdentifier)
+        .sheet(isPresented: $showsContacts) {
+            ContactRepresentativesSheet(members: summary.contacts)
+        }
     }
 
     private func latestActionRow(_ latest: AfterVoteSummary.LatestAction) -> some View {

@@ -200,6 +200,8 @@ final class BrokenFlowsRenderTests: XCTestCase {
                     party: "Democratic",
                     district: nil,
                     depictionImageUrl: nil,
+                    officialWebsiteUrl: nil,
+                    officePhoneNumber: nil,
                     updatedAt: nil,
                     currentCongressBillsSupportedCount: nil,
                     trackedSponsoredCount: nil,

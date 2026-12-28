@@ -499,6 +499,8 @@ final class FormErrorAnnouncementTests: XCTestCase {
                 party: "Democratic",
                 district: district,
                 depictionImageUrl: nil,
+                officialWebsiteUrl: nil,
+                officePhoneNumber: nil,
                 updatedAt: nil,
                 currentCongressBillsSupportedCount: nil,
                 trackedSponsoredCount: nil,

@@ -343,6 +343,7 @@ final class PreferenceSaveFailureTests: XCTestCase {
             let host = AccessibilityTreeText.Host(
                 NavigationStack { CongressMemberProfileLoaderView(manifest: manifest) }
                     .environmentObject(user)
+                    .environmentObject(CongressMembersManifestStore(service: FakeCongressService()))
                     .environment(\.announceToVoiceOver, spoken.announce),
                 size: CGSize(width: 390, height: 1600),
                 settle: 0.5
