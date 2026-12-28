@@ -8,14 +8,13 @@ nonisolated struct SpendingShare: Equatable, Sendable {
     let amountCents: Int
     let totalCents: Int
 
-    /// How many cents of each dollar the amount is, to the nearest cent; below zero for money that comes back, which is
-    /// subtracted. Nil for less than one cent, which rounding would call 0 or 1.
+    /// How many cents of each dollar the amount is, to the nearest cent. Money that comes back is counted the same way,
+    /// with no minus sign: the words say it is subtracted. Nil for less than one cent, which rounding would call 0 or 1.
     var centsOfADollar: Int? {
         let amount = Int128(amountCents.magnitude)
         let total = Int128(totalCents)
         guard total > 0, amount * 100 >= total else { return nil }
-        let cents = Int(clamping: (amount * 200 + total) / (total * 2))
-        return amountCents < 0 ? -cents : cents
+        return Int(clamping: (amount * 200 + total) / (total * 2))
     }
 
     /// How much of the row's width the bar takes, on the scale where `longestCents` takes all of it. Nil for money that

@@ -425,7 +425,7 @@ enum FederalSpendingCopy {
 
     /// "About 23¢" and "Less than 1¢", the same for money that comes back; `spoken` says "cents".
     private static func cents(_ share: SpendingShare, spoken: Bool) -> String {
-        guard let count = share.centsOfADollar?.magnitude else { return spoken ? "Less than 1 cent" : "Less than 1¢" }
+        guard let count = share.centsOfADollar else { return spoken ? "Less than 1 cent" : "Less than 1¢" }
         return "About \(count)\(spoken ? (count == 1 ? " cent" : " cents") : "¢")"
     }
 

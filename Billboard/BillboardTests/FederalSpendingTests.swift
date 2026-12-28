@@ -195,9 +195,9 @@ final class FederalSpendingTests: XCTestCase {
             (999, 100_000, nil),
             (1, 100_000, nil),
             (0, 100_000, nil),
-            // Money that comes back has a share too, below zero, so the rows add up.
-            (-2_096, 100_000, -2),
-            (-1_500, 100_000, -2),
+            // Money that comes back has a share too, counted the same way. The words say it is subtracted.
+            (-2_096, 100_000, 2),
+            (-1_500, 100_000, 2),
             (-209, 100_000, nil),
             // An area can be more than the total when much comes back.
             (150_000, 100_000, 150)
@@ -207,7 +207,7 @@ final class FederalSpendingTests: XCTestCase {
         }
         XCTAssertNil(SpendingShare(amountCents: 5, totalCents: 0).centsOfADollar, "no total, no share")
         XCTAssertEqual(SpendingShare(amountCents: .max, totalCents: .max).centsOfADollar, 100, "no overflow")
-        XCTAssertEqual(SpendingShare(amountCents: .min, totalCents: .max).centsOfADollar, -100, "no overflow")
+        XCTAssertEqual(SpendingShare(amountCents: .min, totalCents: .max).centsOfADollar, 100, "no overflow")
         XCTAssertEqual(SpendingShare(amountCents: .max, totalCents: 1).centsOfADollar, .max, "no overflow")
     }
 
