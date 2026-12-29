@@ -86,6 +86,8 @@ struct AgeQuestionSection: View {
     let note: String
     @Binding var choice: AgeChoice?
     var isBusy = false
+    /// On the button while busy.
+    var busyTitle = AgeQuestionCopy.savingTitle
     /// VoiceOver's focus on the title, when the question replaces another step.
     var titleFocus: AccessibilityFocusState<AgeScreenFocus?>.Binding? = nil
     let onContinue: () -> Void
@@ -107,7 +109,7 @@ struct AgeQuestionSection: View {
             BBActionButton(
                 title: AgeQuestionCopy.continueTitle,
                 action: onContinue,
-                loadingTitle: AgeQuestionCopy.savingTitle,
+                loadingTitle: busyTitle,
                 state: FormButtonState(missing: choice == nil ? AgeQuestionCopy.nothingPickedHint : nil, isBusy: isBusy)
             )
             .accessibilityIdentifier("age.continue")
@@ -156,16 +158,17 @@ struct AgeChoiceRow: View {
     }
 }
 
-/// Under 13 on Create account: no account and nothing asked. "Read bills" shows only when there is somewhere to go:
-/// `onReadBills` opens reading without an account.
+/// Under 13 on Create account, by the person's answer or, with its own `text`, by Apple's: no account and nothing asked.
+/// "Read bills" shows only when there is somewhere to go: `onReadBills` opens reading without an account.
 struct UnderThirteenSection: View {
+    var text = AgeQuestionCopy.underThirteenText
     var titleFocus: AccessibilityFocusState<AgeScreenFocus?>.Binding? = nil
     let onReadBills: (() -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: BillboardStyle.Space.l) {
             AgeScreenTitle(AgeQuestionCopy.underThirteenTitle, focus: titleFocus)
-            AgeScreenText(AgeQuestionCopy.underThirteenText)
+            AgeScreenText(text)
             if let onReadBills {
                 BBActionButton(title: AgeQuestionCopy.readBillsTitle, action: onReadBills)
                     .accessibilityIdentifier("age.readBills")

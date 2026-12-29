@@ -7,6 +7,10 @@ import SwiftUI
 /// works, and voting and other saves wait with it (`UserStore.savesWaitForAge`). Under 13 is sent as under 18 at once,
 /// which stops voting, and only then does this screen say that the account has to be deleted, at each start on this
 /// phone until the question gets another answer.
+///
+/// On a phone where Apple says 13 to 17, 18 or older is not sent: the account can go on as one for ages 13 to 17, or the
+/// person goes back. The votes of an account with no answer are in results, so there the first asks once more before they
+/// leave, as "Who is this account for?" does.
 struct AgeQuestionGateView: View {
     @EnvironmentObject private var auth: AuthManager
     @EnvironmentObject private var userStore: UserStore
@@ -15,19 +19,30 @@ struct AgeQuestionGateView: View {
         case question
         /// Under 13 is saved: the account has to be deleted.
         case deleteAccount
+        /// The answer was 18 or older, and Apple says 13 to 17 (`AgeCheckModel`).
+        case ages13To17Here
     }
 
     @State private var step: Step
     @State private var choice: AgeChoice?
     @State private var isBusy = false
+    @State private var isConfirming = false
     @State private var errorMessage: String?
+    /// For the root, which holds Apple's question until this one is answered (`SignedInGate.holdsApplesQuestion`).
+    @Binding private var isAnswered: Bool
     @AccessibilityFocusState private var focus: AgeScreenFocus?
 
     /// Starts in this state (tests); the app opens the question with nothing picked.
-    init(step: Step = .question, choice: AgeChoice? = nil, errorMessage: String? = nil) {
+    init(
+        step: Step = .question,
+        choice: AgeChoice? = nil,
+        errorMessage: String? = nil,
+        isAnswered: Binding<Bool> = .constant(false)
+    ) {
         _step = State(initialValue: step)
         _choice = State(initialValue: choice)
         _errorMessage = State(initialValue: errorMessage)
+        _isAnswered = isAnswered
     }
 
     var body: some View {
@@ -36,6 +51,7 @@ struct AgeQuestionGateView: View {
                 switch step {
                 case .question: question
                 case .deleteAccount: deleteAccount
+                case .ages13To17Here: ages13To17Here
                 }
             }
             .ageScreenGutter()
@@ -47,6 +63,9 @@ struct AgeQuestionGateView: View {
         .onAppear {
             if userStore.answeredUnderThirteen { step = .deleteAccount }
         }
+        .onChange(of: step != .question || isBusy, initial: true) { _, isAnswered in self.isAnswered = isAnswered }
+        .onDisappear { isAnswered = false }
+        .confirmsAges13To17(isPresented: $isConfirming, email: userStore.accountEmail, onConfirm: answerAges13To17)
     }
 
     @ViewBuilder
@@ -55,10 +74,7 @@ struct AgeQuestionGateView: View {
             Task { await answer() }
         }
 
-        if let errorMessage {
-            RecordErrorText(errorMessage, announces: true)
-                .accessibilityIdentifier("ageGate.error")
-        }
+        errorLine
 
         Button("Sign out") {
             Task { await auth.signOut() }
@@ -94,6 +110,29 @@ struct AgeQuestionGateView: View {
         }
     }
 
+    @ViewBuilder
+    private var ages13To17Here: some View {
+        Ages13To17HereSection(isBusy: isBusy, titleFocus: $focus) {
+            if userStore.requiresAdultAttestation {
+                isConfirming = true
+            } else {
+                answerAges13To17()
+            }
+        } onNotNow: {
+            choice = nil
+            show(.question)
+        }
+        errorLine
+    }
+
+    @ViewBuilder
+    private var errorLine: some View {
+        if let errorMessage {
+            RecordErrorText(errorMessage, announces: true)
+                .accessibilityIdentifier("ageGate.error")
+        }
+    }
+
     private func show(_ next: Step) {
         errorMessage = nil
         focus = nil
@@ -104,6 +143,11 @@ struct AgeQuestionGateView: View {
         }
     }
 
+    private func answerAges13To17() {
+        choice = .ages13To17
+        Task { await answer() }
+    }
+
     @MainActor
     private func answer() async {
         guard let choice, !isBusy else { return }
@@ -111,6 +155,11 @@ struct AgeQuestionGateView: View {
         isBusy = true
         defer { isBusy = false }
 
+        if let group = choice.group, await !userStore.ageCheck.allows(group, isNewAccount: false) {
+            // Where Apple says under 13 the root says so.
+            if userStore.phoneAgeLimit == .votesNotCounted { show(.ages13To17Here) }
+            return
+        }
         do {
             // Saved, or waiting to be saved: the root moves on, except after Under 13.
             try await userStore.answerAgeQuestion(choice)
@@ -178,7 +227,7 @@ struct AccountIneligibleView: View {
     }
 }
 
-private extension View {
+extension View {
     /// The 20 pt gutter of the screens before the tabs (spec 4.14).
     func ageScreenGutter() -> some View {
         padding(BillboardStyle.Space.xl)

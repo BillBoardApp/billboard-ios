@@ -9,6 +9,9 @@ import SwiftUI
 /// decision, 2026-12-23). Under 13 ends here: no account, and Create account stays closed on this phone for 30 days
 /// (`PhoneAgeMark`).
 ///
+/// Where Apple says that a law asks for an age check (`AgeCheckModel`), the younger answer holds on this phone: 18 or older
+/// goes on as an account for ages 13 to 17, or stops, and Apple's under 13 ends here as the person's own does.
+///
 /// The age answer is stored on the device (`AdultAnswerStore`) when the form is submitted and sent
 /// after the first sign-in. If that send fails, the signed-in bootstrap (`RootView`) resends it on
 /// this and later launches; the age gate is never shown for it.
@@ -45,6 +48,10 @@ struct CreateAccountView: View {
         case age
         /// Under 13: no account.
         case underThirteen
+        /// The answer was 18 or older, and Apple says 13 to 17.
+        case ages13To17Here
+        /// Apple says under 13: no account.
+        case underThirteenHere
         case enterDetails
         case confirmCode(details: AuthCodeDeliveryDetails?)
         case done
@@ -171,13 +178,26 @@ struct CreateAccountView: View {
                         AgeQuestionSection(
                             note: AgeQuestionCopy.signUpNote,
                             choice: $ageChoice,
+                            isBusy: isBusy,
+                            busyTitle: AgeCheckCopy.checkingTitle,
                             titleFocus: $ageFocus
                         ) {
-                            continueFromAge(proxy)
+                            Task { await continueFromAge(proxy) }
                         }
 
                     case .underThirteen:
                         UnderThirteenSection(titleFocus: $ageFocus, onReadBills: onReadBills)
+
+                    case .ages13To17Here:
+                        Ages13To17HereSection(titleFocus: $ageFocus) {
+                            ageChoice = .ages13To17
+                            showForm(proxy)
+                        } onNotNow: {
+                            dismiss()
+                        }
+
+                    case .underThirteenHere:
+                        UnderThirteenSection(text: AgeCheckCopy.underThirteenText, titleFocus: $ageFocus, onReadBills: onReadBills)
 
                     case .enterDetails:
                         AgeScreenTitle("Create your account", focus: $ageFocus)
@@ -256,12 +276,12 @@ struct CreateAccountView: View {
                         )
                         .textContentType(.newPassword)
                         .submitLabel(.go)
-                        .onSubmit(submitDetailsFromKeyboard)
+                        .onSubmit { submitDetailsFromKeyboard(proxy) }
 
                         // The hint line names the first thing still missing, top to bottom.
                         BBActionButton(
                             title: "Create account",
-                            action: { Task { await signUp() } },
+                            action: { Task { await signUp(proxy) } },
                             loadingTitle: "Creating…",
                             state: createAccountButton
                         )
@@ -404,7 +424,16 @@ struct CreateAccountView: View {
             .onAppear {
                 // Under 13 was the answer here less than 30 days ago.
                 if step == .age { step = firstStep }
+                // Children turn 13: Apple is asked again each time someone wants an account.
+                if step == .underThirteenHere {
+                    Task {
+                        if await userStore.ageCheck.allows(.ages13To17, isNewAccount: true), step == .underThirteenHere {
+                            show(.age, proxy)
+                        }
+                    }
+                }
             }
+            .holdsApplesQuestion(userStore.ageCheck, while: step == .age && !isBusy)
             // The form opened again after an expired sign-up: down to the expired line under Create account,
             // which is below the fold on every phone (on an iPhone SE, Create account ends at 775 pt of 667).
             .task(id: expiredSignUpRestarts) {
@@ -425,16 +454,33 @@ struct CreateAccountView: View {
     }
 
     /// The age question's Continue.
-    private func continueFromAge(_ proxy: ScrollViewProxy) {
-        guard let ageChoice else { return }
-        guard ageChoice.group != nil else {
+    private func continueFromAge(_ proxy: ScrollViewProxy) async {
+        guard let ageChoice, !isBusy else { return }
+        guard let group = ageChoice.group else {
             // Nothing is sent, and no email is asked.
             phoneAgeMark.rememberUnderThirteen()
             show(.underThirteen, proxy)
             return
         }
+        isBusy = true
+        let isAllowed = await userStore.ageCheck.allows(group, isNewAccount: true)
+        isBusy = false
+        if isAllowed {
+            showForm(proxy)
+        } else {
+            showApplesLimit(proxy)
+        }
+    }
+
+    /// The form, for the age group chosen. From here on this install is registered.
+    private func showForm(_ proxy: ScrollViewProxy) {
         auth.prepareAppAttest()
         show(.enterDetails, proxy)
+    }
+
+    /// Apple's age check stands against an account for the age group chosen.
+    private func showApplesLimit(_ proxy: ScrollViewProxy) {
+        show(userStore.phoneAgeLimit == .readingOnly ? .underThirteenHere : .ages13To17Here, proxy)
     }
 
     /// Goes to `next` from its top, with VoiceOver on its title.
@@ -452,20 +498,25 @@ struct CreateAccountView: View {
         }
     }
 
-    private func submitDetailsFromKeyboard() {
+    private func submitDetailsFromKeyboard(_ proxy: ScrollViewProxy) {
         focusedField = nil
         guard createAccountButton.isEnabled else { return }
-        Task { await signUp() }
+        Task { await signUp(proxy) }
     }
 
     @MainActor
-    private func signUp() async {
+    private func signUp(_ proxy: ScrollViewProxy) async {
         errorMessage = nil
         isBusy = true
         defer { isBusy = false }
 
         guard let ageGroup = ageChoice?.group else {
             step = .age
+            return
+        }
+        // The form also opens without the question, after a sign-up that expired (`restartSignUp`).
+        guard !AgeCheckRules.limit(userStore.phoneAgeLimit, stops: ageGroup) else {
+            showApplesLimit(proxy)
             return
         }
 
@@ -521,14 +572,15 @@ struct CreateAccountView: View {
         confirmationCode = ""
         ageChoice = ageChoice ?? AdultAnswerStore().waitingAnswer(email: trimmedEmail).map { AgeChoice($0.group) }
         step = ageChoice == nil ? firstStep : .enterDetails
-        guard step != .underThirteen else { return }
+        guard step == .age || step == .enterDetails else { return }
         errorMessage = AuthErrorMessages.signUpExpired
         expiredSignUpRestarts += 1
     }
 
-    /// The age question, or its end on a phone where Under 13 was the answer less than 30 days ago.
+    /// The age question, or its end on a phone where Under 13 was the answer less than 30 days ago, or is Apple's.
     private var firstStep: Step {
-        phoneAgeMark.blocksNewAccounts() ? .underThirteen : .age
+        if phoneAgeMark.blocksNewAccounts() { return .underThirteen }
+        return userStore.phoneAgeLimit == .readingOnly ? .underThirteenHere : .age
     }
 
     /// Sign-in from the "Account ready" step, keeping the email from sign-up.

@@ -5,6 +5,18 @@ nonisolated enum YourAgeCopy {
     static let title = "Your age"
     static let cancelTitle = "Cancel"
 
+    /// 18 or older was chosen on a phone where Apple says 13 to 17 (`AgeCheckModel`).
+    static let stillAges13To17Title = "Apple still says 13 to 17"
+
+    static func stillAges13To17Text(askAgainAfter date: Date, locale: Locale = .current, timeZone: TimeZone = .current) -> String {
+        let day = DateFormatter()
+        day.locale = locale
+        day.timeZone = timeZone
+        day.dateStyle = .long
+        day.timeStyle = .none
+        return "A law where you live requires an age check, so we go by Apple's answer. After a birthday, Apple can take up to a year to change it. You can check again after \(day.string(from: date))."
+    }
+
     /// What the page says about the account.
     static func text(for group: AgeGroup) -> String {
         switch group {
@@ -38,7 +50,7 @@ nonisolated enum YourAgeCopy {
                 group: .ages13To17,
                 buttonTitle: "Change to 13 to 17",
                 question: "Take your votes out of results?",
-                message: "All your votes will leave results, usually within a few minutes. If you change this back later, you'd have to vote again on each bill. You keep your votes in your own record. If we checked your address, we remove the codes we kept for it.",
+                message: "All your votes will leave results, usually within a few minutes. If you change this back later, you'd have to vote again on each bill. You keep your votes in your own record. If we checked your address, we remove your account's link to it.",
                 confirmTitle: "I'm 13 to 17"
             )
         }
@@ -71,6 +83,9 @@ struct YourAgeRow: View {
 /// Settings > Your age (project decision, 2026-12-23): who the account is for, and one button to change it to the other
 /// group, after a warning about its votes. The person changes it: no birthday is kept, so nothing changes on one. Under
 /// 13 is not offered: Delete account and data, one row down in Settings, is for that.
+///
+/// On a phone where Apple says 13 to 17, a change to 18 or older asks Apple again first, at most once in 12 months, a launch
+/// that asked about the limit included (`AgeCheckModel.askAboutLimit()`), and goes ahead only when Apple's answer has changed.
 struct YourAgeView: View {
     @EnvironmentObject private var userStore: UserStore
     @Environment(\.announceToVoiceOver) private var announceToVoiceOver
@@ -78,6 +93,9 @@ struct YourAgeView: View {
     /// The change being confirmed. Kept while its alert closes, so the words don't change as it goes.
     @State private var change: YourAgeCopy.Change?
     @State private var isConfirming = false
+    /// Apple still says 13 to 17, and can be asked again after this day.
+    @State private var askAgainAfter: Date?
+    @State private var showsStillAges13To17 = false
     @State private var isBusy = false
     @State private var errorMessage: String?
 
@@ -137,6 +155,11 @@ struct YourAgeView: View {
         } message: { change in
             Text(change.message)
         }
+        .alert(YourAgeCopy.stillAges13To17Title, isPresented: $showsStillAges13To17, presenting: askAgainAfter) { _ in
+            Button(AgeQuestionCopy.okTitle, role: .cancel) {}
+        } message: { date in
+            Text(YourAgeCopy.stillAges13To17Text(askAgainAfter: date))
+        }
         .navigationTitle(YourAgeCopy.title)
         .navigationBarTitleDisplayMode(.inline)
         .glassNavigationBar()
@@ -149,6 +172,15 @@ struct YourAgeView: View {
         errorMessage = nil
         isBusy = true
         defer { isBusy = false }
+        if change.group == .adult, await !userStore.ageCheck.allows(.adult, isNewAccount: false) {
+            // Where Apple says under 13 the root says so.
+            guard userStore.phoneAgeLimit == .votesNotCounted else { return }
+            askAgainAfter = userStore.ageCheck.askAgainAfter
+            showsStillAges13To17 = askAgainAfter != nil
+            // Apple gave no answer: it can be asked again now.
+            if askAgainAfter == nil { errorMessage = AuthErrorMessages.generic }
+            return
+        }
         do {
             try await userStore.submitAgeAnswer(.group(change.group))
             // The words change above the button VoiceOver is on.

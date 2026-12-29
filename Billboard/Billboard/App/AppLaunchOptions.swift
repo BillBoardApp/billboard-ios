@@ -6,6 +6,7 @@ enum AppLaunchOptions {
     private static let resetStateFlag = "-bbResetState"
     private static let disableAnimationsFlag = "-bbDisableAnimations"
     private static let maxHistoryWindowFlag = "-bbUseMaxHistoryWindow"
+    private static let ageCheckFlag = "-bbAgeCheck"
 
     static var isUITesting: Bool {
         ProcessInfo.processInfo.arguments.contains(uiTestingFlag)
@@ -14,6 +15,22 @@ enum AppLaunchOptions {
     static var shouldStreamlineStartupForUITests: Bool {
         isUITesting
     }
+
+    #if DEBUG
+    /// `-bbAgeCheck <answer>`: who answers the age check in place of Apple (`AgeRangeStandIn.init(named:)`), so that its
+    /// screens can be seen on a simulator.
+    static func ageCheckStandIn(arguments: [String]) -> AgeRangeStandIn? {
+        guard let flag = arguments.firstIndex(of: ageCheckFlag), arguments.indices.contains(flag + 1) else { return nil }
+        return AgeRangeStandIn(named: arguments[flag + 1])
+    }
+
+    /// UI tests, the app that hosts the unit tests, and previews: no age check, so no call to Apple.
+    static func leavesOutAgeCheck(arguments: [String], environment: [String: String]) -> Bool {
+        arguments.contains(uiTestingFlag)
+            || environment["XCTestConfigurationFilePath"] != nil
+            || environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
+    }
+    #endif
 
     static func prepareAppForLaunch() {
         guard isUITesting else { return }

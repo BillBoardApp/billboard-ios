@@ -62,8 +62,14 @@ final class UserStore: ObservableObject {
     /// "Your new votes count in results" waits for its OK: an account an older app marked as under 18 is one for people 18
     /// or older now, by an answer given on this device.
     @Published private(set) var showsNewVotesCount: Bool = false
+    /// What an account can do on this phone by Apple's age check (`AgeCheckModel.limit`); nil without a limit.
+    @Published private(set) var phoneAgeLimit: PhoneAgeLimit?
+    /// Apple is to be asked whether that limit still holds before a screen says so (`AgeCheckModel.limitMayBeOver`).
+    @Published private(set) var phoneAgeLimitMayBeOver: Bool = false
     private var suppressProfileCacheWrite = false
 
+    /// Apple's age check for this launch.
+    let ageCheck: AgeCheckModel
     private let preferencesService: any PreferencesServicing
     private let congressService: any CongressServicing
     /// The age answer kept on this device until the server records it (spec D 2.5.2).
@@ -79,14 +85,19 @@ final class UserStore: ObservableObject {
         preferencesService: any PreferencesServicing = PreferencesService.Live(),
         congressService: any CongressServicing = CongressService.Live(),
         adultAnswerStore: AdultAnswerStore = AdultAnswerStore(),
-        phoneAgeMark: PhoneAgeMarkStore = PhoneAgeMarkStore()
+        phoneAgeMark: PhoneAgeMarkStore = PhoneAgeMarkStore(),
+        ageCheck: AgeCheckModel? = nil
     ) {
+        // Without one, Apple is never asked and there is no limit (tests).
+        self.ageCheck = ageCheck ?? AgeCheckModel(apple: nil)
         self.preferencesService = preferencesService
         self.congressService = congressService
         self.adultAnswerStore = adultAnswerStore
         self.phoneAgeMark = phoneAgeMark
         // Deletes a mark that is over.
         phoneAgeMark.load()
+        self.ageCheck.$limitMayBeOver.assign(to: &$phoneAgeLimitMayBeOver)
+        self.ageCheck.$limit.assign(to: &$phoneAgeLimit)
     }
 
     #if DEBUG
@@ -160,6 +171,14 @@ final class UserStore: ObservableObject {
         ageGroup == .ages13To17
     }
 
+    /// Apple's age check stands against using this account on this phone: it is one for people 18 or older where Apple says
+    /// 13 to 17, or any account where Apple says under 13. The root says so, and nothing is saved here meanwhile. The
+    /// account itself changes only when the person says so (project decision, 2026-12-23).
+    var isStoppedByAgeCheck: Bool {
+        guard let ageGroup else { return phoneAgeLimit == .readingOnly }
+        return AgeCheckRules.limit(phoneAgeLimit, stops: ageGroup)
+    }
+
     /// 13 to 17 was chosen, but the server holds the answer without its group (`keepingAgeGroup`): it predates ages 13 to
     /// 17. The account stays open to read, and nothing is saved until the server has the group.
     var isAgeGroupMissingOnServer: Bool {
@@ -169,7 +188,7 @@ final class UserStore: ObservableObject {
     /// The email the account's waiting answer is kept under (`AdultAnswerStore`): the profile's, else the one just signed in
     /// with. The profile has none when its attributes can't be read right after a sign-in, and the answer has to be found
     /// all the same, or a vote would go out without it.
-    private var accountEmail: String? {
+    var accountEmail: String? {
         profile.email.trimmedNonEmpty ?? signInEmail.trimmedNonEmpty
     }
 
@@ -212,7 +231,7 @@ final class UserStore: ObservableObject {
     }
 
     var canPerformUserWrites: Bool {
-        guard !compliance.isDeletingOrDeleted, !savesWaitForAge, let answer = effectiveAnswer else { return false }
+        guard !compliance.isDeletingOrDeleted, !savesWaitForAge, !isStoppedByAgeCheck, let answer = effectiveAnswer else { return false }
         return answer.status == .attestedAdult || answer.ageGroup == .ages13To17
     }
 
@@ -491,6 +510,7 @@ final class UserStore: ObservableObject {
             showsNewVotesCount = true
         }
         compliance = keepingAgeGroup(snapshot, userId: userId)
+        if compliance.adultStatus != .attestedAdult { showsNewVotesCount = false }
         hasLoadedCompliance = true
         saveAgeAnswer(SavedAgeAnswer(compliance), userId: userId)
         if compliance.adultStatus == .selfReportedUnder18, let userId {
@@ -532,7 +552,8 @@ final class UserStore: ObservableObject {
     @discardableResult
     func saveWaitingAgeAnswer() async -> Bool {
         guard await refreshComplianceStatus() else { return !savesWaitForAge }
-        if let group = unsavedAgeAnswer {
+        // "18 or older" is not sent from a phone where Apple says otherwise: the root asks who the account is for.
+        if let group = unsavedAgeAnswer, !isStoppedByAgeCheck {
             try? await submitAgeAnswer(.group(group))
         }
         clearSavedAgeAnswer()
@@ -977,10 +998,13 @@ final class UserStore: ObservableObject {
         try await preferencesService.deletePreferences(items)
     }
 
-    /// Sends the age answer that waits, if any, and throws while it still does.
+    /// Sends the age answer that waits, if any, and throws while it still does. It throws too where Apple's age check stands
+    /// against the account, which an answer read just now can show; the root says so then.
     private func waitForAge() async throws {
-        guard savesWaitForAge else { return }
-        guard await saveWaitingAgeAnswer() else { throw ValidationError.ageNotSaved }
+        if savesWaitForAge {
+            guard await saveWaitingAgeAnswer() else { throw ValidationError.ageNotSaved }
+        }
+        guard !isStoppedByAgeCheck else { throw ValidationError.ageNotSaved }
     }
 
     // MARK: - Follow mutations (optimistic + backend sync)

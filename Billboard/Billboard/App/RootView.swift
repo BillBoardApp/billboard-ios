@@ -6,19 +6,33 @@ import os
 struct RootView: View {
     @EnvironmentObject private var auth: AuthManager
     @EnvironmentObject private var userStore: UserStore
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage(AppNotificationStorage.notificationsEnabledKey) private var notificationsEnabled = true
     @State private var userScope: String?
     /// Bumped by the loading screen's Try Again to rerun the signed-in bootstrap.
     @State private var bootstrapAttempt = 0
     /// Where this launch's resubmission of a stored age answer stands (spec D 2.5.2).
     @State private var adultAnswerRetry: SignedInGate.AdultAnswerRetryState = .notStarted
+    /// Set by the age question on the screen (`AgeQuestionGateView`) once it is answered.
+    @State private var isAgeQuestionAnswered = false
 
     private var signedInGate: SignedInGate {
         SignedInGate(
             userStore: userStore,
             hasStoredAdultAnswer: userStore.unsavedAgeAnswer != nil,
-            adultAnswerRetry: adultAnswerRetry
+            adultAnswerRetry: adultAnswerRetry,
+            isAgeQuestionAnswered: isAgeQuestionAnswered
         )
+    }
+
+    /// One of the app's own questions is on the screen, or may still come up: Apple's waits (`AgeCheckModel`). Create
+    /// account holds it itself, until its age question is answered.
+    private var holdsApplesQuestion: Bool {
+        switch auth.status {
+        case .loading: return true
+        case .signedIn: return userScope == nil || signedInGate.holdsApplesQuestion
+        case .signedOut, .newPasswordRequired, .error: return false
+        }
     }
 
     var body: some View {
@@ -52,27 +66,8 @@ struct RootView: View {
                                 .allowsHitTesting(screen == .tabs)
                                 .accessibilityHidden(screen != .tabs)
 
-                            switch screen {
-                            case .loading:
-                                LaunchLoadingView { bootstrapAttempt += 1 }
-                            case .ageGate:
-                                NavigationStack {
-                                    AgeQuestionGateView()
-                                }
-                            case .ineligible:
-                                NavigationStack {
-                                    AccountIneligibleView(deletionStatus: userStore.compliance.deletionStatus)
-                                }
-                            case .newVotesCount:
-                                NavigationStack {
-                                    NewVotesCountView { userStore.dismissNewVotesCount() }
-                                }
-                            case .locationSetup:
-                                NavigationStack {
-                                    LocationSetupView()
-                                }
-                            case .tabs:
-                                EmptyView()
+                            SignedInScreens(screen: screen, isAgeQuestionAnswered: $isAgeQuestionAnswered) {
+                                bootstrapAttempt += 1
                             }
                         }
                     }
@@ -116,6 +111,10 @@ struct RootView: View {
                         try await Amplify.Auth.fetchUserAttributes()
                     }
                     await userStore.refresh(userId: userId, attributes: attributes)
+
+                    // Where Apple is asked again about its limit, the steps below wait for the answer: they
+                    // save something for the account, which an answer can allow.
+                    if signedInGate.screen == .askingApple { await userStore.ageCheck.askAboutLimit() }
 
                     // 3. An age answer the server has not recorded yet: resubmit it
                     //    instead of asking again (spec D 2.5.2).
@@ -205,6 +204,11 @@ struct RootView: View {
         // app's interactive ink, as the tabs do (`TabsBar`); without it a menu picker drew in system blue.
         // Links and buttons are navy ink app-wide; teal means only Yea.
         .tint(BillboardColors.interactive)
+        // Apple's age check starts once a screen shows, and nothing here waits for it.
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            if phase == .active { userStore.ageCheck.appBecameActive() } else { userStore.ageCheck.appResignedActive() }
+        }
+        .holdsApplesQuestion(userStore.ageCheck, while: holdsApplesQuestion)
         // The blocking "Update Billboard" alert after a 426 `APP_UPDATE_REQUIRED` or a sign-up refused with it
         // (spec D 2.8.1). Applied once, here, so it covers sign-in, setup and the tabs.
         .appUpdateRequiredAlert()
@@ -213,7 +217,8 @@ struct RootView: View {
     /// Resubmits the age answer kept on this device when the server still does not have it: up to three
     /// attempts this launch (`AdultAnswerRetry`). The root shows the loading screen meanwhile, never the
     /// age question. A failure keeps the answer for the next launch. 13 to 17 is also sent again when an
-    /// older server left its group out; the tabs are open meanwhile.
+    /// older server left its group out; the tabs are open meanwhile. "18 or older" is not sent from a phone where Apple says
+    /// otherwise: the root asks who the account is for.
     private func resubmitStoredAdultAnswerIfNeeded() async {
         guard !Task.isCancelled else { return }
 
@@ -226,7 +231,7 @@ struct RootView: View {
         adultAnswerRetry = .running
         let outcome = await AdultAnswerRetry.run(
             sleep: AdultAnswerRetry.taskSleep,
-            isStillNeeded: { userStore.unsavedAgeAnswer != nil },
+            isStillNeeded: { userStore.unsavedAgeAnswer != nil && !userStore.isStoppedByAgeCheck },
             attempt: { try await userStore.submitAgeAnswer(.group(answer)) }
         )
 
@@ -269,6 +274,56 @@ struct RootView: View {
     }
 }
 
+/// What stands over the signed-in tabs until they open. The question to Apple that its loading view can wait for
+/// (`SignedInGate.Screen.askingApple`) is asked here too: without it that wait would have no end. The tests run this view,
+/// because the root signs in with the simulator's own session.
+struct SignedInScreens: View {
+    @EnvironmentObject private var auth: AuthManager
+    @EnvironmentObject private var userStore: UserStore
+
+    let screen: SignedInGate.Screen
+    @Binding var isAgeQuestionAnswered: Bool
+    let onRetry: () -> Void
+
+    var body: some View {
+        ZStack {
+            switch screen {
+            case .loading, .askingApple:
+                LaunchLoadingView(onRetry: onRetry)
+            case .ageGate:
+                NavigationStack {
+                    AgeQuestionGateView(isAnswered: $isAgeQuestionAnswered)
+                }
+            case .ineligible:
+                NavigationStack {
+                    AccountIneligibleView(deletionStatus: userStore.compliance.deletionStatus)
+                }
+            case .noAccountHere:
+                NavigationStack {
+                    NoAccountHereView { await auth.signOut() }
+                }
+            case .whoseAccount:
+                NavigationStack {
+                    WhoseAccountView { await auth.signOut() }
+                }
+            case .newVotesCount:
+                NavigationStack {
+                    NewVotesCountView { userStore.dismissNewVotesCount() }
+                }
+            case .locationSetup:
+                NavigationStack {
+                    LocationSetupView()
+                }
+            case .tabs:
+                EmptyView()
+            }
+        }
+        .task(id: screen == .askingApple) {
+            if screen == .askingApple { await userStore.ageCheck.askAboutLimit() }
+        }
+    }
+}
+
 /// What the signed-in root shows over the (always mounted, hidden) tabs. Pure, for
 /// `OnboardingGateTests`.
 struct SignedInGate: Equatable {
@@ -276,11 +331,20 @@ struct SignedInGate: Equatable {
         /// The first profile refresh has not finished, a stored age answer is being resubmitted, or only this phone's copy
         /// says that the account is marked as under 18 and the server has not answered yet.
         case loading
+        /// The loading view too, while Apple is asked whether the limit it led to earlier still stands against the account
+        /// (`AgeCheckModel.askAboutLimit()`). `noAccountHere` or `whoseAccount` follows if it does, so neither comes up only to
+        /// go again. The tabs stay hidden and nothing is saved, as on those two. It ends by itself: an Apple that stays silent
+        /// for 10 seconds counts as no answer.
+        case askingApple
         /// "How old are you?": only for an account with no answer on the server, or one marked as under 18
         /// with no age group, and no other answer stored on this device.
         case ageGate
         /// The account is deleted, or being deleted.
         case ineligible
+        /// "This iPhone can't use an account": Apple says under 13.
+        case noAccountHere
+        /// "Who is this account for?": an account for people 18 or older where Apple says 13 to 17.
+        case whoseAccount
         /// "Your new votes count in results", after 18 or older on an account marked as under 18.
         case newVotesCount
         /// "Where do you vote?"
@@ -301,12 +365,20 @@ struct SignedInGate: Equatable {
     /// An answer given on this device waits for the server (`UserStore.unsavedAgeAnswer`).
     var hasStoredAdultAnswer: Bool
     var adultAnswerRetry: AdultAnswerRetryState
+    /// The age question on the screen is answered (`AgeQuestionGateView`).
+    var isAgeQuestionAnswered: Bool = false
     /// `UserStore.isUnderageBlocked`: marked as under 18 with no age group.
     var isUnderageBlocked: Bool
     /// `UserStore.isReadingAge`: the server's answer is still on its way.
     var isReadingAge: Bool = false
     /// `UserStore.isClosedByDeletion`.
     var isClosedByDeletion: Bool = false
+    /// What an account can do on this phone by Apple's age check (`UserStore.phoneAgeLimit`).
+    var phoneAgeLimit: PhoneAgeLimit? = nil
+    /// `UserStore.isStoppedByAgeCheck`: that limit stands against this account.
+    var isStoppedByAgeCheck: Bool = false
+    /// `UserStore.phoneAgeLimitMayBeOver`.
+    var limitMayBeOver: Bool = false
     /// `UserStore.showsNewVotesCount`.
     var showsNewVotesCount: Bool = false
     /// `UserStore.shouldShowOnboarding`: no state or district.
@@ -325,12 +397,23 @@ struct SignedInGate: Equatable {
         if isClosedByDeletion {
             return .ineligible
         }
+        // Whatever the account's age answer is, and before it is asked for one.
+        if phoneAgeLimit == .readingOnly {
+            return limitMayBeOver ? .askingApple : .noAccountHere
+        }
         let needsAgeAnswer = requiresAdultAnswer || isUnderageBlocked
         if needsAgeAnswer {
             if !hasStoredAdultAnswer {
                 // This phone's copy alone asks nobody while the server may still have a newer answer.
                 return isReadingAge ? .loading : .ageGate
             }
+        }
+        if isStoppedByAgeCheck {
+            // As for the age question: the account may be one for ages 13 to 17 on the server by now.
+            if isReadingAge { return .loading }
+            return limitMayBeOver ? .askingApple : .whoseAccount
+        }
+        if needsAgeAnswer {
             // Never ask twice: wait for the stored answer to be resubmitted. If that fails the
             // account carries on without writes and the next launch tries again.
             if adultAnswerRetry != .finished {
@@ -352,19 +435,37 @@ struct SignedInGate: Equatable {
         }
         return .tabs
     }
+
+    /// A question of the app's own is on the screen, or may still come up before the tabs are here to stay. Apple's comes
+    /// right after the age question's answer. The root holds it for that question too, from before it shows: if the
+    /// question held it itself, there would be a moment between the two holds when Apple's could come.
+    var holdsApplesQuestion: Bool {
+        // Nothing of the app's comes up until Apple has answered this one.
+        if screen == .askingApple { return false }
+        return isReadingAge || (screen != .tabs && !(screen == .ageGate && isAgeQuestionAnswered))
+    }
 }
 
 extension SignedInGate {
     /// The gate for the account in `userStore`. The tests read the same one (`SkipLocationTests.screen(for:)`).
-    init(userStore: UserStore, hasStoredAdultAnswer: Bool, adultAnswerRetry: AdultAnswerRetryState) {
+    init(
+        userStore: UserStore,
+        hasStoredAdultAnswer: Bool,
+        adultAnswerRetry: AdultAnswerRetryState,
+        isAgeQuestionAnswered: Bool = false
+    ) {
         self.init(
             hasRefreshedOnce: userStore.hasRefreshedOnce,
             requiresAdultAnswer: userStore.requiresAdultAttestation,
             hasStoredAdultAnswer: hasStoredAdultAnswer,
             adultAnswerRetry: adultAnswerRetry,
+            isAgeQuestionAnswered: isAgeQuestionAnswered,
             isUnderageBlocked: userStore.isUnderageBlocked,
             isReadingAge: userStore.isReadingAge,
             isClosedByDeletion: userStore.isClosedByDeletion,
+            phoneAgeLimit: userStore.phoneAgeLimit,
+            isStoppedByAgeCheck: userStore.isStoppedByAgeCheck,
+            limitMayBeOver: userStore.phoneAgeLimitMayBeOver,
             showsNewVotesCount: userStore.showsNewVotesCount,
             shouldShowLocationSetup: userStore.shouldShowOnboarding,
             isCompletingLocationSetup: userStore.isCompletingOnboarding,

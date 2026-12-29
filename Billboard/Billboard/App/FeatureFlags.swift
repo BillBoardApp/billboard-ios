@@ -22,4 +22,9 @@ nonisolated enum FeatureFlags {
     /// fallback (solid fills) for everyone, so a hotfix build can turn custom glass off if a device
     /// problem shows up after release. System bars are not affected.
     static let glassChrome = true
+
+    /// Apple's age check (`AgeCheckModel`): where Apple says a law asks for the person's age range, the app asks Apple for
+    /// it in the background, and an account can be used on this phone only as that range allows. Off: Apple is asked
+    /// nothing, and a limit kept earlier does not count.
+    static let ageCheck = true
 }

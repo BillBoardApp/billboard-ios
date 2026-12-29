@@ -309,8 +309,10 @@ extension BillsStore {
     /// the read is out it holds neither store, and a cancel ends it at once and cancels the read
     /// (`BillVoteStore.answer(to:)`); it then spends and sends nothing, and so it does when either store has gone.
     func startUnsavedVoteResend() -> Task<[String: VoteWriteResult], Never> {
-        // Votes wait while the account's age answer does (`UserStore.savesWaitForAge`), and go at the next return online.
-        guard let voteStore, userStore?.savesWaitForAge != true, !voteStore.votesAwaitingAutomaticResend().isEmpty else {
+        // Votes wait while the account's age answer does (`UserStore.savesWaitForAge`), and while Apple's age check stands
+        // against the account on this phone. They go at the next return online.
+        guard let voteStore, userStore?.savesWaitForAge != true, userStore?.isStoppedByAgeCheck != true,
+              !voteStore.votesAwaitingAutomaticResend().isEmpty else {
             return Task { [String: VoteWriteResult]() }
         }
         let read = voteStore.startUnsavedVoteRecheck()
