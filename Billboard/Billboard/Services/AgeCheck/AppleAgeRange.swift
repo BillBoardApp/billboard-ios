@@ -1,8 +1,9 @@
 import DeclaredAgeRange
 import UIKit
 
-/// Apple's own age tool. The only file in the app that imports Apple's framework: each answer is turned into the app's
-/// words for it here and then dropped, so nothing else ever holds what Apple said.
+/// Apple's own age tools: the age range and the notice here, the question to a parent in `AppleParentRequest.swift`. The only
+/// files in the app that import Apple's frameworks: each answer is turned into the app's words for it here and then dropped,
+/// so nothing else ever holds what Apple said.
 struct AppleAgeRange: AgeRangeAsking {
     func duties() async -> AgeDuties? {
         await Self.answer {
@@ -12,7 +13,7 @@ struct AppleAgeRange: AgeRangeAsking {
 
     func ageRange(isAwaited: @escaping @MainActor () -> Bool) async -> AgeRangeAnswer {
         guard let presenter = await Self.presenter(isAwaited: isAwaited) else { return .noAnswer }
-        return await Self.answer(isSheetUp: { presenter.presentedViewController != nil }) {
+        return await Self.answer(isSheetUp: { Self.isCovered(presenter) }) {
             let answer = try? await AgeRangeService.shared.requestAgeRange(
                 ageGates: AgeCheckRules.accountAge, AgeCheckRules.adultAge,
                 in: presenter
@@ -20,6 +21,16 @@ struct AppleAgeRange: AgeRangeAsking {
             guard case .sharing(let range)? = answer else { return .noAnswer }
             return .range(lowest: range.lowerBound)
         } ?? .noAnswer
+    }
+
+    func showChangeNotice(_ words: String) async -> Bool {
+        guard let scene = await Self.presenter(isAwaited: { false })?.view.window?.windowScene else { return false }
+        do {
+            try await AgeRangeService.shared.showSignificantUpdateAcknowledgment(in: scene, updateDescription: words)
+            return true
+        } catch {
+            return false
+        }
     }
 
     /// Apple's answer, or nil once Apple has been silent for `limit` seconds: someone who tapped a button may be waiting,
@@ -73,6 +84,11 @@ extension AppleAgeRange {
             try? await Task.sleep(for: .seconds(0.1))
         }
         return nil
+    }
+
+    /// Something of Apple's may be up for the person to read: a sheet over `presenter`, or a screen outside the app.
+    static func isCovered(_ presenter: UIViewController, window: @MainActor () -> UIWindow? = { windowInFront }) -> Bool {
+        presenter.presentedViewController != nil || window() == nil
     }
 
     private static var windowInFront: UIWindow? {

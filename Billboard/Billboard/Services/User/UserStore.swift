@@ -66,6 +66,8 @@ final class UserStore: ObservableObject {
     @Published private(set) var phoneAgeLimit: PhoneAgeLimit?
     /// Apple is to be asked whether that limit still holds before a screen says so (`AgeCheckModel.limitMayBeOver`).
     @Published private(set) var phoneAgeLimitMayBeOver: Bool = false
+    /// Set while the app is closed until a parent or guardian agrees to its latest change (`AgeCheckModel.parentConsent`).
+    @Published private(set) var parentConsent: ParentConsent?
     private var suppressProfileCacheWrite = false
 
     /// Apple's age check for this launch.
@@ -98,6 +100,7 @@ final class UserStore: ObservableObject {
         phoneAgeMark.load()
         self.ageCheck.$limitMayBeOver.assign(to: &$phoneAgeLimitMayBeOver)
         self.ageCheck.$limit.assign(to: &$phoneAgeLimit)
+        self.ageCheck.$parentConsent.assign(to: &$parentConsent)
     }
 
     #if DEBUG
@@ -179,6 +182,12 @@ final class UserStore: ObservableObject {
         return AgeCheckRules.limit(phoneAgeLimit, stops: ageGroup)
     }
 
+    /// Nothing is saved from this phone: Apple's age check stands against the account here, or the app waits for a parent or
+    /// guardian. The account stays as it is meanwhile.
+    var savesWaitForAgeCheck: Bool {
+        isStoppedByAgeCheck || parentConsent != nil
+    }
+
     /// 13 to 17 was chosen, but the server holds the answer without its group (`keepingAgeGroup`): it predates ages 13 to
     /// 17. The account stays open to read, and nothing is saved until the server has the group.
     var isAgeGroupMissingOnServer: Bool {
@@ -231,7 +240,7 @@ final class UserStore: ObservableObject {
     }
 
     var canPerformUserWrites: Bool {
-        guard !compliance.isDeletingOrDeleted, !savesWaitForAge, !isStoppedByAgeCheck, let answer = effectiveAnswer else { return false }
+        guard !compliance.isDeletingOrDeleted, !savesWaitForAge, !savesWaitForAgeCheck, let answer = effectiveAnswer else { return false }
         return answer.status == .attestedAdult || answer.ageGroup == .ages13To17
     }
 
@@ -552,8 +561,9 @@ final class UserStore: ObservableObject {
     @discardableResult
     func saveWaitingAgeAnswer() async -> Bool {
         guard await refreshComplianceStatus() else { return !savesWaitForAge }
-        // "18 or older" is not sent from a phone where Apple says otherwise: the root asks who the account is for.
-        if let group = unsavedAgeAnswer, !isStoppedByAgeCheck {
+        // "18 or older" is not sent from a phone where Apple says otherwise: the root asks who the account is for. While the
+        // app waits for a parent, no answer is.
+        if let group = unsavedAgeAnswer, !savesWaitForAgeCheck {
             try? await submitAgeAnswer(.group(group))
         }
         clearSavedAgeAnswer()
@@ -998,13 +1008,13 @@ final class UserStore: ObservableObject {
         try await preferencesService.deletePreferences(items)
     }
 
-    /// Sends the age answer that waits, if any, and throws while it still does. It throws too where Apple's age check stands
-    /// against the account, which an answer read just now can show; the root says so then.
+    /// Sends the age answer that waits, if any, and throws while it still does. It throws too while Apple's age check says so
+    /// (`savesWaitForAgeCheck`), which an answer read just now can bring; the root shows why then.
     private func waitForAge() async throws {
         if savesWaitForAge {
             guard await saveWaitingAgeAnswer() else { throw ValidationError.ageNotSaved }
         }
-        guard !isStoppedByAgeCheck else { throw ValidationError.ageNotSaved }
+        guard !savesWaitForAgeCheck else { throw ValidationError.ageNotSaved }
     }
 
     // MARK: - Follow mutations (optimistic + backend sync)

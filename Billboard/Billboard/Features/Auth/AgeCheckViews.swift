@@ -36,6 +36,23 @@ nonisolated enum AgeCheckCopy {
     static let noAccountText = "Accounts are for people 13 and older. Apple says the Apple Account on this iPhone belongs to someone under 13. You can still read every bill."
     static let noAccountChoice = "If this Billboard account belongs to someone under 13, delete it. If it's yours and you share this iPhone, sign out. Signing out changes nothing in it."
     static let signOutAndReadTitle = "Sign out and read bills"
+
+    /// Under 18, with an earlier version on this phone, and a law asks for a parent's agreement to this one.
+    static let parentTitle = "A parent or guardian needs to agree"
+    static let parentText = "Apple says a law where you live requires a parent or guardian to agree to this version of Billboard. It opens when they do."
+
+    /// Where the question to the parent stands; nothing before it is asked.
+    static func parentStatus(_ consent: ParentConsent) -> String? {
+        switch consent {
+        case .notAsked: return nil
+        case .asked: return "Waiting for an answer from a parent or guardian."
+        case .declined: return "A parent or guardian said no. You can ask again."
+        }
+    }
+
+    static func parentButton(_ consent: ParentConsent) -> String {
+        consent == .notAsked ? "Ask a parent or guardian" : "Ask again"
+    }
 }
 
 /// "This account will be for ages 13 to 17": 18 or older was chosen, on Create account or for an account that exists, and
@@ -241,6 +258,105 @@ extension View {
         } message: {
             Text(AgeCheckCopy.confirmText(email: email))
         }
+    }
+}
+
+/// "A parent or guardian needs to agree" (project decision, 2026-12-23): in place of the whole app, signed in or not, for
+/// someone under 18 who had an earlier version, where Apple says a parent has to agree to this one. The app opens when one
+/// does. Apple sends the question and brings the answer; the app learns only yes or no. Deleting the account and signing
+/// out stay possible meanwhile.
+struct ParentConsentView: View {
+    @EnvironmentObject private var userStore: UserStore
+    let consent: ParentConsent
+    /// Nil when nobody is signed in.
+    let onSignOut: (() async -> Void)?
+
+    @State private var isAsking = false
+    @State private var isSigningOut = false
+    @State private var errorMessage: String?
+    @AccessibilityFocusState private var focus: AgeScreenFocus?
+
+    /// Starts with `errorMessage` under the button (tests).
+    init(consent: ParentConsent, errorMessage: String? = nil, onSignOut: (() async -> Void)?) {
+        self.consent = consent
+        _errorMessage = State(initialValue: errorMessage)
+        self.onSignOut = onSignOut
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: BillboardStyle.Space.l) {
+                AgeScreenTitle(AgeCheckCopy.parentTitle, focus: $focus)
+                AgeScreenText(AgeCheckCopy.parentText)
+
+                if let status = AgeCheckCopy.parentStatus(consent) {
+                    Text(status)
+                        .textRole(.body)
+                        .foregroundStyle(BillboardColors.primaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("parentConsent.status")
+                }
+
+                BBActionButton(
+                    title: AgeCheckCopy.parentButton(consent),
+                    action: { Task { await ask() } },
+                    isEnabled: !isSigningOut,
+                    isLoading: isAsking
+                )
+                .accessibilityIdentifier("parentConsent.ask")
+
+                if let errorMessage {
+                    RecordErrorText(errorMessage, announces: true)
+                        .accessibilityIdentifier("parentConsent.error")
+                }
+
+                if let onSignOut {
+                    accountChoices(onSignOut)
+                }
+            }
+            .ageScreenGutter()
+        }
+        .billboardBackground()
+        .preTabBar()
+        .focusesTitle($focus)
+        // The status changes above the button VoiceOver is on, and an answer can come at any time.
+        .announcesToVoiceOver(AgeCheckCopy.parentStatus(consent))
+    }
+
+    /// Each on a full-width row of its own, so that their targets do not touch.
+    private func accountChoices(_ onSignOut: @escaping () async -> Void) -> some View {
+        VStack(spacing: BillboardStyle.Space.s) {
+            NavigationLink {
+                DeleteAccountDataView()
+            } label: {
+                Text(DeleteAccountCopy.buttonTitle)
+                    .multilineTextAlignment(.center)
+            }
+            .buttonStyle(BillboardButtonStyle(kind: .destructive))
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .accessibilityIdentifier("parentConsent.deleteAccount")
+
+            Button(AgeCheckCopy.signOutTitle) {
+                Task {
+                    isSigningOut = true
+                    await onSignOut()
+                    isSigningOut = false
+                }
+            }
+            .buttonStyle(BillboardButtonStyle(kind: .textButton))
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .accessibilityIdentifier("parentConsent.signOut")
+        }
+        .disabled(isSigningOut)
+    }
+
+    @MainActor
+    private func ask() async {
+        guard !isAsking else { return }
+        errorMessage = nil
+        isAsking = true
+        defer { isAsking = false }
+        if await !userStore.ageCheck.askParent() { errorMessage = AuthErrorMessages.generic }
     }
 }
 

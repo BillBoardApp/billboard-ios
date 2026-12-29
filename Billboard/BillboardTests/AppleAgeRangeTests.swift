@@ -1,4 +1,5 @@
 import DeclaredAgeRange
+import PermissionKit
 import UIKit
 import XCTest
 @testable import Billboard
@@ -22,6 +23,26 @@ final class AppleAgeRangeTests: XCTestCase {
         ]
         for (features, expected) in duties {
             XCTAssertEqual(AgeDuties(features), expected, "\(features)")
+        }
+    }
+
+    /// Only a request that went out waits for an answer, and only a yes given on this phone is one.
+    @available(iOS 27.0, *)
+    func testWhatBecameOfARequestToAParent() {
+        let results: [(PermissionResult, ParentRequest)] = [
+            (.askToApprove(didSend: true), .sent), (.askToApprove(didSend: false), .notSent),
+            (.approveInPerson(approved: true), .agreed), (.approveInPerson(approved: false), .notSent), (.cancel, .notSent)
+        ]
+        for (result, expected) in results {
+            XCTAssertEqual(ParentRequest(result), expected, "\(result)")
+        }
+    }
+
+    /// Apple says "not available" about an adult. Every other error is only a request that failed.
+    func testWhyARequestToAParentFailed() {
+        XCTAssertEqual(ParentRequest(AskError.notAvailable), .notForThisPerson)
+        for error in [AskError.unknown, AskError.invalidQuestion, URLError(.notConnectedToInternet)] as [any Error] {
+            XCTAssertEqual(ParentRequest(error), .failed, "\(error)")
         }
     }
 
@@ -60,6 +81,16 @@ final class AppleAgeRangeTests: XCTestCase {
         }
         XCTAssertEqual(answer, .range(lowest: 13))
         XCTAssertGreaterThanOrEqual(looks, 8, "longer than the limit")
+    }
+
+    /// A sheet over the app, or something outside it in front, such as a message to a parent.
+    func testWhatCountsAsApplesSheet() throws {
+        let window = try makeWindow()
+        defer { close(window) }
+        let plain = UIViewController()
+        XCTAssertFalse(AppleAgeRange.isCovered(plain, window: { window }))
+        XCTAssertTrue(AppleAgeRange.isCovered(plain, window: { nil }))
+        XCTAssertTrue(AppleAgeRange.isCovered(Presenter(presenting: UIViewController()), window: { window }))
     }
 
     // MARK: - Where Apple's sheet goes

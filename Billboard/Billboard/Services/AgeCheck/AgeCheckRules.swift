@@ -10,8 +10,9 @@ nonisolated enum AgeCheckRules {
     static let accountAge = 13
     static let adultAge = 18
 
-    /// The number of the app's latest significant change, raised by hand and only for such a change. A phone checked under
-    /// a lower number is checked once more. Version 1.4, which opens Billboard to people under 18, is number 1.
+    /// The number of the app's latest significant change, raised by hand, only for such a change and together with the words
+    /// about it (`ChangeNotice`). A phone checked under a lower number is checked once more. Version 1.4, which opens
+    /// Billboard to people under 18, is number 1.
     static let currentChange = 1
 
     /// What an age range leads to, by its lowest age alone: Apple may use a law's own age groups and not the app's.
@@ -28,6 +29,31 @@ nonisolated enum AgeCheckRules {
         case .readingOnly: return true
         }
     }
+
+    /// What follows from Apple's `duties` for someone who had the app before its latest change. Apple's set can name what
+    /// a law asks for people of any age, so the check's result says which part is about this person: `limit` is set only
+    /// for someone Apple says is under 18.
+    static func changeStep(duties: AgeDuties, limit: PhoneAgeLimit?) -> ChangeStep? {
+        if limit != nil { return duties.contains(.parentConsent) ? .askParent : nil }
+        return duties.contains(.changeNotice) ? .tell : nil
+    }
+}
+
+/// What a law asks of the app about its latest significant change.
+nonisolated enum ChangeStep: Equatable, Sendable {
+    /// Tell the person what changed, once.
+    case tell
+    /// Wait for a parent or guardian to agree to it.
+    case askParent
+}
+
+/// Where the question to a parent or guardian stands. The app stays closed meanwhile (`ParentConsentView`).
+nonisolated enum ParentConsent: String, Codable, Sendable {
+    case notAsked
+    /// It was sent. Apple keeps no "still waiting" to look up, so this phone remembers that it asked.
+    case asked
+    /// The answer was no. They can be asked again.
+    case declined
 }
 
 /// What a phone can do where Apple's check led to a limit. All the app keeps of the check's result: never the age range.

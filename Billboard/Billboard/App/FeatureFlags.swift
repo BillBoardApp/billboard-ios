@@ -24,7 +24,8 @@ nonisolated enum FeatureFlags {
     static let glassChrome = true
 
     /// Apple's age check (`AgeCheckModel`): where Apple says a law asks for the person's age range, the app asks Apple for
-    /// it in the background, and an account can be used on this phone only as that range allows. Off: Apple is asked
-    /// nothing, and a limit kept earlier does not count.
+    /// it in the background, and an account can be used on this phone only as that range allows. The notice about what
+    /// changed and the wait for a parent or guardian are part of it. Off: Apple is asked nothing, and neither a limit nor a
+    /// wait kept earlier counts.
     static let ageCheck = true
 }

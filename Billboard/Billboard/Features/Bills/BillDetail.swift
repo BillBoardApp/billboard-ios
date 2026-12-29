@@ -791,10 +791,11 @@ private struct BillDetailContent: View {
     /// here is recorded again when tapped (`BillVoteBarModel.recordsHeldAbstain`), and so is a vote that isn't
     /// counted in results (`isShownVoteNotCounted`).
     ///
-    /// Nothing is cast while the account's age answer waits for the server (`voteWaitsForAge(_:isRetry:)`), nor where
-    /// Apple's age check stands against the account, which an answer read for this very vote can show. The root says so then.
+    /// Nothing is cast while the account's age answer waits for the server (`voteWaitsForAge(_:isRetry:)`), nor while Apple's
+    /// age check says so (`UserStore.savesWaitForAgeCheck`), which an answer read for this very vote can bring. The root shows
+    /// why then.
     private func castVote(_ choice: VoteChoice, isRetry: Bool = false) {
-        guard !userStore.isStoppedByAgeCheck else {
+        guard !userStore.savesWaitForAgeCheck else {
             refusalText = nil
             return
         }

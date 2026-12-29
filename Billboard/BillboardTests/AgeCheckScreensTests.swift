@@ -53,6 +53,17 @@ final class AgeCheckScreensTests: XCTestCase {
             "If this Billboard account belongs to someone under 13, delete it. If it's yours and you share this iPhone, sign out. Signing out changes nothing in it."
         )
         XCTAssertEqual(AgeCheckCopy.signOutAndReadTitle, "Sign out and read bills")
+        XCTAssertEqual(AgeCheckCopy.parentTitle, "A parent or guardian needs to agree")
+        XCTAssertEqual(
+            AgeCheckCopy.parentText,
+            "Apple says a law where you live requires a parent or guardian to agree to this version of Billboard. It opens when they do."
+        )
+        XCTAssertNil(AgeCheckCopy.parentStatus(.notAsked))
+        XCTAssertEqual(AgeCheckCopy.parentStatus(.asked), "Waiting for an answer from a parent or guardian.")
+        XCTAssertEqual(AgeCheckCopy.parentStatus(.declined), "A parent or guardian said no. You can ask again.")
+        XCTAssertEqual(AgeCheckCopy.parentButton(.notAsked), "Ask a parent or guardian")
+        XCTAssertEqual(AgeCheckCopy.parentButton(.asked), "Ask again")
+        XCTAssertEqual(AgeCheckCopy.parentButton(.declined), "Ask again")
         XCTAssertEqual(YourAgeCopy.stillAges13To17Title, "Apple still says 13 to 17")
         XCTAssertEqual(
             stillAges13To17Text,
@@ -66,7 +77,8 @@ final class AgeCheckScreensTests: XCTestCase {
             AgeCheckCopy.ages13To17Title, AgeCheckCopy.ages13To17Text, AgeCheckCopy.underThirteenText, AgeCheckCopy.whoseAccountTitle,
             AgeCheckCopy.whoseAccountText, AgeCheckCopy.ages13To17Note, AgeCheckCopy.signOutNote, AgeCheckCopy.confirmTitle,
             AgeCheckCopy.confirmText(email: "jordan@example.com"), AgeCheckCopy.noAccountTitle, AgeCheckCopy.noAccountText,
-            AgeCheckCopy.noAccountChoice, YourAgeCopy.stillAges13To17Title, stillAges13To17Text
+            AgeCheckCopy.noAccountChoice, YourAgeCopy.stillAges13To17Title, stillAges13To17Text, AgeCheckCopy.parentTitle,
+            AgeCheckCopy.parentText, ChangeNotice.text
         ]
         for line in words {
             for prompt in ["Settings", "iCloud", "update your", "change your", "correct your", "Family Sharing", "birthday in"] {
@@ -859,6 +871,157 @@ final class AgeCheckScreensTests: XCTestCase {
         }
     }
 
+    // MARK: - A parent or guardian has to agree
+
+    /// The real root, signed out: the screen stands in place of sign-in, also while someone is on Create account, and
+    /// sign-in is back as soon as a parent agrees.
+    func testTheRootWaitsForAParent() throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let apple = FakeAgeRange(duties: [.ageRange, .parentConsent], range: .range(lowest: 13))
+        let user = try store(limit: nil, apple: apple, followsEarlierVersion: true)
+        let page = host(
+            RootView().environmentObject(signedOutAuth()).environmentObject(user),
+            showing: "Create account",
+            height: 844,
+            scene: scene
+        )
+        defer { page.close() }
+        XCTAssertTrue(page.activate("Create account"), page.text())
+        XCTAssertTrue(page.run(untilSettled: { page.text().contains(AgeQuestionCopy.title) }), page.text())
+        XCTAssertNil(user.parentConsent, "Apple's question waits for this one")
+
+        XCTAssertTrue(page.activate("13 to 17"), page.text())
+        XCTAssertTrue(page.activate("Continue"), page.text())
+        user.ageCheck.appBecameActive()
+        XCTAssertTrue(page.run(untilSettled: { page.text().contains(AgeCheckCopy.parentTitle) }), page.text())
+        XCTAssertNil(page.label(ofIdentifier: "signup.email"))
+        XCTAssertFalse(page.text().contains("Sign in"), page.text())
+        for account in ["Delete account and data", "Sign out"] {
+            XCTAssertFalse(page.text().contains(account), "nobody is signed in: \(page.text())")
+        }
+
+        XCTAssertTrue(page.run(until: { apple.isListening }))
+        apple.answerAsParent(true)
+        XCTAssertTrue(page.run(untilSettled: { page.text().contains("Sign in") }), page.text())
+        XCTAssertFalse(page.text().contains(AgeCheckCopy.parentTitle), page.text())
+    }
+
+    /// The button asks, and the screen says where that stands, to VoiceOver too. A request that fails says so, and the app
+    /// stays closed.
+    func testAskingAParent() throws {
+        let apple = FakeAgeRange()
+        apple.parentRequest = .failed
+        let user = try store(limit: .votesNotCounted, apple: apple, consent: .notAsked)
+        var said: [String] = []
+        let page = host(
+            ParentScreen().environmentObject(user).environment(\.announceToVoiceOver, { said.append($0) }),
+            showing: AgeCheckCopy.parentTitle
+        )
+        defer { page.close() }
+        XCTAssertTrue(page.activate("Ask a parent or guardian"), page.text())
+        XCTAssertTrue(page.run(until: { page.label(ofIdentifier: "parentConsent.error") == AuthErrorMessages.generic }), page.text())
+        XCTAssertEqual(user.parentConsent, .notAsked)
+
+        apple.parentRequest = .sent
+        XCTAssertTrue(page.activate("Ask a parent or guardian"), page.text())
+        XCTAssertTrue(page.run(until: { page.text().contains("Waiting for an answer from a parent or guardian.") }), page.text())
+        XCTAssertNil(page.label(ofIdentifier: "parentConsent.error"))
+        apple.answerAsParent(false)
+        XCTAssertTrue(page.run(until: { page.text().contains("A parent or guardian said no. You can ask again.") }), page.text())
+        XCTAssertTrue(page.activate("Ask again"), page.text())
+        XCTAssertTrue(page.run(until: { user.parentConsent == .asked }), page.text())
+        page.run(0.2)
+        XCTAssertEqual(apple.parentRequests.count, 3)
+        XCTAssertEqual(said, [
+            AuthErrorMessages.generic, "Waiting for an answer from a parent or guardian.",
+            "A parent or guardian said no. You can ask again.", "Waiting for an answer from a parent or guardian."
+        ])
+    }
+
+    /// While the app waits, nothing is saved from this phone: no change, no vote that failed earlier and no waiting age
+    /// answer. Afterwards the account is as it was.
+    func testNothingIsSavedWhileTheAppWaitsForAParent() async throws {
+        let votes = FakeBillVotesService()
+        let (billsStore, voteStore, scope) = await makeCompanionStore(bills: [companionTestBill("BILLS-119hr1")], groups: [], votes: votes)
+        votes.setFeedbackError = URLError(.notConnectedToInternet)
+        let bill = try XCTUnwrap(billsStore.bills.first)
+        _ = await billsStore.submitVote(billID: bill.id, vote: .yea, watch: nil)?.value
+        votes.setFeedbackError = nil
+        votes.batchResult = .success(["BILLS-119hr1": .notVoted])
+
+        let apple = FakeAgeRange()
+        let account = try makeAccount(status: "self_reported_under18", group: "13_17", limit: .votesNotCounted, apple: apple, consent: .asked)
+        await account.load()
+        billsStore.connect(userStore: account.store)
+        XCTAssertFalse(account.store.canPerformUserWrites)
+        let isFollowed = await account.run { await $0.toggleMemberSubscription(manifestId: "K000384").value }
+        XCTAssertFalse(isFollowed)
+        XCTAssertEqual(account.preferences.putCalls, [])
+        let held = await billsStore.resendUnsavedVotesOnce()
+        XCTAssertEqual(held, [:])
+        XCTAssertEqual(votes.setFeedbackCalls.count, 1, "only the one that failed")
+
+        let unanswered = try makeAccount(status: "unknown", limit: .votesNotCounted, consent: .asked)
+        unanswered.answers.save(.ages13To17, email: unanswered.email)
+        await unanswered.load()
+        _ = await unanswered.saveWaitingAnswer()
+        XCTAssertEqual(unanswered.server.sent, [])
+        XCTAssertEqual(unanswered.answers.waitingAnswer(email: unanswered.email)?.group, .ages13To17, "it is still there")
+
+        for _ in 0..<40 { await Task.yield() }
+        apple.answerAsParent(true)
+        XCTAssertTrue(account.store.canPerformUserWrites)
+        XCTAssertEqual(account.screen, .tabs)
+        XCTAssertEqual(account.server.sent, [], "the account did not change")
+        await settleBillsCache(scope: scope)
+        withExtendedLifetime(voteStore) {}
+    }
+
+    /// What VoiceOver reads and where a finger can go, before and after asking, signed in and not. Delete account and data
+    /// opens that screen, and Sign out only signs out.
+    func testTheParentScreensOrderAndChoices() throws {
+        let status = [ParentConsent.asked: "Waiting for an answer from a parent or guardian.", .declined: "A parent or guardian said no. You can ask again."]
+        for consent in [ParentConsent.notAsked, .asked, .declined] {
+            for isSignedIn in [true, false] {
+                for size in [DynamicTypeSize.large, .accessibility5] {
+                    var signOuts = 0
+                    let user = try store(limit: .votesNotCounted, apple: FakeAgeRange(), consent: consent)
+                    let page = host(
+                        NavigationStack { ParentConsentView(consent: consent, onSignOut: isSignedIn ? { signOuts += 1 } : nil) }
+                            .environmentObject(signedOutAuth())
+                            .environmentObject(user)
+                            .environment(\.dynamicTypeSize, size),
+                        showing: AgeCheckCopy.parentTitle,
+                        height: 3000
+                    )
+                    defer { page.close() }
+                    let expected = [AgeCheckCopy.parentTitle, AgeCheckCopy.parentText] + [status[consent]].compactMap { $0 }
+                        + [consent == .notAsked ? "Ask a parent or guardian" : "Ask again"]
+                        + (isSignedIn ? ["Delete account and data", "Sign out"] : [])
+                    // The wordmark in the bar aside.
+                    XCTAssertEqual(page.strings().filter { $0 != "Billboard" }, expected, "\(consent) \(size)")
+                    XCTAssertEqual(page.traits(of: expected[0])?.contains(.header), true)
+                    var below: CGFloat = 0
+                    for words in expected {
+                        let frame = try XCTUnwrap(page.frame(of: words), words)
+                        XCTAssertGreaterThanOrEqual(frame.minY, below - 0.5, "\(size): \(words) runs into the line above")
+                        XCTAssertLessThanOrEqual(frame.maxX, 390, "\(size): \(words)")
+                        below = frame.maxY
+                        if page.traits(of: words)?.contains(.button) == true {
+                            XCTAssertGreaterThanOrEqual(frame.height, 44, "\(size): \(words)")
+                        }
+                    }
+                    guard isSignedIn, size == .large, consent == .asked else { continue }
+                    XCTAssertTrue(page.activate("Sign out"), page.text())
+                    XCTAssertTrue(page.run(until: { signOuts == 1 }))
+                    XCTAssertEqual(user.parentConsent, .asked, "it is about the phone, so it stays")
+                    XCTAssertTrue(page.activate("Delete account and data"), page.text())
+                    XCTAssertTrue(page.run(untilSettled: { page.text().contains(DeleteAccountCopy.warning) }), page.text())
+                }
+            }
+        }
+    }
+
     // MARK: - Drawings
 
     /// Every new screen in light and dark, at the default size and the largest, for review.
@@ -870,12 +1033,22 @@ final class AgeCheckScreensTests: XCTestCase {
                 CreateAccountView(step: step, ageChoice: .adult, phoneAgeMark: PhoneAgeMarkStore(directory: nil), onReadBills: {})
             }.environmentObject(user))
         }
+        func parent(_ consent: ParentConsent, errorMessage: String? = nil, onSignOut: (() async -> Void)? = nil) -> AnyView {
+            AnyView(NavigationStack {
+                ParentConsentView(consent: consent, errorMessage: errorMessage, onSignOut: onSignOut)
+            }.environmentObject(young))
+        }
         let screens: [(String, AnyView)] = [
             ("sign-up-ages-13-to-17", signUp(.ages13To17Here, account.store)),
             ("sign-up-under-13", signUp(.underThirteenHere, young)),
             ("whose-account", AnyView(NavigationStack { WhoseAccountView {} }.environmentObject(account.store))),
             ("whose-account-error", AnyView(NavigationStack { WhoseAccountView(errorMessage: AuthErrorMessages.network) {} }.environmentObject(account.store))),
-            ("no-account-here", AnyView(NavigationStack { NoAccountHereView {} }.environmentObject(young)))
+            ("no-account-here", AnyView(NavigationStack { NoAccountHereView {} }.environmentObject(young))),
+            ("parent-not-asked", parent(.notAsked) {}),
+            ("parent-asked", parent(.asked) {}),
+            ("parent-said-no", parent(.declined) {}),
+            ("parent-signed-out", parent(.notAsked)),
+            ("parent-error", parent(.notAsked, errorMessage: AuthErrorMessages.generic) {})
         ]
         for (styleName, style) in [("light", UIUserInterfaceStyle.light), ("dark", .dark)] {
             for size in [DynamicTypeSize.large, .accessibility5] {
@@ -957,33 +1130,41 @@ final class AgeCheckScreensTests: XCTestCase {
         return auth
     }
 
-    private func temporaryMark(limit: PhoneAgeLimit?) -> PhoneAgeMarkStore {
+    private func temporaryMark(limit: PhoneAgeLimit?, consent: ParentConsent? = nil) -> PhoneAgeMarkStore {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("age-check-\(UUID().uuidString)", isDirectory: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
         let mark = PhoneAgeMarkStore(directory: directory)
         if let limit { mark.rememberCheck(limit: limit, change: AgeCheckRules.currentChange, askedAgainAt: nil) }
+        if let consent { mark.rememberParentConsent(consent) }
         return mark
     }
 
-    /// A signed-out phone's store, checked earlier with this `limit`.
-    private func store(limit: PhoneAgeLimit?, apple: FakeAgeRange) throws -> UserStore {
-        let mark = temporaryMark(limit: limit)
+    /// A signed-out phone's store, checked earlier with this `limit`, on an update that waits for a parent with `consent`.
+    private func store(
+        limit: PhoneAgeLimit?,
+        apple: FakeAgeRange,
+        consent: ParentConsent? = nil,
+        followsEarlierVersion: Bool = false
+    ) throws -> UserStore {
+        let mark = temporaryMark(limit: limit, consent: consent)
         return UserStore(
             preferencesService: StaticPreferencesService(items: []),
             congressService: FakeCongressService(),
             phoneAgeMark: mark,
-            ageCheck: AgeCheckModel(apple: apple, store: mark)
+            ageCheck: AgeCheckModel(apple: apple, store: mark, followsEarlierVersion: followsEarlierVersion || consent != nil)
         )
     }
 
-    /// An account with this answer on the server, on a phone checked earlier with this `limit`.
+    /// An account with this answer on the server, on a phone checked earlier with this `limit`, and on an update that waits for
+    /// a parent with `consent`.
     private func makeAccount(
         status: String,
         group: String? = nil,
         limit: PhoneAgeLimit? = nil,
         apple: FakeAgeRange? = nil,
         server: AgeServer? = nil,
-        email: String? = nil
+        email: String? = nil,
+        consent: ParentConsent? = nil
     ) throws -> AgeTestAccount {
         let suiteName = "age-check-tests-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
@@ -995,14 +1176,14 @@ final class AgeCheckScreensTests: XCTestCase {
         }
         let accountServer = server ?? AgeServer()
         if server == nil, status != "unknown" { accountServer.store(status: status, group: group) }
-        let mark = temporaryMark(limit: limit)
+        let mark = temporaryMark(limit: limit, consent: consent)
         return AgeTestAccount(
             userId: userId,
             server: accountServer,
             answers: AdultAnswerStore(defaults: defaults),
             mark: mark,
             preferences: StaticPreferencesService(items: []),
-            ageCheck: AgeCheckModel(apple: apple ?? FakeAgeRange(), store: mark),
+            ageCheck: AgeCheckModel(apple: apple ?? FakeAgeRange(), store: mark, followsEarlierVersion: consent != nil),
             email: email
         )
     }
@@ -1137,6 +1318,17 @@ private struct SignedInRoot: View {
         SignedInScreens(screen: gate.screen, isAgeQuestionAnswered: $isAgeQuestionAnswered) {}
             .holdsApplesQuestion(userStore.ageCheck, while: gate.holdsApplesQuestion)
             .onChange(of: gate.screen, initial: true) { _, screen in onScreen(screen) }
+    }
+}
+
+/// The parent's screen as the root shows it: for as long as the store says that the app waits.
+private struct ParentScreen: View {
+    @EnvironmentObject private var userStore: UserStore
+
+    var body: some View {
+        if let consent = userStore.parentConsent {
+            NavigationStack { ParentConsentView(consent: consent, onSignOut: nil) }
+        }
     }
 }
 
