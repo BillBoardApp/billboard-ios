@@ -13,7 +13,7 @@ import os
 struct BillBoardApp: App {
     @UIApplicationDelegateAdaptor(PushNotificationsAppDelegate.self) private var pushDelegate
     @StateObject private var auth = AuthManager()
-    @StateObject private var userStore = UserStore()
+    @StateObject private var userStore = UserStore(ageCheck: .forThisLaunch(apple: AppleAgeRange()))
     /// App Settings > Appearance. System by default; the app never forces an appearance.
     @AppStorage(AppearancePreference.storageKey) private var appearance: AppearancePreference = .system
     /// Set when Amplify could not be configured. Every auth and API call would fail, so the app shows the

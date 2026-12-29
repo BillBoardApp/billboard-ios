@@ -25,7 +25,7 @@ Contributions: [CONTRIBUTING.md](CONTRIBUTING.md). Security reports: [SECURITY.m
 ## Requirements
 
 - Xcode 27.2, with the iOS 27.2 simulator runtime and an iPhone 17 simulator: the repository's CI and the project's
-  gate use exactly these. The app targets iOS 26.0. Install runtimes in Xcode > Settings > Components, and list
+  gate use exactly these. The app targets iOS 26.4. Install runtimes in Xcode > Settings > Components, and list
   simulators with `xcrun simctl list devices available`.
 - Swift packages (Amplify) resolve on the first build from `BillBoard.xcworkspace/xcshareddata/swiftpm/Package.resolved`.
 - Optional: `bundle install` once, for `xcpretty` (from the `Gemfile`). Without it, drop `| xcpretty` from the commands.

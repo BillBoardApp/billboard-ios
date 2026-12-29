@@ -478,6 +478,75 @@ final class AgeQuestionTests: XCTestCase {
         }
     }
 
+    /// The answer read so late can be 18 or older on a phone where Apple says 13 to 17. The vote that read it is not cast:
+    /// Apple is asked again, then the root asks who the account is for, and it goes, uncounted, once the person has said 13
+    /// to 17 and votes again.
+    func testAVoteStopsWhereTheAnswerItReadIsNotForThisPhone() throws {
+        let account = try loadedAccount(status: "attested_adult", isOffline: true, limit: .votesNotCounted)
+        XCTAssertTrue(account.store.isAgeNotRead, "precondition")
+        XCTAssertEqual(account.screen, .tabs, "precondition")
+        let votes = FakeBillVotesService()
+        let page = billPage(for: account, votes: votes)
+        APIClient.$current.withValue(account.server.client) {
+            let host = AccessibilityTreeText.Host(page.view, size: CGSize(width: 390, height: 9000), settle: 0.6)
+            defer { host.close() }
+            XCTAssertTrue(host.run(until: { host.traits(of: "Vote Yea")?.contains(.notEnabled) == false }), host.text())
+            XCTAssertTrue(host.activate("Vote Yea", settle: 0.6), host.text())
+            XCTAssertTrue(host.run(until: { host.label(ofIdentifier: BillVoteBarModel.refusalIdentifier) != nil }), host.text())
+
+            account.server.isOffline = false
+            XCTAssertTrue(host.activate("Vote Yea", settle: 0.6), host.text())
+            XCTAssertTrue(host.run(until: { account.screen == .askingApple }))
+            host.run(0.6)
+            XCTAssertEqual(votes.setFeedbackCalls, [])
+            XCTAssertNil(host.label(ofIdentifier: BillVoteBarModel.summaryIdentifier), "and none is shown")
+            XCTAssertNil(host.label(ofIdentifier: BillVoteBarModel.refusalIdentifier), "the age is read now")
+            XCTAssertTrue(host.activate("Vote Yea", settle: 0.6), host.text())
+            XCTAssertEqual(votes.setFeedbackCalls, [], "nor another, while Apple is asked again")
+
+            Task { await account.askAboutLimit() }
+            XCTAssertTrue(host.run(until: { account.screen == .whoseAccount }), "Apple gave no answer")
+            XCTAssertTrue(host.activate("Vote Yea", settle: 0.6), host.text())
+            XCTAssertEqual(votes.setFeedbackCalls, [], "nor while the person has not said who the account is for")
+
+            let answered = expectation(description: "13 to 17 is saved")
+            Task {
+                try? await account.submit(.ages13To17)
+                answered.fulfill()
+            }
+            wait(for: [answered], timeout: 10)
+            XCTAssertEqual(account.screen, .tabs)
+            XCTAssertTrue(host.activate("Vote Yea", settle: 0.6), host.text())
+            XCTAssertTrue(host.run(until: { votes.setFeedbackCalls.count == 1 }), host.text())
+            XCTAssertEqual(votes.setFeedbackCalls.map(\.countedInResults), [false])
+        }
+        withExtendedLifetime(page) {}
+    }
+
+    /// The same for a follow and a watch.
+    func testASaveStopsWhereTheAnswerItReadIsNotForThisPhone() async throws {
+        for save in [
+            { await $0.toggleMemberSubscription(manifestId: "K000384").value },
+            { await $0.addWatch(guid: "BILLS-119hr1")?.value ?? false }
+        ] as [@MainActor (UserStore) async -> Bool] {
+            let preferences = StaticPreferencesService(items: [])
+            let account = try makeAccount(status: "attested_adult", group: nil, preferences: preferences, limit: .votesNotCounted)
+            account.server.isOffline = true
+            await account.load()
+            XCTAssertTrue(account.store.isAgeNotRead, "precondition")
+
+            account.server.isOffline = false
+            let isSaved = await account.run(save)
+            XCTAssertFalse(isSaved)
+            XCTAssertEqual(preferences.putCalls, [])
+            XCTAssertEqual(account.screen, .askingApple)
+            await account.askAboutLimit()
+            XCTAssertEqual(account.screen, .whoseAccount)
+            XCTAssertEqual(account.store.profile.subscribedMemberIDs, [])
+            XCTAssertEqual(account.store.profile.watchedBillGUIDs, [])
+        }
+    }
+
     /// Two phones at once: the answer that lost does not wait to overwrite the one that is stored.
     func testAnAnswerThatLostIsNotKept() async throws {
         let account = try await account(status: "unknown")
@@ -711,7 +780,7 @@ final class AgeQuestionTests: XCTestCase {
             group: .ages13To17,
             buttonTitle: "Change to 13 to 17",
             question: "Take your votes out of results?",
-            message: "All your votes will leave results, usually within a few minutes. If you change this back later, you'd have to vote again on each bill. You keep your votes in your own record. If we checked your address, we remove the codes we kept for it.",
+            message: "All your votes will leave results, usually within a few minutes. If you change this back later, you'd have to vote again on each bill. You keep your votes in your own record. If we checked your address, we remove your account's link to it.",
             confirmTitle: "I'm 13 to 17"
         ))
     }
@@ -956,8 +1025,13 @@ final class AgeQuestionTests: XCTestCase {
     }
 
     /// The same for a test that hosts a view: those run the main run loop, which an async test holds.
-    private func loadedAccount(status: String, group: String? = nil, isOffline: Bool = false) throws -> AgeTestAccount {
-        let account = try makeAccount(status: status, group: group, preferences: nil)
+    private func loadedAccount(
+        status: String,
+        group: String? = nil,
+        isOffline: Bool = false,
+        limit: PhoneAgeLimit? = nil
+    ) throws -> AgeTestAccount {
+        let account = try makeAccount(status: status, group: group, preferences: nil, limit: limit)
         account.server.isOffline = isOffline
         let loaded = expectation(description: "the refresh ended")
         Task { @MainActor in
@@ -1002,7 +1076,13 @@ final class AgeQuestionTests: XCTestCase {
         return (AnyView(view), voteStore)
     }
 
-    private func makeAccount(status: String, group: String?, preferences: StaticPreferencesService?) throws -> AgeTestAccount {
+    /// `limit` is what Apple's age check led to on this phone earlier.
+    private func makeAccount(
+        status: String,
+        group: String?,
+        preferences: StaticPreferencesService?,
+        limit: PhoneAgeLimit? = nil
+    ) throws -> AgeTestAccount {
         let suiteName = "age-question-tests-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         let userId = "age-question-tests-\(UUID().uuidString)"
@@ -1013,12 +1093,15 @@ final class AgeQuestionTests: XCTestCase {
         }
         let server = AgeServer()
         if status != "unknown" { server.store(status: status, group: group) }
+        let mark = try temporaryMark()
+        if let limit { mark.rememberCheck(limit: limit, change: AgeCheckRules.currentChange, askedAgainAt: nil) }
         return AgeTestAccount(
             userId: userId,
             server: server,
             answers: AdultAnswerStore(defaults: defaults),
-            mark: try temporaryMark(),
-            preferences: preferences ?? StaticPreferencesService(items: [])
+            mark: mark,
+            preferences: preferences ?? StaticPreferencesService(items: []),
+            ageCheck: limit.map { _ in AgeCheckModel(apple: FakeAgeRange(), store: mark) }
         )
     }
 }
@@ -1035,18 +1118,27 @@ private final class SpokenLines {
 
 /// One signed-in account on one phone: its store, and what the phone and the server keep.
 @MainActor
-private final class AgeTestAccount {
+final class AgeTestAccount {
     let userId: String
     /// What the waiting answer is kept under. The store hashes it, so any text does.
-    var email: String { "account \(userId)" }
+    let email: String
     let server: AgeServer
     let answers: AdultAnswerStore
     let mark: PhoneAgeMarkStore
     let preferences: StaticPreferencesService
     let store: UserStore
 
-    init(userId: String, server: AgeServer, answers: AdultAnswerStore, mark: PhoneAgeMarkStore, preferences: StaticPreferencesService) {
+    init(
+        userId: String,
+        server: AgeServer,
+        answers: AdultAnswerStore,
+        mark: PhoneAgeMarkStore,
+        preferences: StaticPreferencesService,
+        ageCheck: AgeCheckModel? = nil,
+        email: String? = nil
+    ) {
         self.userId = userId
+        self.email = email ?? "account \(userId)"
         self.server = server
         self.answers = answers
         self.mark = mark
@@ -1055,13 +1147,14 @@ private final class AgeTestAccount {
             preferencesService: preferences,
             congressService: FakeCongressService(),
             adultAnswerStore: answers,
-            phoneAgeMark: mark
+            phoneAgeMark: mark,
+            ageCheck: ageCheck
         )
     }
 
-    /// The launch: this phone's copy, then the server. Without `readsAttributes` it is the start after a sign-in whose
-    /// attributes could not be read.
-    func load(readsAttributes: Bool = true) async {
+    /// The launch: this phone's copy, then the server, then Apple where an earlier limit stands against the account (unless
+    /// `asksApple` is false). Without `readsAttributes` it is the start after a sign-in whose attributes could not be read.
+    func load(readsAttributes: Bool = true, asksApple: Bool = true) async {
         showSavedCopy(signInEmail: readsAttributes ? nil : email)
         await APIClient.$current.withValue(server.client) {
             await store.refresh(userId: userId, attributes: !readsAttributes ? nil : [
@@ -1070,6 +1163,14 @@ private final class AgeTestAccount {
                 AuthUserAttribute(.custom("district"), value: "11")
             ])
         }
+        if asksApple { await askAboutLimit() }
+    }
+
+    /// What the root does before a screen says that the phone's limit stands against the account (`SignedInScreens`).
+    func askAboutLimit() async {
+        guard screen == .askingApple else { return }
+        store.ageCheck.appBecameActive()
+        await store.ageCheck.askAboutLimit()
     }
 
     /// The launch's first moment, before anything is read.
@@ -1079,8 +1180,8 @@ private final class AgeTestAccount {
     }
 
     /// The same account at its next launch, before it.
-    func nextLaunch() -> AgeTestAccount {
-        AgeTestAccount(userId: userId, server: server, answers: answers, mark: mark, preferences: preferences)
+    func nextLaunch(ageCheck: AgeCheckModel? = nil) -> AgeTestAccount {
+        AgeTestAccount(userId: userId, server: server, answers: answers, mark: mark, preferences: preferences, ageCheck: ageCheck, email: email)
     }
 
     /// The same account at the next launch.
@@ -1111,18 +1212,20 @@ private final class AgeTestAccount {
     }
 
     /// What the root shows once the launch's own resend of a waiting answer has ended.
-    var screen: SignedInGate.Screen {
+    var screen: SignedInGate.Screen { gate.screen }
+
+    var gate: SignedInGate {
         SignedInGate(
             userStore: store,
             hasStoredAdultAnswer: store.unsavedAgeAnswer != nil,
             adultAnswerRetry: .finished
-        ).screen
+        )
     }
 }
 
 /// A server that holds one account's age answer, as the contract describes it; every other request fails as offline.
 @MainActor
-private final class AgeServer {
+final class AgeServer {
     private var status = "unknown"
     private var group: String?
     private var setAt: String?
