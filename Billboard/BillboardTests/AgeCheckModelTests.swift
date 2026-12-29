@@ -2,7 +2,8 @@ import XCTest
 @testable import Billboard
 
 /// Apple's age check without its screens (`AgeCheckScreensTests` has those): what follows from each answer, when Apple is
-/// asked, and what the phone keeps. A stand-in answers for Apple, and a test can hold its answers back.
+/// asked, and what the phone keeps. A stand-in answers for Apple, and a test can hold its answers back. Every phone here is a
+/// new install, which hears nothing about what changed; `AgeChangeTests` has the others.
 @MainActor
 final class AgeCheckModelTests: XCTestCase {
     private var folder: URL!
@@ -80,7 +81,7 @@ final class AgeCheckModelTests: XCTestCase {
             XCTAssertEqual(apple.dutiesAsked, 1, "\(String(describing: duties))")
             XCTAssertEqual(apple.rangesAsked, 0, "\(String(describing: duties))")
             XCTAssertNil(model.limit)
-            XCTAssertEqual(store.load(now: now), PhoneAgeMark())
+            XCTAssertEqual(store.load(now: now), PhoneAgeMark(settledChange: 1))
         }
         apple = FakeAgeRange(duties: [.ageRange, .parentConsent], range: .range(lowest: 18))
         _ = await launched()
@@ -94,7 +95,7 @@ final class AgeCheckModelTests: XCTestCase {
             apple = FakeAgeRange(range: .range(lowest: range))
             let model = await launched()
             XCTAssertEqual(model.limit, limit)
-            XCTAssertEqual(store.load(now: now), PhoneAgeMark(limit: limit, checkedChange: 1))
+            XCTAssertEqual(store.load(now: now), PhoneAgeMark(limit: limit, checkedChange: 1, settledChange: 1))
 
             let next = await launched()
             XCTAssertEqual(next.limit, limit, "kept for the next launch")
@@ -106,7 +107,7 @@ final class AgeCheckModelTests: XCTestCase {
         for launches in 1...3 {
             let model = await launched()
             XCTAssertNil(model.limit)
-            XCTAssertEqual(store.load(now: now), PhoneAgeMark())
+            XCTAssertEqual(store.load(now: now), PhoneAgeMark(settledChange: 1))
             XCTAssertEqual(apple.rangesAsked, launches)
         }
     }
@@ -136,7 +137,7 @@ final class AgeCheckModelTests: XCTestCase {
         apple.holdsRange?.open()
         await settle()
         XCTAssertNil(model.limit)
-        XCTAssertEqual(store.load(now: now), PhoneAgeMark(checkedChange: 2))
+        XCTAssertEqual(store.load(now: now), PhoneAgeMark(checkedChange: 2, settledChange: 2))
     }
 
     /// One question at a time: Apple's waits for the app's own, and only Apple's silent one goes ahead meanwhile.
@@ -258,7 +259,7 @@ final class AgeCheckModelTests: XCTestCase {
         let isAllowed = await model.allows(.adult, isNewAccount: true)
         XCTAssertTrue(isAllowed)
         XCTAssertEqual(apple.rangesAsked, 1)
-        XCTAssertEqual(store.load(now: now), PhoneAgeMark())
+        XCTAssertEqual(store.load(now: now), PhoneAgeMark(settledChange: 1))
     }
 
     // MARK: - A launch that finds a limit
@@ -285,7 +286,7 @@ final class AgeCheckModelTests: XCTestCase {
             await next.askAboutLimit()
             XCTAssertEqual(next.limit, answer.limit, "\(answer)")
             XCTAssertFalse(next.limitMayBeOver)
-            XCTAssertEqual(store.load(now: now), PhoneAgeMark(limit: answer.limit, checkedChange: 1, askedAgainAt: now))
+            XCTAssertEqual(store.load(now: now), PhoneAgeMark(limit: answer.limit, checkedChange: 1, askedAgainAt: now, settledChange: 1))
             XCTAssertEqual(apple.awaited, [false, false], "nobody's button waits, so no sheet of the app's is covered")
         }
     }
@@ -338,7 +339,7 @@ final class AgeCheckModelTests: XCTestCase {
                 XCTAssertEqual(apple.dutiesAsked, 1 + launches)
                 XCTAssertFalse(model.limitMayBeOver)
                 XCTAssertNil(model.askAgainAfter)
-                XCTAssertEqual(store.load(now: now), PhoneAgeMark(limit: .votesNotCounted, checkedChange: 1))
+                XCTAssertEqual(store.load(now: now), PhoneAgeMark(limit: .votesNotCounted, checkedChange: 1, settledChange: 1))
             }
         }
     }
@@ -352,7 +353,7 @@ final class AgeCheckModelTests: XCTestCase {
         await model.askAboutLimit()
         XCTAssertNil(model.limit)
         XCTAssertEqual(apple.rangesAsked, 1)
-        XCTAssertEqual(store.load(now: now), PhoneAgeMark())
+        XCTAssertEqual(store.load(now: now), PhoneAgeMark(settledChange: 1))
     }
 
     /// One question at a time, and none before the app is in front: this one waits for the app's own, a tap waits for this
@@ -428,7 +429,7 @@ final class AgeCheckModelTests: XCTestCase {
         hold.open()
         await asked.value
         XCTAssertEqual(apple.rangesAsked, 2)
-        XCTAssertEqual(store.load(now: now), PhoneAgeMark(limit: .votesNotCounted, checkedChange: 2))
+        XCTAssertEqual(store.load(now: now), PhoneAgeMark(limit: .votesNotCounted, checkedChange: 2, settledChange: 2))
         XCTAssertFalse(model.limitMayBeOver)
     }
 
@@ -465,7 +466,7 @@ final class AgeCheckModelTests: XCTestCase {
         _ = await model.allows(.adult, isNewAccount: false)
         let file = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).first)
         let saved = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
-        XCTAssertEqual(Set(saved.keys), ["limit", "checkedChange", "askedAgainAt"])
+        XCTAssertEqual(Set(saved.keys), ["limit", "checkedChange", "askedAgainAt", "settledChange"])
         XCTAssertEqual(saved["limit"] as? String, "votesNotCounted")
         XCTAssertEqual(saved["checkedChange"] as? Int, 1)
         XCTAssertEqual(try folder.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
@@ -477,9 +478,9 @@ final class AgeCheckModelTests: XCTestCase {
         store.rememberUnderThirteen(now: now)
         apple.rangeAnswer = .range(lowest: 13)
         _ = await launched()
-        XCTAssertEqual(store.load(now: now), PhoneAgeMark(underThirteenAt: start, limit: .votesNotCounted, checkedChange: 1))
+        XCTAssertEqual(store.load(now: now), PhoneAgeMark(underThirteenAt: start, limit: .votesNotCounted, checkedChange: 1, settledChange: 1))
         now = start.addingTimeInterval(PhoneAgeMark.underThirteenLasts)
-        XCTAssertEqual(store.load(now: now), PhoneAgeMark(limit: .votesNotCounted, checkedChange: 1))
+        XCTAssertEqual(store.load(now: now), PhoneAgeMark(limit: .votesNotCounted, checkedChange: 1, settledChange: 1))
     }
 
     func testADamagedFileIsNoLimit() async throws {
@@ -519,17 +520,24 @@ final class AgeCheckModelTests: XCTestCase {
     /// Off, the check is not there: Apple is never asked, and a limit kept earlier does not count.
     func testTheBuildSwitch() async {
         store.rememberCheck(limit: .readingOnly, change: 1, askedAgainAt: nil, now: now)
-        let off = AgeCheckModel.forThisLaunch(apple: apple, isOn: false, store: store, arguments: ["Billboard"], environment: [:])
+        store.rememberParentConsent(.asked, now: now)
+        let off = AgeCheckModel.forThisLaunch(
+            apple: apple, followsEarlierVersion: true, isOn: false, store: store, arguments: ["Billboard"], environment: [:]
+        )
         off.appBecameActive()
         await settle()
         XCTAssertNil(off.limit)
         XCTAssertFalse(off.limitMayBeOver, "so nothing waits for Apple")
+        XCTAssertNil(off.parentConsent, "the app is open")
         let isAllowed = await off.allows(.adult, isNewAccount: true)
         XCTAssertTrue(isAllowed)
         XCTAssertEqual(apple.dutiesAsked, 0)
 
-        let on = AgeCheckModel.forThisLaunch(apple: apple, store: store, arguments: ["Billboard"], environment: [:])
+        let on = AgeCheckModel.forThisLaunch(
+            apple: apple, followsEarlierVersion: true, store: store, arguments: ["Billboard"], environment: [:]
+        )
         XCTAssertEqual(on.limit, .readingOnly, "the shipped build has it")
+        XCTAssertEqual(on.parentConsent, .asked)
     }
 
     func testTestsAndPreviewsGoWithoutTheCheck() async {
@@ -539,7 +547,9 @@ final class AgeCheckModelTests: XCTestCase {
             ([], ["XCODE_RUNNING_FOR_PREVIEWS": "1"])
         ]
         for (arguments, environment) in launches {
-            let model = AgeCheckModel.forThisLaunch(apple: apple, isOn: true, store: store, arguments: arguments, environment: environment)
+            let model = AgeCheckModel.forThisLaunch(
+                apple: apple, followsEarlierVersion: true, isOn: true, store: store, arguments: arguments, environment: environment
+            )
             model.appBecameActive()
         }
         await settle()
@@ -548,17 +558,19 @@ final class AgeCheckModelTests: XCTestCase {
 
     func testALaunchArgumentPicksTheStandIn() async {
         let limits: [(String, PhoneAgeLimit?)] = [
-            ("noLaw", nil), ("adult", nil), ("ages13To17", .votesNotCounted), ("under13", .readingOnly), ("noAnswer", nil)
+            ("noLaw", nil), ("adult", nil), ("ages13To17", .votesNotCounted), ("under13", .readingOnly), ("noAnswer", nil),
+            ("askParent", .votesNotCounted), ("parentAgrees", .votesNotCounted), ("parentSaysNo", .votesNotCounted)
         ]
         for (name, limit) in limits {
             guard let standIn = AppLaunchOptions.ageCheckStandIn(arguments: ["Billboard", "-bbAgeCheck", name]) else {
                 XCTFail(name)
                 continue
             }
-            let model = AgeCheckModel(apple: standIn, store: PhoneAgeMarkStore(directory: nil))
+            let model = AgeCheckModel(apple: standIn, store: PhoneAgeMarkStore(directory: nil), followsEarlierVersion: true)
             model.appBecameActive()
             await settle()
             XCTAssertEqual(model.limit, limit, name)
+            XCTAssertEqual(model.parentConsent, name.contains("arent") ? .notAsked : nil, name)
         }
         for arguments in [["Billboard"], ["Billboard", "-bbAgeCheck"], ["Billboard", "-bbAgeCheck", "nobody"]] {
             XCTAssertNil(AppLaunchOptions.ageCheckStandIn(arguments: arguments))
@@ -582,6 +594,17 @@ final class FakeAgeRange: AgeRangeAsking {
     private(set) var rangesAsked = 0
     /// Whether someone waited for each range.
     private(set) var awaited: [Bool] = []
+    /// False: Apple can't show its sheet about a change.
+    var showsNotice = true
+    var holdsNotice: CancellableGate?
+    /// The words of each sheet about a change.
+    private(set) var notices: [String] = []
+    var parentRequest = ParentRequest.sent
+    /// What each request to a parent was about.
+    private(set) var parentRequests: [String] = []
+    private var parentListeners: [(Bool) -> Void] = []
+    /// Whether the app listens for a parent's answers.
+    var isListening: Bool { !parentListeners.isEmpty }
 
     init(duties: AgeDuties? = [.ageRange], range: AgeRangeAnswer = .noAnswer) {
         dutiesAnswer = duties
@@ -599,5 +622,24 @@ final class FakeAgeRange: AgeRangeAsking {
         awaited.append(isAwaited())
         try? await holdsRange?.wait()
         return rangeAnswer
+    }
+
+    func showChangeNotice(_ words: String) async -> Bool {
+        notices.append(words)
+        try? await holdsNotice?.wait()
+        return showsNotice
+    }
+
+    func askParent(about words: String) async -> ParentRequest {
+        parentRequests.append(words)
+        return parentRequest
+    }
+
+    func parentAnswers(_ answer: @escaping @MainActor (_ isYes: Bool) -> Void) async {
+        parentListeners.append(answer)
+    }
+
+    func answerAsParent(_ isYes: Bool) {
+        parentListeners.forEach { $0(isYes) }
     }
 }

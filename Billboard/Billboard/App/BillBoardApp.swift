@@ -13,7 +13,7 @@ import os
 struct BillBoardApp: App {
     @UIApplicationDelegateAdaptor(PushNotificationsAppDelegate.self) private var pushDelegate
     @StateObject private var auth = AuthManager()
-    @StateObject private var userStore = UserStore(ageCheck: .forThisLaunch(apple: AppleAgeRange()))
+    @StateObject private var userStore: UserStore
     /// App Settings > Appearance. System by default; the app never forces an appearance.
     @AppStorage(AppearancePreference.storageKey) private var appearance: AppearancePreference = .system
     /// Set when Amplify could not be configured. Every auth and API call would fail, so the app shows the
@@ -25,6 +25,9 @@ struct BillBoardApp: App {
     init() {
         MetricDiagnosticsSubscriber.shared.register()
         AppLaunchOptions.prepareAppForLaunch()
+        // Made before Amplify is configured below, which leaves the very sign of an earlier version that this looks for.
+        let ageCheck = AgeCheckModel.forThisLaunch(apple: AppleAgeRange(), followsEarlierVersion: EarlierVersion.wasHere())
+        _userStore = StateObject(wrappedValue: UserStore(ageCheck: ageCheck))
         // The app reads its own manifest cache keys (INT-11, UX-51), so the copy 1.1 or 1.2 left is never read.
         // Delete it on a utility task: the launch does not wait for the file system. Whether one was there says
         // this launch follows an update, so that is read first: the one-time full load for the veto flags runs

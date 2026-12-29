@@ -28,6 +28,8 @@ struct RootView: View {
     /// One of the app's own questions is on the screen, or may still come up: Apple's waits (`AgeCheckModel`). Create
     /// account holds it itself, until its age question is answered.
     private var holdsApplesQuestion: Bool {
+        // Nothing of the app's shows then, so there is no question to wait for.
+        if userStore.parentConsent != nil { return false }
         switch auth.status {
         case .loading: return true
         case .signedIn: return userScope == nil || signedInGate.holdsApplesQuestion
@@ -51,7 +53,12 @@ struct RootView: View {
 
             case .signedIn:
                 Group {
-                    if userScope == nil {
+                    if let consent = userStore.parentConsent {
+                        // In place of the tabs, not over them: they go with any sheet they had up, and load nothing.
+                        NavigationStack {
+                            ParentConsentView(consent: consent) { await auth.signOut() }
+                        }
+                    } else if userScope == nil {
                         // Waiting for Cognito user lookup.
                         LaunchLoadingView { bootstrapAttempt += 1 }
                     } else if let userScope {
@@ -174,13 +181,19 @@ struct RootView: View {
                 }
 
             case .newPasswordRequired:
-                NavigationStack {
-                    NewPasswordRequiredView()
+                unlessParentIsAsked {
+                    NavigationStack {
+                        NewPasswordRequiredView()
+                    }
                 }
 
             case .signedOut, .error:
-                NavigationStack {
-                    LoginView()
+                ZStack {
+                    unlessParentIsAsked {
+                        NavigationStack {
+                            LoginView()
+                        }
+                    }
                 }
                 .onAppear {
                     userScope = nil
@@ -214,6 +227,18 @@ struct RootView: View {
         .appUpdateRequiredAlert()
     }
 
+    /// `screen` for someone who is not signed in, or in its place the one that waits for a parent or guardian.
+    @ViewBuilder
+    private func unlessParentIsAsked<Screen: View>(@ViewBuilder _ screen: () -> Screen) -> some View {
+        if let consent = userStore.parentConsent {
+            NavigationStack {
+                ParentConsentView(consent: consent, onSignOut: nil)
+            }
+        } else {
+            screen()
+        }
+    }
+
     /// Resubmits the age answer kept on this device when the server still does not have it: up to three
     /// attempts this launch (`AdultAnswerRetry`). The root shows the loading screen meanwhile, never the
     /// age question. A failure keeps the answer for the next launch. 13 to 17 is also sent again when an
@@ -231,7 +256,7 @@ struct RootView: View {
         adultAnswerRetry = .running
         let outcome = await AdultAnswerRetry.run(
             sleep: AdultAnswerRetry.taskSleep,
-            isStillNeeded: { userStore.unsavedAgeAnswer != nil && !userStore.isStoppedByAgeCheck },
+            isStillNeeded: { userStore.unsavedAgeAnswer != nil && !userStore.savesWaitForAgeCheck },
             attempt: { try await userStore.submitAgeAnswer(.group(answer)) }
         )
 
